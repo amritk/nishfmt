@@ -438,11 +438,28 @@ const strToBytes = (s: string): u8[] => {
 };
 
 /**
- * Whether CharClasses can find a comment in `s`: one starts only at a `/` of
- * plain code followed by `/` or `*`, so a text with neither pair has none,
- * and every char of it is code or string.
+ * Whether CharClasses can find a comment in `s`; false only when it cannot.
+ * One starts only at a `/` of plain code whose next char is `/` or `*`, so a
+ * text with neither pair has none, and every char of it is code or string.
+ * CharClasses takes the continuation bytes after a char as part of it, so a
+ * `/` followed by one (invalid UTF-8) is left to the full scan.
  */
-export const rsMayHaveComment = (s: string): boolean => s.indexOf("//") >= 0 || s.indexOf("/*") >= 0;
+export const rsMayHaveComment = (s: string): boolean => {
+  if (s.indexOf("//") >= 0 || s.indexOf("/*") >= 0) {
+    return true;
+  }
+  const first = toI32(s.indexOf("/"));
+  if (first < 0) {
+    return false;
+  }
+  const n = toI32(s.length);
+  for (let i = first; i >= 0 && i < n - 1; i++) {
+    if (s.charCodeAt(i) === 47 && (s.charCodeAt(i + 1) & 0xc0) === 0x80) {
+      return true;
+    }
+  }
+  return false;
+};
 
 /** Runs CharClasses over `s`. */
 export const rsCharClasses = (s: string): RsClasses => {
@@ -798,7 +815,6 @@ export const rsUngroupedSlices = (s: string): RsSlices => {
           const le = sc.lineCommentEnd();
           if (le > sc.i) {
             sc.skipTo(le);
-            at = sc.cs;
           }
         }
         const kk = k;
