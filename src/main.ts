@@ -303,6 +303,9 @@ const runJob = (job: Job): JobRoot => {
     faultReset();
     let ok = false;
     let unsettled = false;
+    // Why a formatter that answered false did, when the reason is not the
+    // file's text: a Dart project's settings that cannot be followed.
+    let why = "";
     if (job.lang === LANG_CPP) {
       const c0 = engines.cpp;
       if (c0 !== null) {
@@ -360,6 +363,7 @@ const runJob = (job: Job): JobRoot => {
       // can make from bytes.
       d.text = String.fromBytes(src, 0, n);
       ok = formatDart(d, path, src, n, out);
+      why = d.skipWhy;
     } else {
       const cs = new CSharpEngine();
       cs.debug = getenv("FFDEBUG") !== null;
@@ -383,7 +387,13 @@ const runJob = (job: Job): JobRoot => {
       } else if (job.mode !== MODE_STDOUT && !job.quiet) {
         // A C++ file whose output still changes when formatted again has no
         // output a clang-format check would pass.
-        console.error(`nishfmt: skipped ${path} (${unsettled ? "does not settle" : "does not parse"})`);
+        let reason = "does not parse";
+        if (unsettled) {
+          reason = "does not settle";
+        } else if (why.length > 0) {
+          reason = why;
+        }
+        console.error(`nishfmt: skipped ${path} (${reason})`);
       }
       logEntry(job.log, at, 1, 0, 1, n, fell ? 1 : 0);
     } else {

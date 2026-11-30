@@ -78,7 +78,11 @@ done
 # so that it reads the copy's package config and analysis_options.yaml. A
 # <f>.expected beside it (dart format 3.14.1's output in the copy) must match,
 # and formatting it must change nothing; a <f>.untouched beside it means the
-# file must be skipped and left as it is.
+# file must be skipped and left as it is. A <f>.reason beside that holds the
+# reason the skip message must give, `$PKG` standing for the copy's real path;
+# it must also be given with -j 1 for every <g>.untouched in the same
+# directory, run together, where a file after the first gets its project's
+# answer from the cache.
 for pkg in "$here"/cases/dart/pkg-*/; do
   [ -d "$pkg" ] || continue
   pname=$(basename "$pkg")
@@ -97,6 +101,24 @@ for pkg in "$here"/cases/dart/pkg-*/; do
       else
         echo "FAIL $label: not left untouched"
         fail=$((fail + 1))
+      fi
+      if [ -f "$work/pkg/$base.reason" ]; then
+        real=$(cd "$work/pkg" && pwd -P)
+        reason=$(cat "$work/pkg/$base.reason")
+        reason=${reason//\$PKG/$real}
+        dir=$(dirname "$rel")
+        msg=$(cd "$work/pkg" && "$bin" -j 1 -i "$dir" 2>&1)
+        for u in "$work/pkg/$dir"/*.untouched; do
+          f="$dir/$(basename "${u%.untouched}").dart"
+          case $msg in
+            *"nishfmt: skipped $f ($reason)"*) pass=$((pass + 1)) ;;
+            *)
+              echo "FAIL dart/$pname/$f: skipped without the reason in $base.reason"
+              printf '%s\n' "$msg" | head -5
+              fail=$((fail + 1))
+              ;;
+          esac
+        done
       fi
       continue
     fi

@@ -1,0 +1,1 @@
+$PKG/analysis_options.yaml: include package:lints/recommended.yaml needs a .dart_tool/package_config.json (run dart pub get)
