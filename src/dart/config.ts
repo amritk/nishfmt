@@ -67,7 +67,9 @@ export class DtFileConfig {
 // package config read. Keys start with a tag: `D` a directory's answer
 // (keyed, as ConfigCache is, by the file's parent path as written), `C` a
 // package config file, `Y` an analysis options file read with a given
-// package config. A full table only stops caching; the answers are the same.
+// package config, and `W` before a `D` or `Y` key the reason that answer
+// failed (offset and length in the pool). A full table only stops caching;
+// the answers are the same.
 const DTC_SLOTS: i32 = 65536;
 const DTC_POOL_BYTES: i32 = 8388608;
 const DTC_PKGS: i32 = 65536;
@@ -246,6 +248,23 @@ const dtcPut = (k: string, a: i32, b: i32, c: i32, d: i32): void => {
   dtcSet(DTC_VAL, dtcValAt(s, 2), c);
   dtcSet(DTC_VAL, dtcValAt(s, 3), d);
   dtcSet(DTC_META, 1, used + 1);
+};
+
+/** Keeps why the answer cached under `key` failed, so a later file the cache answers is skipped with the same reason. */
+const dtcPutWhy = (key: string, why: string): void => {
+  const off = dtcKeep(why);
+  if (off >= 0) {
+    dtcPut(`W${key}`, off, toI32(why.length), 0, 0);
+  }
+};
+
+/** Why the answer cached under `key` failed, or `fallback` when a full table did not keep it. */
+const dtcWhy = (key: string, fallback: string): string => {
+  const s = dtcFind(`W${key}`);
+  if (s < 0) {
+    return fallback;
+  }
+  return dtcString(dtcVal(s, 0), dtcVal(s, 1));
 };
 
 // Paths. Two path libraries meet here and they differ: dart:io's
@@ -2248,7 +2267,7 @@ const dtInclude = (o: DtOptions, dir: string, from: string, inc: string, depth: 
     }
     const ps = o.pkgs;
     if (ps === null) {
-      return dtOptFail(o, `${from}: include ${inc} cannot be resolved`);
+      return dtOptFail(o, `${from}: include ${inc} needs a .dart_tool/package_config.json (run dart pub get)`);
     }
     const name = rest.substring(0, slash);
     let k = -1;
@@ -2260,7 +2279,7 @@ const dtInclude = (o: DtOptions, dir: string, from: string, inc: string, depth: 
       }
     }
     if (k < 0) {
-      return dtOptFail(o, `${from}: include ${inc} cannot be resolved`);
+      return dtOptFail(o, `${from}: include ${inc} names a package the package config does not have`);
     }
     const purs = ps.purs;
     if (k >= purs.length) {
@@ -2292,13 +2311,16 @@ export const dtConfigFor = (path: string, r: DtFileConfig): boolean => {
     r.verMinor = dtcVal(s, 2);
     r.pageWidth = dtcVal(s, 3);
     if (dtcVal(s, 0) !== 1) {
-      r.why = "the project could not be read (see the first file in this directory)";
+      r.why = dtcWhy(key, "its project's settings could not be read");
       return false;
     }
     return true;
   }
   const ok = dtConfigRead(path, dir, r);
   dtcPut(key, ok ? 1 : 2, r.verMajor, r.verMinor, r.pageWidth);
+  if (!ok) {
+    dtcPutWhy(key, r.why);
+  }
   return ok;
 };
 
@@ -2323,7 +2345,7 @@ const dtCwd = (): string => {
 const dtConfigRead = (path: string, dir: string, r: DtFileConfig): boolean => {
   const cwd = dtCwd();
   if (cwd.length === 0) {
-    r.why = "no working directory";
+    r.why = "cannot read the working directory";
     return false;
   }
   // ConfigCache.findLanguageVersion.
@@ -2334,7 +2356,7 @@ const dtConfigRead = (path: string, dir: string, r: DtFileConfig): boolean => {
     cfgKey = dtRemoveDots(cfgFile);
     ps = dtPackageConfig(cfgKey);
     if (ps === null) {
-      r.why = `${cfgFile}: a package config dart format would report`;
+      r.why = `${cfgFile}: a package config dart format reports an error in`;
       return false;
     }
     const k = dtPackageOf(ps, dtRemoveDots(dtJoin(cwd, path)));
@@ -2371,7 +2393,7 @@ const dtOptionsFor = (f: string, cfgKey: string, ps: DtPkgs | null, r: DtFileCon
   if (s >= 0) {
     r.pageWidth = dtcVal(s, 1);
     if (dtcVal(s, 0) !== 1) {
-      r.why = `${f}: options this reader does not take`;
+      r.why = dtcWhy(key, `${f}: options this reader does not take`);
       return false;
     }
     return true;
@@ -2401,5 +2423,8 @@ const dtOptionsFor = (f: string, cfgKey: string, ps: DtPkgs | null, r: DtFileCon
     }
   }
   dtcPut(key, ok ? 1 : 2, r.pageWidth, 0, 0);
+  if (!ok) {
+    dtcPutWhy(key, r.why);
+  }
   return ok;
 };

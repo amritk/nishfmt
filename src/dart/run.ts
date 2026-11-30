@@ -25,6 +25,9 @@ export class DartEngine {
   // The file's text, `String.fromBytes(src, 0, n)`: the caller sets it, and
   // tokens cut their text from it.
   text: string = "";
+  // Why formatDart answered false for a reason other than the file's own
+  // text (its project's settings), for the skip message; "" otherwise.
+  skipWhy: string = "";
   constructor() {}
 }
 
@@ -62,6 +65,7 @@ export const formatDart = (e: DartEngine, path: string, src: u8[], n: i32, out: 
     if (e.debug) {
       console.error(`${path}: project: ${cfg.why}`);
     }
+    e.skipWhy = cfg.why;
     return false;
   }
   const t1 = monotonicNanos();

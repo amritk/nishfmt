@@ -119,7 +119,10 @@ project (below).
   `analysis_options.yaml` (with its includes), else 80. Where `dart format`
   would warn and fall back or reject the file (syntax its language version
   does not enable), or a project file is beyond nishfmt's reader, or
-  `trailing_commas: preserve` is set, the file is left untouched.
+  `trailing_commas: preserve` is set, the file is left untouched, and the
+  skip message says which project file stopped it, and why. An `include: package:...` in
+  `analysis_options.yaml` is one: it resolves only through
+  `.dart_tool/package_config.json`, so run `dart pub get` first.
 - **Ruby:** `rubocop -a`: every cop RuboCop enables by default, with its safe
   corrections only, targeting Ruby 3.3.
 - **C++:** the one exception. clang-format's own default is LLVM style at 80

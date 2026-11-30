@@ -1,0 +1,3 @@
+name: nopubget
+environment:
+  sdk: ^3.8.0
