@@ -134,17 +134,30 @@ nishfmt differ from that formatter there.
 
 ## Install
 
-Each [release](https://github.com/amritk/nishfmt/releases) attaches a
-prebuilt binary for Linux and macOS (x86_64 and arm64), with `SHA256SUMS` and
-signed build provenance: unpack it and put `bin/nishfmt` on your `PATH`.
-Releases are also published to npm, which installs the binary for your
-machine:
+nishfmt is one native binary, for Linux and macOS on x86_64 and arm64. Install
+it with the script each release attaches:
+
+```bash
+curl -fsSL https://github.com/amritk/nishfmt/releases/latest/download/install.sh | sh
+```
+
+It downloads the release tarball for your machine, checks it against the
+release's `SHA256SUMS` (and, when the GitHub CLI is installed and signed in,
+its build provenance attestation) before unpacking it into `~/.nishfmt`, and
+puts `~/.nishfmt/bin` on your `PATH` in your shell's startup file. Run it
+again to upgrade. `sh install.sh --help` has the options: a version to
+install (`sh -s 0.3.0` after the pipe), `--dir` (or `NISHFMT_INSTALL`),
+`--no-modify-path` and `--uninstall`.
+
+Or install it from npm, which picks the binary for your machine:
 
 ```bash
 npm install -g @amritk/nishfmt
 ```
 
-There is no release yet; until there is, build from source.
+Each [release](https://github.com/amritk/nishfmt/releases) also attaches the
+tarballs themselves, with `SHA256SUMS` and signed build provenance: unpack one
+and put its `bin/nishfmt` on your `PATH`.
 
 To build from source you need clang and lld from LLVM 15 or newer (CI uses
 18) and Node 22 for the scripts:

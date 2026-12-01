@@ -8,8 +8,9 @@
 #
 # release.yml: on a v<version> tag, link src/main.ts with the nish pinned in
 # .nish-version on Linux and macOS (x86_64 and arm64), check each binary's
-# --version and format a file with it, and attach the tarballs with
-# SHA256SUMS and signed build provenance to the release, then publish it to
+# --version and format a file with it, and attach the tarballs, install.sh
+# (the curl installer), SHA256SUMS and signed build provenance to the
+# release, then publish it to
 # npm: @amritk/nishfmt with a launcher, and one @amritk/nishfmt-<target>
 # package per target holding the binary. npm publishes through trusted
 # publishing (OIDC) from the environment `npm`, which npmjs.com names with
@@ -39,14 +40,14 @@ permissions: {}
 
 jobs:
   release-please:
-    uses: amritk/workflows/.github/workflows/release-please.yml@d0672b6994cc142bccf836ab1e185b9be990e832
+    uses: amritk/workflows/.github/workflows/release-please.yml@9c7b9b5604444a59dcbae989b7dfe3ad76aa3e70
     permissions:
       contents: write
       pull-requests: write
       issues: write
       actions: write
   release:
-    uses: amritk/workflows/.github/workflows/release.yml@d0672b6994cc142bccf836ab1e185b9be990e832
+    uses: amritk/workflows/.github/workflows/release.yml@9c7b9b5604444a59dcbae989b7dfe3ad76aa3e70
     permissions:
       contents: write
       id-token: write
@@ -55,6 +56,9 @@ jobs:
       mode: app
       versioning: release-please
       npm: true
+      # install.sh, attached to every release: curl -fsSL
+      # https://github.com/amritk/nishfmt/releases/latest/download/install.sh | sh
+      installer: true
       # build.sh links src/main.ts with --allow-panics (every module but
       # main.ts is held to no panic by package.json's nish.noPanic) and, on
       # Linux, with the profile in pgo/nishfmt.profdata.
