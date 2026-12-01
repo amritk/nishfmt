@@ -91,14 +91,17 @@ of 10343 ([below](#c-one-run-and-the-settled-output)).
 | Dart, `dart4` (3.7, 3.8, 3.12) | 8663 | 8663 |
 | Dart, `dart5` (a package at 3.8) | 8571 | 8571 |
 | Dart, `dart6` (every version) | 7849 | 7849 |
-| Swift | 6707 | 6707 |
+| Swift | 6709 | 6709 |
 | Rust | 8321 | 8321 |
 | Rust, `rust2` (other configs first) | 8321 | 8321 |
 | Ruby | 1999 | 1999 |
 
 The 8 C++ files left are described in [C++](cpp.md#results-by-repository).
-Swift counts 6707 files where it counted 6710: rebuilt at the same commits on
-2026-11-25, SwiftFormat 0.64.7 rejects 5 of the 6712 files, not 2.
+Swift counts 6709 files: rebuilt at the same commits on 2026-12-01,
+SwiftFormat 0.64.7 rejects 3 of the 6712 files (5 on 2026-11-25, 2 before
+that). The other rows of the README's corpora were rebuilt and compared on
+2026-12-01 too, with the counts above; the derived corpora (`dart2`,
+`dart4` to `dart6`, `rust2`) were not.
 
 On the second corpus, `repos2.txt`, every language measured on 2026-11-20
 at main 0d672fc, except C++, measured again on 2026-11-26 (against the
@@ -184,6 +187,10 @@ bash bench/corpus/time.sh dist/nishfmt cpp     # or java, kt, rb, swift, rust, d
   RuboCop with `--parallel`; SwiftFormat, `dart format` and CSharpier (on
   .NET 10, with `--no-cache`) over the directory. On one core every one of
   them runs under `taskset -c 0`, one process at a time.
+- `ALT=1` also times the language's fastest drop-in reimplementation
+  ([below](#drop-in-reimplementations)), five runs on each side interleaved
+  with nishfmt's, as one process over all the files: javafmt
+  (`$JAVAFMT`), ktrs's `ktfmt` (`$KTRS`) and rbcop (`$RBCOP`).
 
 ## Profile-guided build
 
@@ -229,27 +236,45 @@ change's, which is what training every corpus again would give: main's run
 reproduced the old Rust records, 617 of 663 exactly and the rest to within
 a few counts. Every other language's records are unchanged.
 
-## Rust reimplementations
+## Drop-in reimplementations
 
-RuboCop has a Rust reimplementation that also matches it on the whole
-corpus. nishfmt is faster than it, on 4 cores and on 1:
+A reimplementation goes in the README's "Fastest drop-in" column when it
+takes the reference tool's command line and formats exactly as a release of
+the reference does, checked on the whole corpus. Each was run over a copy
+of `raw/` as `time.sh`'s `alt()` runs it, and compared with `ref/` as
+`cmp.sh` compares nishfmt, on 2026-12-01:
 
-| Language | Files | Reimplementation, 4 cores / 1 core | nishfmt, 4 cores / 1 core |
-| --- | ---: | ---: | ---: |
-| Ruby | 1998 | rbcop 0.1.4: 6.55 s / 20.4 s | 4.00 s / 12.7 s |
+| Language | Drop-in | Identical to the reference | Exact for | 4 cores / 1 core |
+| --- | --- | ---: | --- | ---: |
+| Java | [javafmt](https://github.com/balx/javafmt) 0.1.0, `--replace` | 7623 of 7627 | google-java-format 2.0.0 on JDK 23+ | 6.69 s / 25.8 s |
+| Kotlin | [ktrs](https://github.com/vladmlch/ktrs) 0.5.1's `ktfmt --kotlinlang-style` | 6521 of 9602 | ktfmt 0.64 | 1.82 s / 7.05 s |
+| Ruby | [rbcop](https://github.com/costajohnt/rbcop) 0.3.0, `-a --parallel` | 1999 of 1999 | RuboCop 1.92.3 | 4.35 s / 13.6 s |
 
-ktrs 0.5.1, a Rust reimplementation of ktfmt, had a Kotlin row here, measured
-against ktfmt 0.64 in its default (Meta) style; it was not re-measured against
-the kotlinlang corpus, so the row is gone.
-
-The Ruby times here were measured under the previous RuboCop, when the
-corpus counted 1998 files, on another machine; rebuilt at the same commits it
-now counts 1999 (see Corpus results). The README's Ruby row was measured
-again on 2026-11-25; rbcop was not, so compare this table only within itself.
-
-nitrocop, another Rust reimplementation of RuboCop, matched on fewer than a
-quarter of the files of an earlier sample and is left out. rustfmt is itself
-native.
+- **javafmt**'s 4 other files hold `///` comments, which google-java-format
+  reads as Markdown javadoc only on JDK 23 or newer: it reflows them and
+  keeps an import that only such a comment names. The reference runs on JDK
+  21, as the README's does. The same 2.0.0 jar on JDK 25 formats every one
+  of the 7631 files exactly as javafmt does.
+- **google-java-format's GraalVM native binary** (`google-java-format_linux-x86-64`,
+  2.0.0) also formats every file exactly as the jar on JDK 25 does, and is
+  slower than the jar on JDK 21: one run on 4 cores, on the same machine
+  right after the timings above and run as `time.sh` runs the jar, took
+  45.6 s, against the jar's 33.6 s. It is the same program, so it has no
+  column of its own.
+- **ktrs** formats every file exactly as the ktfmt 0.64 jar does with
+  `--kotlinlang-style`. ktfmt 0.65, the reference, changed that style to
+  manage trailing commas in full, which most of the other 3081 files show.
+- **rbcop** reports RuboCop 1.92.2 as its version and formats the whole
+  corpus as 1.92.3 does.
+- **[chloro](https://lmmx.github.io/chloro/)** 0.9.0, a port of rustfmt,
+  run as `chloro -w --no-cache --config edition=2024,style_edition=2024,max_width=120`,
+  matched 8320 of the 8321 Rust files and reported an error on one: it
+  wraps a macro call in `bevy_pbr`'s `mesh.rs` that rustfmt 1.10.0 keeps
+  on one line. It is not exact, so it has no README column.
+- nitrocop, another Rust reimplementation of RuboCop, matched on fewer than
+  a quarter of the files of an earlier sample and is left out. No exact
+  drop-in was found for clang-format, CSharpier, `dart format` or
+  SwiftFormat; rustfmt and SwiftFormat are native already.
 
 ## C++ against a repository
 

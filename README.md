@@ -4,7 +4,7 @@ nishfmt is not a formatter for Nish code. It is one fast native formatter for
 C++, Java, Kotlin, Ruby, Swift, Rust, Dart and C#, written in Nish. For each
 language it matches one reference formatter byte for byte (clang-format,
 google-java-format, ktfmt, RuboCop, SwiftFormat, rustfmt, `dart format` and
-CSharpier), and it is 4 to 76 times faster than that formatter, depending on
+CSharpier), and it is 5 to 83 times faster than that formatter, depending on
 the language and the number of cores. It uses each tool's default settings
 (for Kotlin, ktfmt's `--kotlinlang-style`; for C#, CRLF line endings) and
 reads no style configuration, except the language version and page width
@@ -19,19 +19,21 @@ cannot format exactly as the reference tool would is left untouched.
 ## Languages and speed
 
 Times are for formatting each corpus in place, on a 4-core container and
-pinned to one core:
+pinned to one core, by the reference tool, by the fastest drop-in
+reimplementation of it where one formats exactly as a release of it does,
+and by nishfmt:
 
-| Language | Matches | Identical | Reference tool, 4 cores / 1 core | nishfmt, 4 cores / 1 core |
-| --- | --- | ---: | ---: | ---: |
-| C++ | clang-format 23.1.5, `{BasedOnStyle: LLVM, ColumnLimit: 120}` | 99.9% of 10,341 | 90.9 s / 230.5 s | **14.0 s / 58.3 s** |
-| Java | google-java-format 2.0.0 | 100% of 7,627 | 39.4 s / 143.5 s | **2.46 s / 9.13 s** |
-| Kotlin | ktfmt 0.65, `--kotlinlang-style` | 100% of 9,602 | 130.0 s / 407.1 s | **2.99 s / 11.0 s** |
-| C# | CSharpier 1.4.0, default options except `end_of_line = crlf` | 100% of 13,988 | 49.0 s / 126.6 s | **2.17 s / 7.63 s** |
-| Dart, tall style | `dart format` 3.14.1 | 100% of 10,313 | 58.9 s / 62.8 s | **2.50 s / 9.10 s** |
-| Dart, short style (below 3.7) | `dart format` 3.14.1 | 100% of 8,218 | 23.0 s / 23.6 s | **1.41 s / 4.91 s** |
-| Swift | SwiftFormat 0.64.7, default rules | 100% of 6,707 | 208.6 s / 713.1 s | **7.78 s / 31.2 s** |
-| Rust | rustfmt 1.10.0, edition 2024, `style_edition = "2024"`, `max_width = 120` | 100% of 8,321 | 21.1 s / 50.3 s | **2.09 s / 7.86 s** |
-| Ruby | `rubocop -a` 1.92.3, default config, `TargetRubyVersion: 3.3` | 100% of 1,999 | 243.7 s / 254.7 s | **2.96 s / 10.8 s** |
+| Language | Matches | Identical | Reference tool, 4 cores / 1 core | Fastest drop-in, 4 cores / 1 core | nishfmt, 4 cores / 1 core |
+| --- | --- | ---: | ---: | ---: | ---: |
+| C++ | clang-format 23.1.5, `{BasedOnStyle: LLVM, ColumnLimit: 120}` | 99.9% of 10,341 | 64.5 s / 172.3 s | none | **9.11 s / 34.6 s** |
+| Java | google-java-format 2.0.0 | 100% of 7,627 | 33.6 s / 100.5 s | [javafmt](https://github.com/balx/javafmt) 0.1.0: 6.69 s / 25.8 s | **1.57 s / 5.91 s** |
+| Kotlin | ktfmt 0.65, `--kotlinlang-style` | 100% of 9,602 | 98.0 s / 314.6 s | [ktrs](https://github.com/vladmlch/ktrs) 0.5.1: **1.82 s** / 7.05 s | 1.84 s / **6.43 s** |
+| C# | CSharpier 1.4.0, default options except `end_of_line = crlf` | 100% of 13,988 | 32.1 s / 87.8 s | none | **1.29 s / 4.44 s** |
+| Dart, tall style | `dart format` 3.14.1 | 100% of 10,313 | 41.2 s / 47.8 s | none | **1.58 s / 5.50 s** |
+| Dart, short style (below 3.7) | `dart format` 3.14.1 | 100% of 8,218 | 18.4 s / 18.9 s | none | **1.00 s / 3.31 s** |
+| Swift | SwiftFormat 0.64.7, default rules | 100% of 6,709 | 130.3 s / 471.8 s | none | **4.73 s / 18.7 s** |
+| Rust | rustfmt 1.10.0, edition 2024, `style_edition = "2024"`, `max_width = 120` | 100% of 8,321 | 12.1 s / 33.7 s | none | **1.18 s / 4.27 s** |
+| Ruby | `rubocop -a` 1.92.3, default config, `TargetRubyVersion: 3.3` | 100% of 1,999 | 186.9 s / 190.0 s | [rbcop](https://github.com/costajohnt/rbcop) 0.3.0: 4.35 s / 13.6 s | **2.26 s / 8.92 s** |
 
 - **Identical** is the share of the corpus files the reference tool accepts
   that nishfmt formats byte for byte as it does; the exact counts, and those
@@ -42,19 +44,33 @@ pinned to one core:
   nishfmt formats C++ again until its output stops changing, and the C++
   reference is clang-format's settled output, its own output rerun until it
   stops changing; 10,341 of the corpus's 10,343 files settle. Of the files
-  nishfmt formats, 6 fail a clang-format check
+  nishfmt formats, 4 fail a clang-format check
   ([Benchmarks](docs/benchmarks.md#c-one-run-and-the-settled-output)).
   Times cover the whole corpus directory, including the few files the
   reference rejects.
-- Every row was measured on one otherwise idle 4-core x86_64 container on
-  2026-11-25, with `bench/corpus/time.sh`: one core is `taskset -c 0`, with
-  `-j 1` for nishfmt; nishfmt's times are the median of five runs, the
-  reference tools' one run each, google-java-format and ktfmt on JDK 21.
+- **Fastest drop-in** is a reimplementation that takes the reference tool's
+  command line and formats exactly as one of its releases does; there is
+  none for the other languages. rbcop formats as RuboCop 1.92.3 does, all
+  1,999 files identically. javafmt formats as google-java-format 2.0.0 does
+  on JDK 23 or newer, where `///` comments are Markdown javadoc: identical
+  on 7,623 of the 7,627 files, the 4 others holding such comments (on JDK 25
+  the jar matches javafmt on every file). ktrs formats as ktfmt 0.64 does,
+  every file identically, one release behind the reference: 0.65's
+  kotlinlang style manages trailing commas, so 6,521 of the 9,602 files are
+  identical to it. [Benchmarks](docs/benchmarks.md#drop-in-reimplementations)
+  has what else was tried.
+- Every row was measured on one otherwise idle 4-core x86_64 container
+  (Intel Xeon, 2.30 GHz) on 2026-12-01, with `bench/corpus/time.sh` and
+  `ALT=1` for the drop-ins: one core is `taskset -c 0`, with `-j 1` for
+  nishfmt; nishfmt's and the drop-ins' times are the median of five runs,
+  interleaved, the reference tools' one run each, google-java-format and
+  ktfmt on JDK 21.
 - How the reference tools ran: clang-format 50 files a process; one
   google-java-format JVM over all files; ktfmt with `--kotlinlang-style`, 300
   files a process; rustfmt 100 files a process; RuboCop with `--parallel`;
   SwiftFormat, `dart format` and CSharpier (on .NET 10, with `--no-cache`)
-  over the directory.
+  over the directory. Each drop-in runs as one process over all the files,
+  which it spreads over the cores itself.
 - nishfmt picks the language from the file name: `.cpp .cc .cxx .hpp .hh
   .hxx .h`, `.java`, `.kt .kts`, `.cs`, `.dart`, `.swift`, `.rs`, and
   RuboCop's default `Include` for Ruby (`.rb`, `Gemfile`, `.gemspec`, ...).
