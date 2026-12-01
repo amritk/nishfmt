@@ -27,7 +27,7 @@ and by nishfmt:
 | --- | --- | ---: | ---: | ---: | ---: |
 | C++ | clang-format 23.1.5, `{BasedOnStyle: LLVM, ColumnLimit: 120}` | 99.9% of 10,341 | 64.5 s / 172.3 s | none | **9.11 s / 34.6 s** |
 | Java | google-java-format 2.0.0 | 100% of 7,627 | 33.6 s / 100.5 s | [javafmt](https://github.com/balx/javafmt) 0.1.0: 6.69 s / 25.8 s | **1.57 s / 5.91 s** |
-| Kotlin | ktfmt 0.65, `--kotlinlang-style` | 100% of 9,602 | 98.0 s / 314.6 s | [ktrs](https://github.com/vladmlch/ktrs) 0.5.1: **1.82 s** / 7.05 s | 1.84 s / **6.43 s** |
+| Kotlin | ktfmt 0.65, `--kotlinlang-style` | 100% of 9,602 | 84.5 s / 298.1 s | [ktrs](https://github.com/vladmlch/ktrs) 0.5.1: 1.83 s / 6.75 s | **1.74 s / 6.15 s** |
 | C# | CSharpier 1.4.0, default options except `end_of_line = crlf` | 100% of 13,988 | 32.1 s / 87.8 s | none | **1.29 s / 4.44 s** |
 | Dart, tall style | `dart format` 3.14.1 | 100% of 10,313 | 41.2 s / 47.8 s | none | **1.58 s / 5.50 s** |
 | Dart, short style (below 3.7) | `dart format` 3.14.1 | 100% of 8,218 | 18.4 s / 18.9 s | none | **1.00 s / 3.31 s** |
@@ -64,7 +64,9 @@ and by nishfmt:
   `ALT=1` for the drop-ins: one core is `taskset -c 0`, with `-j 1` for
   nishfmt; nishfmt's and the drop-ins' times are the median of five runs,
   interleaved, the reference tools' one run each, google-java-format and
-  ktfmt on JDK 21.
+  ktfmt on JDK 21. The Kotlin row was measured again the same way after the
+  Kotlin formatter's speed-ups ([Kotlin notes](tools/kotlin/NOTES.md#performance));
+  the other rows are nishfmt 0.3.0's.
 - How the reference tools ran: clang-format 50 files a process; one
   google-java-format JVM over all files; ktfmt with `--kotlinlang-style`, 300
   files a process; rustfmt 100 files a process; RuboCop with `--parallel`;

@@ -186,10 +186,16 @@ markers and the tree) a third of the instructions, the Doc engine
 8%.
 
 What is in place: the builder keeps the current token's type (`curLt`)
-rather than reading it from the lexer at every `tt()`; `bytesText` is
-`String.fromBytes`; `Out.range` copies with `tryCopyBytes`. Together 4.2%
-fewer instructions, and with the profile trained again, 4% less time on
-one core and 5% on four (6.38 to 6.13 s, 1.83 to 1.74 s).
+and what `tt()` answers from it (`ttFast`, unless a truncation is set or
+the token is a `?` or `!` that may join), so `tt()` is one field read;
+`skipWs()` returns at once when the current lexeme is no whitespace, as
+it is at nearly every `mark()`; `bytesText` is `String.fromBytes`;
+`Out.range` copies with `tryCopyBytes`. Together 7.2% fewer instructions
+(4,311M to 4,002M on the sample), and with the profile trained again, on
+the whole corpus, interleaved, median of nine: one core 6.56 to 6.14 s,
+four 1.89 to 1.77 s against main's 0.3.0 binary. Against ktfmt 0.65
+nishfmt still formats 9602 of 9602 files of `repos.txt` and 6219 of 6219
+of `repos2.txt` identically.
 
 Tried and not kept: the builder's eight marker arrays packed into one
 (`pm[m * 8 + field]`, one range test a marker): each field read then

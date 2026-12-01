@@ -245,6 +245,14 @@ core, whole corpora, median of five interleaved runs: Java 5.66 to 5.35 s,
 Dart 5.64 to 5.27 s, C++ 33.3 to 32.6 s, C# 4.27 to 4.21 s, Swift 17.8 to
 18.2 s, Rust 4.37 to 4.44 s, Ruby 8.05 to 8.26 s, the last three within
 their runs' spread; Kotlin, with the change, is in `tools/kotlin/NOTES.md`.
+It was trained again the same way after the Kotlin builder's second pass.
+Against main's binary then, median of five (nine for Swift and Ruby): Java
+5.78 to 5.39 s, C# 4.45 to 4.37 s, Dart 5.99 to 5.79 s, Rust 4.65 to 4.43
+s, C++ 34.3 to 33.5 s, Ruby 7.12 to 7.17 s, and Swift 17.73 to 18.05 s,
+1.9% slower, though its code is unchanged and runs 0.6% fewer instructions
+(callgrind over every 25th Swift file): the layout the new profile gives,
+which splicing the Kotlin records into the old profile, as the 2026-11-28
+Rust change did, would avoid.
 
 ## Drop-in reimplementations
 
@@ -257,7 +265,7 @@ of `raw/` as `time.sh`'s `alt()` runs it, and compared with `ref/` as
 | Language | Drop-in | Identical to the reference | Exact for | 4 cores / 1 core |
 | --- | --- | ---: | --- | ---: |
 | Java | [javafmt](https://github.com/balx/javafmt) 0.1.0, `--replace` | 7623 of 7627 | google-java-format 2.0.0 on JDK 23+ | 6.69 s / 25.8 s |
-| Kotlin | [ktrs](https://github.com/vladmlch/ktrs) 0.5.1's `ktfmt --kotlinlang-style` | 6521 of 9602 | ktfmt 0.64 | 1.82 s / 7.05 s |
+| Kotlin | [ktrs](https://github.com/vladmlch/ktrs) 0.5.1's `ktfmt --kotlinlang-style` | 6521 of 9602 | ktfmt 0.64 | 1.83 s / 6.75 s |
 | Ruby | [rbcop](https://github.com/costajohnt/rbcop) 0.3.0, `-a --parallel` | 1999 of 1999 | RuboCop 1.92.3 | 4.35 s / 13.6 s |
 
 - **javafmt**'s 4 other files hold `///` comments, which google-java-format
