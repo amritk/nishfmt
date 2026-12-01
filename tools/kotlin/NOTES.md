@@ -164,3 +164,36 @@ managed kind; commas kept or put back on lists that break; and KDoc and
 multiline strings under 4-space blocks. Each fails on the Meta port. The
 `unclosed_*.kts` cases keep their input as expected: ktfmt rejects them in
 every style.
+
+## Performance
+
+`tools/kotlin/bench.ts` formats files in one process with one engine, as a
+worker does, for profiling:
+
+```bash
+.nish/bin/nish tools/kotlin/bench.ts -g --allow-panics --no-warn-performance --link /tmp/ktbench
+valgrind --tool=callgrind /tmp/ktbench $(find bench/work/corpus/kt/raw -type f | sort | awk 'NR%20==0')
+```
+
+`FFKPROF=1 nishfmt ...` prints the time of each phase, summed over a
+worker's files. On the whole corpus, one core, on 2026-12-01: parsing and
+laying out the Doc about 30% each (parsing runs 16,883 times for 9604
+files: after the passes change the text it is parsed again, as ktfmt
+does), the passes, tokenizing, the visitor and the rest about 8% each.
+callgrind over the 480 sample files: the PSI builder (`builder.ts`, its
+markers and the tree) a third of the instructions, the Doc engine
+(`src/gdoc/engine.ts`) a quarter, the lexer 6%; no single function above
+8%.
+
+What is in place: the builder keeps the current token's type (`curLt`)
+rather than reading it from the lexer at every `tt()`; `bytesText` is
+`String.fromBytes`; `Out.range` copies with `tryCopyBytes`. Together 4.2%
+fewer instructions, and with the profile trained again, 4% less time on
+one core and 5% on four (6.38 to 6.13 s, 1.83 to 1.74 s).
+
+Tried and not kept: the builder's eight marker arrays packed into one
+(`pm[m * 8 + field]`, one range test a marker): each field read then
+computes and tests its index, and the builder took 1.5% more instructions.
+Not tried: parsing once where ktfmt parses again after a pass changes the
+text (most files, since kotlinlang style adds trailing commas), which
+would mean editing the tree and its offsets as the passes edit the text.

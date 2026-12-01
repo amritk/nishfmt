@@ -216,8 +216,8 @@ profile-guided binary took this much less time than the plain one:
 | C# | 0.81 s | 0.69 s |
 
 (Every language but C++ is a tenth of its `repos.txt` corpus, the files after
-those the profile trains on.) The README's times were measured before the
-profile.
+those the profile trains on.) The README's times since 2026-12-01 are the
+profile-guided binary's.
 
 `bash scripts/pgo-train.sh` trains it again: it links a `--pgo-generate`
 binary, formats every tenth file of each corpus under `$CORPUS` with it and
@@ -235,6 +235,16 @@ the change's, and each shared function's counters (`src/main.ts`,
 change's, which is what training every corpus again would give: main's run
 reproduced the old Rust records, 617 of 663 exactly and the rest to within
 a few counts. Every other language's records are unchanged.
+
+On 2026-12-01 the whole profile was trained again, after the Kotlin
+builder, `bytesText` and `Out.range` changed (the change's functions no
+longer matched it): `pgo-train.sh` over the eight base corpora (`CORPUS`
+a directory of links to `cpp`, `java`, `kt`, `rb`, `swift`, `rust`, `dart`
+and `cs`, so not the derived ones), 6894 files. Against main's binary, one
+core, whole corpora, median of five interleaved runs: Java 5.66 to 5.35 s,
+Dart 5.64 to 5.27 s, C++ 33.3 to 32.6 s, C# 4.27 to 4.21 s, Swift 17.8 to
+18.2 s, Rust 4.37 to 4.44 s, Ruby 8.05 to 8.26 s, the last three within
+their runs' spread; Kotlin, with the change, is in `tools/kotlin/NOTES.md`.
 
 ## Drop-in reimplementations
 
