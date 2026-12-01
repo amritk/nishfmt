@@ -217,38 +217,17 @@ export const sliceStrs = (src: string[], a: i32, e: i32): string[] => {
 };
 
 /**
- * The bytes `b[a, e)` as a string, as `String.fromBytes(b, a, e)` makes it; a
- * range outside `b` faults and answers "". Each byte is one character of
- * `String.fromCharCode`, so a multi-byte character is copied byte by byte.
- * Past 256 bytes the 256 one-byte strings are made once and joined from a
- * table, several times faster than a `fromCharCode` a byte; below that the
- * table would cost more than it saves, and every string it makes is kept
- * until the caller's arena scope ends.
+ * The bytes `b[a, e)` as a string, `String.fromBytes(b, a, e)`; a range
+ * outside `b` faults and answers "". It used to join one `fromCharCode` a
+ * byte, which makes the same string (each byte one character), for nish
+ * 0.45.1, which could not prove `fromBytes` in range.
  */
 export const bytesText = (b: u8[], a: i32, e: i32): string => {
-  if (a < 0 || e < a || e > b.length) {
-    fault();
-    return "";
+  if (a >= 0 && a <= e && e <= b.length) {
+    return String.fromBytes(b, a, e);
   }
-  const parts: string[] = [];
-  // `0 <= a <= e`, so the u32 difference is the true length.
-  if (toI32(toU32(e) - toU32(a)) <= 256) {
-    for (let i = a; i >= 0 && i < e && i < b.length; i++) {
-      parts.push(String.fromCharCode(b[i]));
-    }
-    return parts.join("");
-  }
-  const tab: string[] = [];
-  for (let c = 0; c < 256; c++) {
-    tab.push(String.fromCharCode(c));
-  }
-  for (let i = a; i >= 0 && i < e && i < b.length; i++) {
-    const c = toI32(b[i]);
-    if (c < tab.length) {
-      parts.push(tab[c]);
-    }
-  }
-  return parts.join("");
+  fault();
+  return "";
 };
 
 /**

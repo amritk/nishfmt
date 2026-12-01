@@ -4,6 +4,7 @@
 // `buf[0, n)` and lower `n`. Every write is guarded, and one past what the
 // buffer can hold faults (src/core/fault.ts) rather than panicking.
 
+import { tryCopyBytes } from "nish/bytes";
 import { fault } from "./fault";
 
 export class Out {
@@ -100,14 +101,15 @@ export class Out {
     if (!this.room(toI64(this.n) + toI64(b) - toI64(a))) {
       return;
     }
-    // One copy loop with every index proven: `buf` now holds the bytes.
-    const buf = this.buf;
-    let n = this.n;
-    for (let i = a; i < b && i < src.length && n >= 0 && n < buf.length; i++) {
-      buf[n] = src[i];
-      n = n + 1;
+    // `buf` now holds the bytes; one bulk copy (a memmove) writes them. With
+    // `0 <= a < b`, the u32 difference is the true count.
+    const k = toI32(toU32(b) - toU32(a));
+    const n = this.n;
+    if (!tryCopyBytes(this.buf, n, src, a, k)) {
+      fault();
+      return;
     }
-    this.n = n;
+    this.n = toI32(toI64(n) + toI64(k));
   }
 
   str(s: string): void {

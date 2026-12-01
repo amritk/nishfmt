@@ -317,6 +317,9 @@ const kbPut = (xs: i32[], i: i32, v: i32): void => {
 export class KBuilder {
   lx: KLexemes;
   cur: i32 = 0; // the current lexeme (never whitespace or a comment)
+  // lx.type[cur], or -1 at the end: kept by every change of `cur` (reset,
+  // skipWs, rollbackTo) and of the current lexeme's type (remapCurrentToken).
+  curLt: i32 = -1;
   failed: boolean = false;
 
   // Productions: a doubly linked list of markers.
@@ -357,6 +360,7 @@ export class KBuilder {
 
   reset(): void {
     this.cur = 0;
+    this.syncCur();
     this.failed = false;
     this.nP = 0;
     this.head = -1;
@@ -420,6 +424,13 @@ export class KBuilder {
       c++;
     }
     this.cur = c;
+    this.curLt = c < cnt ? this.lt(c) : -1;
+  }
+
+  /** curLt for the current `cur`. */
+  private syncCur(): void {
+    const c = this.cur;
+    this.curLt = c < this.lx.count ? this.lt(c) : -1;
   }
 
   /** A truncated builder's end (TruncatedSemanticWhitespaceAwarePsiBuilder), -1 for none. */
@@ -435,8 +446,7 @@ export class KBuilder {
 
   /** The raw type at the current lexeme (PsiBuilderImpl.getTokenType), or -1 at EOF. */
   rawTokenType(): i32 {
-    const c = this.cur;
-    return c < this.lx.count ? this.lt(c) : -1;
+    return this.curLt;
   }
 
   /** The raw lexeme type `steps` from the current one (whitespace included), or -1. */
@@ -508,15 +518,13 @@ export class KBuilder {
 
   /** SemanticWhitespaceAwarePsiBuilderImpl.getTokenType: `?.`, `?:` and `!!` joined. */
   tt(): i32 {
-    const c = this.cur;
-    const lx = this.lx;
-    if (c >= lx.count) {
+    const raw = this.curLt;
+    if (raw < 0) {
       return -1;
     }
-    if (this.eofLimit >= 0 && this.ls(c) >= this.eofLimit) {
+    if (this.eofLimit >= 0 && this.ls(this.cur) >= this.eofLimit) {
       return -1;
     }
-    const raw = this.lt(c);
     if ((raw !== T_QUEST && raw !== T_EXCL) || !this.joining()) {
       return raw;
     }
@@ -604,6 +612,7 @@ export class KBuilder {
     const c = this.cur;
     if (c < this.lx.count) {
       kbPut(this.lx.type, c, t);
+      this.syncCur();
     }
   }
 
@@ -1086,6 +1095,7 @@ export class KBuilder {
 
   rollbackTo(m: i32): void {
     this.cur = kbAt(this.pLex, m, 0);
+    this.syncCur();
     // Remove m and everything after it.
     const pr = kbAt(this.pPrev, m, -1);
     if (pr >= 0) {
