@@ -96,6 +96,9 @@ export const B_SHEBANG: i32 = 9;
 const P_START: i32 = 1;
 const P_DONE: i32 = 2;
 
+// KBuilder.ttFast when tt() has to look further than the current lexeme.
+const TT_SLOW: i32 = -2;
+
 export const isWsOrComment = (t: i32): boolean =>
   t === T_WHITE_SPACE || t === T_EOL_COMMENT || t === T_BLOCK_COMMENT || t === T_DOC_COMMENT || t === T_SHEBANG_COMMENT;
 
@@ -320,6 +323,9 @@ export class KBuilder {
   // lx.type[cur], or -1 at the end: kept by every change of `cur` (reset,
   // skipWs, rollbackTo) and of the current lexeme's type (remapCurrentToken).
   curLt: i32 = -1;
+  // What tt() answers when that needs nothing but curLt, else TT_SLOW: kept
+  // with curLt and by setEofLimit.
+  ttFast: i32 = -2;
   failed: boolean = false;
 
   // Productions: a doubly linked list of markers.
@@ -409,10 +415,21 @@ export class KBuilder {
   }
 
   private skipWs(): void {
+    // curLt answers for `cur`, so a current lexeme that is no whitespace or
+    // comment (the usual case) leaves everything as it is.
+    const t = this.curLt;
+    if (t < 0 || !isWsOrComment(t)) {
+      return;
+    }
+    this.skipFrom(this.cur);
+  }
+
+  /** Makes the first lexeme at or after `c` that is no whitespace or comment current. */
+  private skipFrom(c0: i32): void {
     const lx = this.lx;
     const ty = lx.type;
     const cnt = lx.count;
-    let c = this.cur;
+    let c = c0;
     while (c < cnt) {
       if (c < 0 || c >= ty.length) {
         fault();
@@ -424,13 +441,31 @@ export class KBuilder {
       c++;
     }
     this.cur = c;
-    this.curLt = c < cnt ? this.lt(c) : -1;
+    const t = c < cnt ? this.lt(c) : -1;
+    this.curLt = t;
+    this.ttFast = this.fastFor(t);
   }
 
-  /** curLt for the current `cur`. */
+  /** curLt and ttFast for the current `cur`. */
   private syncCur(): void {
     const c = this.cur;
-    this.curLt = c < this.lx.count ? this.lt(c) : -1;
+    const t = c < this.lx.count ? this.lt(c) : -1;
+    this.curLt = t;
+    this.ttFast = this.fastFor(t);
+  }
+
+  /**
+   * tt() for a current lexeme of raw type `raw`, when no truncation can end
+   * the input and `raw` is no half of a joined token: `raw` itself.
+   */
+  private fastFor(raw: i32): i32 {
+    return this.eofLimit < 0 && raw !== T_QUEST && raw !== T_EXCL ? raw : TT_SLOW;
+  }
+
+  /** Sets eofLimit (a truncated builder's end, -1 for none). */
+  setEofLimit(v: i32): void {
+    this.eofLimit = v;
+    this.ttFast = this.fastFor(this.curLt);
   }
 
   /** A truncated builder's end (TruncatedSemanticWhitespaceAwarePsiBuilder), -1 for none. */
@@ -518,6 +553,10 @@ export class KBuilder {
 
   /** SemanticWhitespaceAwarePsiBuilderImpl.getTokenType: `?.`, `?:` and `!!` joined. */
   tt(): i32 {
+    const f = this.ttFast;
+    if (f !== TT_SLOW) {
+      return f;
+    }
     const raw = this.curLt;
     if (raw < 0) {
       return -1;
@@ -602,10 +641,7 @@ export class KBuilder {
 
   private rawAdvance(): void {
     const c = this.cur;
-    if (c < this.lx.count) {
-      this.cur = c + 1;
-    }
-    this.skipWs();
+    this.skipFrom(c < this.lx.count ? c + 1 : c);
   }
 
   remapCurrentToken(t: i32): void {

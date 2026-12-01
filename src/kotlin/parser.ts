@@ -2242,9 +2242,9 @@ export class KParser {
     }
     // createTruncatedBuilder(lastDot).parseTypeRefWithoutIntersections()
     const saved = this.b.eofLimit;
-    this.b.eofLimit = lastDot;
+    this.b.setEofLimit(lastDot);
     this.parseTypeRefFull(this.EMPTY, false);
-    this.b.eofLimit = saved;
+    this.b.setEofLimit(saved);
     if (this.atSet(this.RECEIVER_TYPE_TERMINATORS)) {
       this.advance();
     } else {
