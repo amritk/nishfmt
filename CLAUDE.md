@@ -162,7 +162,8 @@ that `.github/workflows/release.yml` calls, pinned by commit:
 2. Merging the release PR tags `v<version>`, creates the GitHub release, and
    starts `release.yml` on the tag.
 3. That run builds `dist/nishfmt` on Linux and macOS, x86_64 and arm64,
-   checks each binary's `--version`, and attaches the tarballs with
+   checks each binary's `--version`, and attaches the tarballs, `install.sh`
+   (the `curl | sh` installer, from amritk/workflows' `installer` input),
    `SHA256SUMS` and signed build provenance to the release. It then
    publishes `@amritk/nishfmt` (a launcher) and one
    `@amritk/nishfmt-<target>` package per target to npm, through trusted
