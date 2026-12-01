@@ -11,6 +11,12 @@
 # reference tool runs once on each side, as mk.sh invokes it, unless REF=0.
 # REF1=0 skips only the reference's one-core run. The tools are found as
 # mk.sh finds them.
+#
+# ALT=1 also times the fastest drop-in reimplementation of the reference,
+# for the languages that have one (docs/benchmarks.md, "Drop-in
+# reimplementations"), <runs> times on each side interleaved with nishfmt:
+# javafmt for java ($JAVAFMT, default javafmt), ktrs's ktfmt for kt ($KTRS,
+# required: ktrs installs it as `ktfmt`), rbcop for rb ($RBCOP, default rbcop).
 set -uo pipefail
 bin=$(cd "$(dirname "$1")" && pwd)/$(basename "$1") corpus=$2 runs=${3:-5}
 here=$(cd "$(dirname "$0")" && pwd)
@@ -48,18 +54,46 @@ ref() {
   cd - >/dev/null
 }
 
+# The language's drop-in reimplementation over $w/t, as ref() runs the
+# reference; each of them spreads the files over the cores itself, so one
+# process takes them all. Answers 1 for a language with none.
+alt() {
+  cd "$w/t" || return 1
+  case $lang in
+    java) find . -type f -print0 | xargs -0 -s 1900000 "$JAVAFMT" --replace 2>/dev/null ;;
+    kt) find . -type f -print0 | xargs -0 -s 1900000 "$KTRS" --kotlinlang-style >/dev/null 2>&1 ;;
+    rb) LC_ALL=C.UTF-8 "$RBCOP" -a -c ../rubocop.yml --cache false --format quiet --parallel . >/dev/null 2>&1 ;;
+    *) cd - >/dev/null; return 1 ;;
+  esac
+  cd - >/dev/null
+}
+JAVAFMT=${JAVAFMT:-javafmt} KTRS=${KTRS:-} RBCOP=${RBCOP:-rbcop}
+alt_on=
+case $lang in java | kt | rb) [ "${ALT:-0}" = 1 ] && alt_on=1 ;; esac
+[ -z "$alt_on" ] || [ "$lang" != kt ] || [ -n "$KTRS" ] || { echo "time.sh: ALT=1 for kt needs KTRS, ktrs's ktfmt" >&2; exit 2; }
+
 # Median and range of the numbers on stdin.
 stats() { sort -g | awk '{a[NR]=$1} END {m = NR % 2 ? a[(NR+1)/2] : (a[NR/2] + a[NR/2+1]) / 2;
   printf "%.2f s (%.2f-%.2f, n=%d)", m, a[1], a[NR], NR}'; }
 
-: > "$w/n4" && : > "$w/n1"
+: > "$w/n4" && : > "$w/n1" && : > "$w/a4" && : > "$w/a1"
+export -f alt
+export w lang JAVAFMT KTRS RBCOP
 for _ in $(seq "$runs"); do
   fresh; s=$(now); "$bin" -i -q "$w/t"; e=$(now); echo "$e - $s" | bc >> "$w/n4"
   fresh; s=$(now); taskset -c 0 "$bin" -i -q -j 1 "$w/t"; e=$(now); echo "$e - $s" | bc >> "$w/n1"
+  if [ -n "$alt_on" ]; then
+    fresh; s=$(now); alt; e=$(now); echo "$e - $s" | bc >> "$w/a4"
+    fresh; s=$(now); taskset -c 0 bash -c alt; e=$(now); echo "$e - $s" | bc >> "$w/a1"
+  fi
 done
 echo "$corpus: $(find "$src" -type f | wc -l) files"
 echo "  nishfmt, $(nproc) cores: $(stats < "$w/n4")"
 echo "  nishfmt, 1 core:  $(stats < "$w/n1")"
+if [ -n "$alt_on" ]; then
+  echo "  drop-in, $(nproc) cores: $(stats < "$w/a4")"
+  echo "  drop-in, 1 core:  $(stats < "$w/a1")"
+fi
 if [ "${REF:-1}" != 0 ]; then
   fresh; s=$(now); ref "$(nproc)"; e=$(now)
   printf '  reference, %d cores: %.2f s\n' "$(nproc)" "$(echo "$e - $s" | bc)"
