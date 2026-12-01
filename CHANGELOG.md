@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.0](https://github.com/amritk/nishfmt/compare/v0.2.1...v0.3.0) (2026-12-01)
+
+
+### Features
+
+* **cli:** install with curl from the script each release attaches, on nish 0.54.0 ([#85](https://github.com/amritk/nishfmt/issues/85)) ([4e72ef9](https://github.com/amritk/nishfmt/commit/4e72ef98b30637baedb7c8b99f6499540659c686))
+
+
+### Bug Fixes
+
+* **dart:** name the project setting that skips a file, not "does not parse" ([#82](https://github.com/amritk/nishfmt/issues/82)) ([2778042](https://github.com/amritk/nishfmt/commit/27780424c8ecbdf0a13a136a7b6e3d767b8d5424))
+
 ## [0.2.1](https://github.com/amritk/nishfmt/compare/v0.2.0...v0.2.1) (2026-11-28)
 
 
