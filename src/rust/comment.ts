@@ -530,11 +530,17 @@ export const rsFindUncommentedIn = (src: u8[], lo: i32, hi: i32, pat: string): i
     if (ni >= m) {
       return sub32(sub32(sc.cs, m), lo);
     }
-    if ((k === K_NORMAL || k === K_IN_STRING) && ni >= 0 && atU8(src, sc.cs) === pat.charCodeAt(ni)) {
-      ni++;
-    } else {
-      ni = 0;
+    // find_uncommented compares chars: all of a multi-byte char's bytes
+    // against the needle's next char.
+    const clen = sub32(sc.i, sc.cs);
+    let same = (k === K_NORMAL || k === K_IN_STRING) && ni >= 0 && clen > 0 && add32(ni, clen) <= m;
+    for (let j = 0; same && j < clen; j++) {
+      const pj = add32(ni, j);
+      if (pj < 0 || pj >= pat.length || atU8(src, add32(sc.cs, j)) !== pat.charCodeAt(pj)) {
+        same = false;
+      }
     }
+    ni = same ? add32(ni, clen) : 0;
   }
   if (ni < m) {
     return -1;

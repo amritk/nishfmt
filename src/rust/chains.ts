@@ -5,6 +5,8 @@
 // Developers): chains.rs.
 
 import {
+  AW_USE,
+  AW_YIELD,
   N_CONSTRAINT,
   N_EX_AWAIT,
   N_EX_CLOSURE,
@@ -202,7 +204,8 @@ const rewriteItem = (ctx: RsCtx, it: ChainItem, shape0: RsShape): string | null 
   } else if (k === CI_TUPLE_FIELD) {
     rw = (it.nested && ctx.cfg.styleEdition <= 2021 ? " " : "") + "." + rsFieldName(ctx, it.expr);
   } else if (k === CI_AWAIT) {
-    rw = ".await";
+    const which = atI32(ctx.ast.x, it.expr);
+    rw = which === AW_USE ? ".use" : which === AW_YIELD ? ".yield" : ".await";
   } else {
     rw = rsRewriteComment(it.comment, shape, ctx.cfg);
   }

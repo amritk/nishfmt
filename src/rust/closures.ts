@@ -7,9 +7,11 @@ import {
   AT_INNER,
   BLK_UNSAFE,
   CL_ASYNC,
+  CL_GEN,
   CL_CONST,
   CL_MOVE,
   CL_STATIC,
+  CL_USE,
   N_BLOCK,
   N_EX_ADDR_OF,
   N_EX_ASSIGN,
@@ -59,7 +61,7 @@ import {
 import { RsShape, rsIndentStr } from "./shape";
 import { rsHasByte, rsLines } from "./str";
 import { rsRewriteBoundParams } from "./types";
-import { rsExprHasAttrs, rsLeftMostSubExpr } from "./utils";
+import { rsExprHasAttrs, rsExprInnerBlock, rsLeftMostSubExpr } from "./utils";
 import { add32, atI32, sub32 } from "../core/arr";
 
 /** rewrite_closure for closure expr `e`. */
@@ -190,10 +192,34 @@ const syntheticBlock = (ast: RsAst, body: i32, lo: i32, hi: i32): i32 => {
   return b;
 };
 
+/** Whether rustc's `attrs` of expression `e` hold an inner attribute: its block's, or its own (a match's). */
+const hasInnerAttr = (ast: RsAst, e: i32): boolean => {
+  const blk = rsExprInnerBlock(ast, e);
+  const owners = blk >= 0 ? [e, blk] : [e];
+  for (const n of owners) {
+    for (let i = 0; i < atI32(ast.atn, n); i++) {
+      if ((atI32(ast.fl, ast.attr(n, i)) & AT_INNER) !== 0) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
 const rewriteClosureWithBlock = (ctx: RsCtx, body: i32, prefix: string, shape: RsShape): string | null => {
   const ast = ctx.ast;
   const leftMost = rsLeftMostSubExpr(ast, body);
   if (vetoBlock(ast, body) && !exprRequiresSemiToBeStmt(ast, leftMost)) {
+    return null;
+  }
+  // The synthetic block is visited with `body.attrs` as its inner
+  // attributes, and in rustc a block-like expression's attrs hold its
+  // block's inner ones (`while c { #![a] }`): visit_attrs pushes those, which
+  // lie inside the body, and the body's statement then asks for an inverted
+  // missed span, a panic (rustfmt #6209).
+  if (hasInnerAttr(ast, body)) {
+    ctx.f.broken = true;
+    ctx.f.why = "a closure body with inner attributes";
     return null;
   }
   let lo = atI32(ast.lo, body);
@@ -285,8 +311,10 @@ const rewriteClosureFnDecl = (ctx: RsCtx, e: i32, body: i32, shape: RsShape): Fn
   const f = atI32(ast.fl, e);
   const const_ = (f & CL_CONST) !== 0 ? "const " : "";
   const immovable = (f & CL_STATIC) !== 0 ? "static " : "";
-  const coro = (f & CL_ASYNC) !== 0 ? "async " : "";
-  const capture = (f & CL_MOVE) !== 0 ? "move " : "";
+  const coro =
+    (f & CL_GEN) === 0 ? ((f & CL_ASYNC) !== 0 ? "async " : "") : (f & CL_ASYNC) !== 0 ? "async gen " : "gen ";
+  // CaptureBy: `move `, `use ` (ergonomic clones), or none.
+  const capture = (f & CL_MOVE) !== 0 ? "move " : (f & CL_USE) !== 0 ? "use " : "";
   const offset = add32(
     add32(add32(add32(toI32(binder.length), toI32(const_.length)), toI32(immovable.length)), toI32(coro.length)),
     toI32(capture.length),

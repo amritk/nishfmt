@@ -1,0 +1,13 @@
+// has_name sees `r#derive` as `derive`, and format_derive writes `derive`;
+// format_extern writes the ABI's unescaped value.
+#[derive(r#Debug, Clone)]
+struct Test2(#[allow(dead_code)] u32);
+
+extern "C" fn c_abi_escaped() {}
+extern "C" fn c_abi_unicode() {}
+extern "C" fn c_abi_raw() {}
+extern "system" fn continued() {}
+type F = extern "C" fn(u8);
+extern "C" {
+    fn f();
+}

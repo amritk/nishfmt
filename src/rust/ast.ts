@@ -26,7 +26,7 @@ export const N_FN: i32 = 10; // a: generics, b: N_FNDECL, c: body block, d: iden
 export const N_STRUCT: i32 = 11; // a: generics, b: N_VDATA, d: ident, e: vis
 export const N_UNION: i32 = 12; // as N_STRUCT
 export const N_ENUM: i32 = 13; // a: generics, d: ident, e: vis; list: N_VARIANT
-export const N_TRAIT: i32 = 14; // a: generics, b: N_BOUNDS, d: ident, e: vis; list: items; fl: IT_UNSAFE, IT_AUTO, IT_CONST
+export const N_TRAIT: i32 = 14; // a: generics, b: N_BOUNDS, c: impl restriction N_PATH or -1, d: ident, e: vis; list: items; fl: IT_UNSAFE, IT_AUTO, IT_CONST, IT_RESTRICT_IN
 export const N_TRAIT_ALIAS: i32 = 15; // a: generics, b: N_BOUNDS, d: ident, e: vis
 export const N_IMPL: i32 = 16; // a: generics, b: trait path ty or -1, c: self ty, e: vis; list: items; fl: IT_*
 export const N_MOD: i32 = 17; // d: ident, e: vis; list: items; fl: IT_LOADED (has a body), IT_UNSAFE; x: `{` token
@@ -75,6 +75,9 @@ export const N_TY_MAC: i32 = 63; // a: N_MAC
 export const N_TY_CVARARGS: i32 = 64;
 export const N_QSELF: i32 = 65; // a: ty, x: position (segments of the path that belong to the trait); b: `as` path or -1
 export const N_TY_PAT: i32 = 66;
+export const N_TY_UNSAFE_BINDER: i32 = 67; // a: N_GPARAMS, b: inner ty (`unsafe<'a> T`)
+// TyKind::Dummy: the `..` of the obsolete `impl Trait for .. {}`.
+export const N_TY_DUMMY: i32 = 68;
 
 // ---- Paths
 export const N_PATH: i32 = 70; // list: N_SEG; fl: PATH_GLOBAL
@@ -123,8 +126,10 @@ export const N_EX_MATCH: i32 = 114; // a: scrutinee; list: N_ARM; x: `{` token; 
 export const N_EX_CLOSURE: i32 = 115; // a: body, b: N_FNDECL, c: N_GPARAMS (binder) or -1; fl: CL_*; x: `|` token (start of params)
 export const N_EX_BLOCK: i32 = 116; // a: block, d: label token or -1
 export const N_EX_ASYNC: i32 = 117; // ExprKind::Gen. a: block; fl: CL_MOVE, CL_USE, CL_GEN (`gen`, with CL_ASYNC `async gen`; neither: `async`)
-export const N_EX_AWAIT: i32 = 118; // a
-export const N_EX_TRY_BLOCK: i32 = 119; // a: block
+export const N_EX_AWAIT: i32 = 118; // a; x: -1 `.await`, AW_USE `.use`, AW_YIELD `.yield` (each a ChainItemKind of its own, alike)
+export const AW_USE: i32 = 1;
+export const AW_YIELD: i32 = 2;
+export const N_EX_TRY_BLOCK: i32 = 119; // a: block, b: the `try bikeshed Ty` type or -1
 export const N_EX_ASSIGN: i32 = 120; // a, b
 export const N_EX_ASSIGN_OP: i32 = 121; // a, b; x: operator token kind
 export const N_EX_FIELD: i32 = 122; // a: expr, d: ident token; x: byte span end override for split floats
@@ -148,6 +153,7 @@ export const N_EX_GEN: i32 = 139;
 export const N_EXFIELD: i32 = 140; // d: ident token, a: expr; fl: SHORTHAND
 export const N_ARM: i32 = 141; // a: pat, b: guard or -1, c: body or -1
 export const N_EX_TYPE_ASCRIPTION: i32 = 142;
+export const N_EX_MOVE: i32 = 143; // `move(expr)` (ExprKind::Move): a: expr
 
 // ---- Blocks and statements
 export const N_BLOCK: i32 = 150; // list: stmts; fl: BLK_UNSAFE; attrs: inner attributes
@@ -163,6 +169,13 @@ export const N_META: i32 = 160; // a: path, b: list args node or -1 (list: inner
 export const N_META_LIT: i32 = 161; // d: literal token
 export const N_MACRO_KW: i32 = 162; // d: keyword token (a macro argument)
 export const N_MACRO_ARGS: i32 = 163; // list: parsed macro args; x: delimiter style; fl: MA_*
+// `reuse path;`, `reuse path::{a, b} {..}`, `reuse path::*;` (fn delegation, kept as written):
+// a: N_QSELF or -1, b: N_PATH, c: body block or -1, e: vis
+export const N_DELEGATION: i32 = 164;
+// `const { .. }` as a module item (ItemKind::ConstBlock): a: block, x: `const` token, e: vis (dropped by rustfmt)
+export const N_CONST_BLOCK_ITEM: i32 = 165;
+// A guard pattern (`pat if cond`, PatKind::Guard): a: pat, b: cond.
+export const N_PAT_GUARD: i32 = 166;
 
 // ---- Flags
 export const AT_INNER: i32 = 1;
@@ -182,6 +195,7 @@ export const FN_EXTERN: i32 = 8;
 export const FN_DEFAULT: i32 = 16;
 export const FN_SAFE: i32 = 32;
 export const FN_GEN: i32 = 64;
+export const FN_FINAL: i32 = 128; // Defaultness::Final
 
 export const IT_UNSAFE: i32 = 1;
 export const IT_AUTO: i32 = 2;
@@ -193,6 +207,14 @@ export const IT_MUT: i32 = 64;
 export const IT_SAFE: i32 = 128;
 export const IT_MACRO_RULES: i32 = 256;
 export const IT_SEMI: i32 = 512;
+// `reuse impl Trait for S ...`: an N_IMPL with no items and d: its body block or -1.
+export const IT_REUSE: i32 = 1024;
+// A trait's impl restriction written `impl(in path)`, not the `impl(crate)` shorthand.
+export const IT_RESTRICT_IN: i32 = 2048;
+// Defaultness::Final on an impl or a const item.
+export const IT_FINAL: i32 = 4096;
+// ConstItemKind::TypeConst: `type const X: T = v;`.
+export const IT_TYPE_CONST: i32 = 8192;
 
 export const UT_SIMPLE: i32 = 1;
 export const UT_NESTED: i32 = 2;
@@ -226,14 +248,18 @@ export const PA_SELF_REF: i32 = 2; // &self / &mut self / &'a self
 export const PA_SELF_EXPLICIT: i32 = 4; // self: Ty
 export const PA_MUT: i32 = 8; // the self is `mut`
 export const PA_REF_MUT: i32 = 16; // &mut self
+export const PA_SELF_PIN: i32 = 32; // &pin const self / &pin mut self (with PA_REF_MUT)
 
 export const MUT: i32 = 1;
 export const ADDR_RAW: i32 = 2;
+// `&pin const` / `&pin mut` (BorrowKind::Pin, PatKind::Ref with Pinnedness::Pinned).
+export const ADDR_PIN: i32 = 4;
 export const PTR_CONST: i32 = 4;
 
 export const BM_REF: i32 = 1;
 export const BM_MUT: i32 = 2;
 export const BM_REF_MUT: i32 = 4; // ref mut
+export const BM_PIN: i32 = 8; // ref pin const / ref pin mut (with BM_REF_MUT)
 
 export const PS_REST: i32 = 1;
 export const SHORTHAND: i32 = 1;
@@ -266,6 +292,8 @@ export const MS_BRACES: i32 = 2;
 export const MS_NOBRACES: i32 = 4;
 
 export const TY_DYN: i32 = 1;
+// `&pin const T` / `&pin mut T` (TyKind::PinnedRef), on N_TY_REF beside MUT.
+export const TY_PIN: i32 = 2;
 // N_LOCAL fl: `super let`.
 export const LOCAL_SUPER: i32 = 1;
 export const PATH_GLOBAL: i32 = 1;
@@ -448,7 +476,7 @@ export class RsAst {
   }
 }
 
-export const rsIsExprKind = (k: i32): boolean => k >= 100 && k < 140;
+export const rsIsExprKind = (k: i32): boolean => (k >= 100 && k < 140) || k === N_EX_MOVE;
 export const rsIsTyKind = (k: i32): boolean => k >= 50 && k < 70;
-export const rsIsPatKind = (k: i32): boolean => k >= 80 && k < 97;
-export const rsIsItemKind = (k: i32): boolean => k >= 10 && k <= 25;
+export const rsIsPatKind = (k: i32): boolean => (k >= 80 && k < 97) || k === N_PAT_GUARD;
+export const rsIsItemKind = (k: i32): boolean => (k >= 10 && k <= 25) || k === N_DELEGATION || k === N_CONST_BLOCK_ITEM;

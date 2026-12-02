@@ -8,8 +8,9 @@
 // Rust Project Developers), for rustfmt 1.10.0 (MIT OR Apache-2.0, Copyright
 // The Rust Project Developers).
 
-import { growI32, newI32s, newU8s } from "../core/arr";
+import { add32, growI32, newI32s, newU8s, sub32 } from "../core/arr";
 import { fault } from "../core/fault";
+import { LM_BSTR, LM_BYTE, LM_CHAR, LM_CSTR, LM_RBSTR, LM_RCSTR, LM_RSTR, LM_STR, rsLitContentOk } from "./litcheck";
 import { RS_UIDENT_NRUNS, RS_UIDENT_RUNS } from "./uident_table";
 
 export const T_EOF: i32 = 0;
@@ -148,6 +149,19 @@ export const KW_SAFE: i32 = 65;
 export const KW_STATIC_LT: i32 = 66; // the lifetime 'static
 export const KW_UNDERSCORE_LT: i32 = 67; // the lifetime '_
 export const KW_GEN: i32 = 68;
+// A lifetime named by a reserved word other than `_` and `static` ('fn):
+// expect_lifetime rejects it, and eat_label rejects it and the two others.
+export const KW_RESERVED_LT: i32 = 69;
+// `reuse`, a contextual keyword (fn delegation).
+export const KW_REUSE: i32 = 70;
+// `yeet` (in `do yeet`) and `bikeshed` (in `try bikeshed Ty {}`), contextual.
+export const KW_YEET: i32 = 71;
+export const KW_BIKESHED: i32 = 72;
+// `pin` before `mut` or `const` (parse_pin_and_mut), contextual.
+export const KW_PIN: i32 = 73;
+// `contract_requires` and `contract_ensures` after a fn's decl (parse_contract).
+export const KW_CONTRACT_REQUIRES: i32 = 74;
+export const KW_CONTRACT_ENSURES: i32 = 75;
 
 /** Whether keyword id `k` is a strict or reserved keyword (never a plain identifier). */
 export const rsIsReserved = (k: i32): boolean => k > 0 && k < 60;
@@ -346,8 +360,11 @@ export const rsKeywordOf = (src: u8[], a: i32, b: i32): i32 => {
     fault();
     return 0;
   }
+  if (a >= src.length) {
+    return 0; // empty, at the end
+  }
   const n = toI32(toU32(b) - toU32(a)); // exact: b >= a >= 0
-  if (n < 2 || n > 12) {
+  if (n < 2 || n > 17) {
     if (n === 1 && toI32(src[a]) === 95) {
       return KW_UNDERSCORE;
     }
@@ -374,11 +391,14 @@ export const rsKeywordOf = (src: u8[], a: i32, b: i32): i32 => {
     if (rsEq(src, a, b, "break")) return KW_BREAK;
     if (rsEq(src, a, b, "become")) return KW_BECOME;
     if (rsEq(src, a, b, "box")) return KW_BOX;
+    if (rsEq(src, a, b, "bikeshed")) return KW_BIKESHED;
     return 0;
   }
   if (c0 === 99) {
     if (rsEq(src, a, b, "const")) return KW_CONST;
     if (rsEq(src, a, b, "continue")) return KW_CONTINUE;
+    if (rsEq(src, a, b, "contract_requires")) return KW_CONTRACT_REQUIRES;
+    if (rsEq(src, a, b, "contract_ensures")) return KW_CONTRACT_ENSURES;
     if (rsEq(src, a, b, "crate")) return KW_CRATE;
     return 0;
   }
@@ -420,12 +440,14 @@ export const rsKeywordOf = (src: u8[], a: i32, b: i32): i32 => {
   if (c0 === 112) {
     if (rsEq(src, a, b, "pub")) return KW_PUB;
     if (rsEq(src, a, b, "priv")) return KW_PRIV;
+    if (rsEq(src, a, b, "pin")) return KW_PIN;
     return 0;
   }
   if (c0 === 114) {
     if (rsEq(src, a, b, "ref")) return KW_REF;
     if (rsEq(src, a, b, "return")) return KW_RETURN;
     if (rsEq(src, a, b, "raw")) return KW_RAW;
+    if (rsEq(src, a, b, "reuse")) return KW_REUSE;
     return 0;
   }
   if (c0 === 115) {
@@ -462,6 +484,7 @@ export const rsKeywordOf = (src: u8[], a: i32, b: i32): i32 => {
   }
   if (c0 === 121) {
     if (rsEq(src, a, b, "yield")) return KW_YIELD;
+    if (rsEq(src, a, b, "yeet")) return KW_YEET;
     return 0;
   }
   if (c0 === 111) {
@@ -734,6 +757,55 @@ const eatSq = (src: u8[], n: i32, i0: i32): i32 => {
     }
   }
   return -1;
+};
+
+/** The number of `#` from `i`. */
+const hashesAt = (src: u8[], n: i32, i: i32): i32 => {
+  let j = i;
+  while (at(src, n, j) === 35 && j < n) {
+    j++;
+  }
+  return sub32(j, i);
+};
+
+/**
+ * cook_lexer_literal's checks of a quoted literal [a, b) (`b` before the
+ * suffix) of token kind `k`, and the lexer's rejection of a `_` suffix that
+ * ends at `s`: whether rustc reports no error for it.
+ */
+const quotedLitOk = (src: u8[], n: i32, k: i32, a: i32, b: i32, s: i32): boolean => {
+  if (sub32(s, b) === 1 && at(src, n, b) === 95) {
+    return false; // UnderscoreLiteralSuffix
+  }
+  const close = sub32(b, 1);
+  if (k === T_CHAR) {
+    return rsLitContentOk(src, add32(a, 1), close, LM_CHAR);
+  }
+  if (k === T_BYTE) {
+    return rsLitContentOk(src, add32(a, 2), close, LM_BYTE);
+  }
+  if (k === T_STR) {
+    return rsLitContentOk(src, add32(a, 1), close, LM_STR);
+  }
+  if (k === T_BSTR || k === T_CSTR) {
+    return rsLitContentOk(src, add32(a, 2), close, k === T_BSTR ? LM_BSTR : LM_CSTR);
+  }
+  // Raw strings: r#"..."#, br#"..."#, cr#"..."#.
+  const pre = k === T_RSTR ? 1 : 2;
+  const h = hashesAt(src, n, add32(a, pre));
+  const mode = k === T_RSTR ? LM_RSTR : k === T_RBSTR ? LM_RBSTR : LM_RCSTR;
+  return rsLitContentOk(src, add32(add32(add32(a, pre), h), 1), sub32(close, h), mode);
+};
+
+/** Whether [a, b) holds a decimal digit (eat_decimal_digits' answer). */
+const hasDecDigit = (src: u8[], n: i32, a: i32, b: i32): boolean => {
+  for (let i = a; i < b; i++) {
+    const c = at(src, n, i);
+    if (c >= 48 && c <= 57) {
+      return true;
+    }
+  }
+  return false;
 };
 
 const suffixEnd = (src: u8[], n: i32, i: i32): i32 => {
@@ -1044,6 +1116,10 @@ export const rsLex = (t: RsTokens): void => {
           return;
         }
         const s = suffixEnd(src, n, b);
+        if (!quotedLitOk(src, n, T_RSTR, a, b, s)) {
+          t.failed = true;
+          return;
+        }
         t.add(T_RSTR, a, s, 0, b);
         i = s;
         continue;
@@ -1056,6 +1132,10 @@ export const rsLex = (t: RsTokens): void => {
             return;
           }
           const s = suffixEnd(src, n, b);
+          if (!quotedLitOk(src, n, T_BYTE, a, b, s)) {
+            t.failed = true;
+            return;
+          }
           t.add(T_BYTE, a, s, 0, b);
           i = s;
           continue;
@@ -1067,6 +1147,10 @@ export const rsLex = (t: RsTokens): void => {
             return;
           }
           const s = suffixEnd(src, n, b);
+          if (!quotedLitOk(src, n, c === 98 ? T_BSTR : T_CSTR, a, b, s)) {
+            t.failed = true;
+            return;
+          }
           t.add(c === 98 ? T_BSTR : T_CSTR, a, s, 0, b);
           i = s;
           continue;
@@ -1080,6 +1164,10 @@ export const rsLex = (t: RsTokens): void => {
               return;
             }
             const s = suffixEnd(src, n, b);
+            if (!quotedLitOk(src, n, c === 98 ? T_RBSTR : T_RCSTR, a, b, s)) {
+              t.failed = true;
+              return;
+            }
             t.add(c === 98 ? T_RBSTR : T_RCSTR, a, s, 0, b);
             i = s;
             continue;
@@ -1110,13 +1198,38 @@ export const rsLex = (t: RsTokens): void => {
       continue;
     }
     if (c >= 48 && c <= 57) {
+      // rustc_lexer's number, with cook_lexer_literal's errors: no digits
+      // after a base prefix, a digit outside the base, a float in another
+      // base, an exponent with no digits.
       let j = i + 1;
       let isFloat = false;
-      let hex = false;
+      let base = 10;
+      let bad = false;
       const d = at(src, n, j);
       if (c === 48 && (d === 98 || d === 111 || d === 120)) {
-        hex = d === 120;
-        j = eatDigits(src, n, j + 1, hex);
+        base = d === 120 ? 16 : d === 111 ? 8 : 2;
+        const st = j + 1;
+        j = eatDigits(src, n, st, base === 16);
+        if (j < 0 || j > n) {
+          fault();
+          return;
+        }
+        let any = false;
+        for (let q = st; q < j; q++) {
+          const ch = at(src, n, q);
+          if (ch === 95) {
+            continue;
+          }
+          any = true;
+          // eatDigits took only `_` and 0-9 here: past `1` or `7` is outside the base.
+          if (base !== 16 && ch > (base === 8 ? 55 : 49)) {
+            bad = true; // InvalidDigitLiteral
+          }
+        }
+        if (!any) {
+          t.failed = true; // NoDigitsLiteral
+          return;
+        }
       } else {
         j = eatDigits(src, n, j, false);
       }
@@ -1138,16 +1251,29 @@ export const rsLex = (t: RsTokens): void => {
           }
           const g = at(src, n, j);
           if (g === 101 || g === 69) {
-            j = eatExponent(src, n, j + 1);
+            const x = j + 1;
+            j = eatExponent(src, n, x);
+            if (!hasDecDigit(src, n, x, j)) {
+              bad = true; // EmptyExponentFloat
+            }
           }
         }
-      } else if (!hex && (e === 101 || e === 69)) {
-        // `1e10`; but `1else` would be odd: rustc eats it and errors.
-        const f = at(src, n, j + 1);
-        if ((f >= 48 && f <= 57) || f === 95 || f === 43 || f === 45) {
-          isFloat = true;
-          j = eatExponent(src, n, j + 1);
+      } else if (base !== 16 && (e === 101 || e === 69)) {
+        // Any `e` after the digits starts an exponent: `1e` alone is a float
+        // whose exponent is empty.
+        isFloat = true;
+        const x = j + 1;
+        j = eatExponent(src, n, x);
+        if (!hasDecDigit(src, n, x, j)) {
+          bad = true;
         }
+      }
+      if (isFloat && base !== 10) {
+        bad = true; // FloatLiteralUnsupportedBase
+      }
+      if (bad) {
+        t.failed = true;
+        return;
       }
       const s = suffixEnd(src, n, j);
       t.add(isFloat ? T_FLOAT : T_INT, a, s, 0, j);
@@ -1176,12 +1302,30 @@ export const rsLex = (t: RsTokens): void => {
           return;
         }
         const s = suffixEnd(src, n, b);
+        if (!quotedLitOk(src, n, T_CHAR, a, b, s)) {
+          t.failed = true;
+          return;
+        }
         t.add(T_CHAR, a, s, 0, b);
         i = s;
         continue;
       }
       if (d === 114 && at(src, n, i + 2) === 35 && rsIsIdStartAt(src, n, i + 3)) {
         const b = eatIdent(src, n, i + 3);
+        // A raw lifetime followed by `'` is a char literal of more than one
+        // char; `_`, `self`, `Self`, `super` and `crate` cannot be raw.
+        const rk = rsKeywordOf(src, i + 3, b);
+        if (
+          at(src, n, b) === 39 ||
+          rk === KW_UNDERSCORE ||
+          rk === KW_SELF ||
+          rk === KW_SELF_TY ||
+          rk === KW_SUPER ||
+          rk === KW_CRATE
+        ) {
+          t.failed = true;
+          return;
+        }
         t.add(T_LIFETIME, a, b, 0, b);
         i = b;
         continue;
@@ -1189,15 +1333,31 @@ export const rsLex = (t: RsTokens): void => {
       const b = eatIdent(src, n, i + 1);
       if (b >= 0 && b < n && at(src, n, b) === 39) {
         const s = suffixEnd(src, n, b + 1);
+        if (!quotedLitOk(src, n, T_CHAR, a, b + 1, s)) {
+          t.failed = true;
+          return;
+        }
         t.add(T_CHAR, a, s, 0, b + 1);
         i = s;
         continue;
+      }
+      if (d >= 48 && d <= 57) {
+        t.failed = true; // lifetimes cannot start with a number
+        return;
       }
       let k = 0;
       if (rsEq(src, a, b, "'static")) {
         k = KW_STATIC_LT;
       } else if (rsEq(src, a, b, "'_")) {
         k = KW_UNDERSCORE_LT;
+      } else {
+        let lk = rsKeywordOf(src, i + 1, b);
+        if (lk === KW_GEN && t.edition >= 2024) {
+          lk = KW_GEN_2024;
+        }
+        if (rsIsReserved(lk)) {
+          k = KW_RESERVED_LT;
+        }
       }
       t.add(T_LIFETIME, a, b, k, b);
       i = b;
@@ -1210,6 +1370,10 @@ export const rsLex = (t: RsTokens): void => {
         return;
       }
       const s = suffixEnd(src, n, b);
+      if (!quotedLitOk(src, n, T_STR, a, b, s)) {
+        t.failed = true;
+        return;
+      }
       t.add(T_STR, a, s, 0, b);
       i = s;
       continue;

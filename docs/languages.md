@@ -78,8 +78,7 @@ clap, hyper, alacritty, diesel, bevy, regex, fd, bat and nushell: 8321 of its
 8349 files match, and the 28 rustfmt rejects (unstable syntax, mostly) are
 left out of the comparison and left untouched by nishfmt. `rust2`, the same
 files first formatted with five other rustfmt configs, also matches on all
-8321. Macros 2.0 bodies and `rustfmt::skip::macros` are not ported; such
-files are left unchanged.
+8321.
 
 ## Swift
 

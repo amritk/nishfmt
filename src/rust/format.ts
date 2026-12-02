@@ -5,7 +5,7 @@
 // Developers): formatting.rs, lib.rs.
 
 import { RsAst } from "./ast";
-import { rsAttrsContainSkip } from "./attr";
+import { rsAttrsContainSkip, rsSkipContextUpdate } from "./attr";
 import { rsCharClasses, rsIndentNextLine, rsKindIsComment, rsKindIsString, rsLineClasses, rsSliceStr } from "./comment";
 import { RsCtx, RsFile, RsRanges } from "./context";
 import { RsTokens, rsLex, rsZeroU8s } from "./lexer";
@@ -26,6 +26,9 @@ export class RsFormatted {
   why: string = "";
   macroFailure: boolean = false;
   lostComment: boolean = false;
+  // `#![rustfmt::skip]` on the crate: the source echoed back (echo_back_stdin),
+  // which no FormatLines pass checks.
+  echoed: boolean = false;
   skipped: RsRanges;
   constructor() {
     this.skipped = new RsRanges();
@@ -56,8 +59,10 @@ export const rsFormatSource = (src: u8[], n: i32, text: string, cfg: RsConfig, i
   // #![rustfmt::skip] on the crate: the source is echoed back.
   if (rsAttrsContainSkip(new RsCtx(f), root)) {
     r.text = text;
+    r.echoed = true;
     return r;
   }
+  rsSkipContextUpdate(new RsCtx(f), root, -1);
   const v = new RsVisitor(f);
   v.isMacroDef = isMacroDef;
   v.lastPos = 0;
@@ -136,7 +141,7 @@ const anyLineEndsInWhitespace = (s: string): boolean => {
  */
 export const rsHasTrailingWhitespaceError = (r: RsFormatted, errorOnUnformatted: boolean): boolean => {
   const s = r.text;
-  if (!anyLineEndsInWhitespace(s)) {
+  if (r.echoed || !anyLineEndsInWhitespace(s)) {
     return false;
   }
   const skipped = r.skipped;
@@ -180,6 +185,12 @@ export const rsFormatSnippet = (parent: RsCtx, code: string, cfg: RsConfig, isMa
   const r = rsFormatSource(strBytes(code), n, code, cfg, isMacroDef);
   if (r.unsupported) {
     parent.unsupported(r.why);
+    return null;
+  }
+  if (r.echoed) {
+    // format_snippet's session takes the snippet as stdin, and
+    // echo_back_stdin writes it to rustfmt's own stdout.
+    parent.unsupported("#![rustfmt::skip] at the start of a macro body");
     return null;
   }
   if (r.parseFailed || r.broken) {

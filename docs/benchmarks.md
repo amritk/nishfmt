@@ -251,6 +251,58 @@ nitrocop, another Rust reimplementation of RuboCop, matched on fewer than a
 quarter of the files of an earlier sample and is left out. rustfmt is itself
 native.
 
+## Rust: rust-lang/rust
+
+The rust-lang/rust repository (40,020 `.rs` files, 130 MB) is a corpus of
+its own, built and compared as the others are; at nishfmt's style, not its
+own `rustfmt.toml`. rustfmt never finishes one file,
+`tests/ui/closures/deeply-nested_closures.rs`, so the reference is capped at
+60 seconds a file, and that file counts as rejected:
+
+```bash
+echo "rust rust-lang/rust 82fc18122e80aeba09c437f77928b43910fd148c" > /tmp/rustc.txt
+export REPOLIST=/tmp/rustc.txt REPOS=bench/work/repos-rustc CORPUS=bench/work/corpus-rustc
+bash bench/corpus/fetch.sh
+RUSTFMT="timeout 60 rustfmt +1.99.1" bash bench/corpus/mk.sh rust
+bash bench/corpus/cmp.sh dist/nishfmt rust
+bash bench/corpus/verify-rust.sh
+```
+
+`verify-rust.sh` checks nishfmt's output with rustfmt 1.10.0 itself, file by
+file through stdin: what passes, what rustfmt would still change (split into
+files nishfmt skipped and files it formatted), and any file rustfmt rejects
+that nishfmt changed although rustfmt rejects its source too, which must be
+none. On 2026-12-02, at 7926cf8, nishfmt's output is identical to rustfmt's
+on all 38,126 files rustfmt formats, and nishfmt skips none of them but
+the nested closures file (rustfmt does not finish it either). Of those,
+38,065 pass; 36 rustfmt would change again (it is not idempotent on them);
+and on 25 rustfmt rejects its own output (its formatting breaks them, as in
+`tests/pretty/where-clauses.rs`), which nishfmt reproduces byte for byte. No file rustfmt rejects was changed.
+
+To time it, leave out the 11 files rustfmt hangs on (the one above, and the
+10 under `src/tools/rustfmt/tests/{source,target}/cfg_select/`, which hang
+only when rustfmt is given their paths) from a copy of `raw/` under another
+`$CORPUS`, and run `time.sh` on it. On a 4-core container (Intel Xeon, 2.3
+GHz, x86_64), 39,998 files (130 MB), at d1399dc:
+
+```
+rust: 39998 files, 130 MB
+  machine  Intel(R) Xeon(R) Processor @ 2.30GHz, 4 cores, x86_64
+  tools    nishfmt 0.3.0, rustfmt 1.10.0-stable (58cf8f9c35 2026-10-13)
+
+                         4 cores                      1 core
+  nishfmt                2.78 s (2.71-2.94, n=5)      9.67 s (9.10-10.31, n=5)
+  rustfmt                15.00 s (n=1)                59.07 s (n=1)
+  nishfmt is faster by   5.4x                         6.1x
+```
+
+nishfmt's times are medians of five interleaved runs; rustfmt runs once on
+each side, 100 files a process.
+
+nishfmt goes past 3 GB of memory on the nested closures file before it
+gives up on it (its worker dies and the file is skipped), so leave that
+file out on a machine with little memory.
+
 ## C++ against a repository
 
 ```bash

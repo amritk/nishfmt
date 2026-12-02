@@ -13,8 +13,12 @@ import {
   IT_AUTO,
   IT_CONST,
   IT_DEFAULT,
+  IT_FINAL,
+  IT_TYPE_CONST,
   IT_MUT,
   IT_NEGATIVE,
+  IT_RESTRICT_IN,
+  IT_REUSE,
   IT_SAFE,
   IT_UNSAFE,
   LOCAL_SUPER,
@@ -31,6 +35,7 @@ import {
   PA_MUT,
   PA_REF_MUT,
   PA_SELF_EXPLICIT,
+  PA_SELF_PIN,
   PA_SELF_REF,
   PA_SELF_VALUE,
   RsAst,
@@ -39,6 +44,7 @@ import {
   VD_UNIT,
   VIS_CRATE,
   VIS_RESTRICTED,
+  WH_HAS_WHERE,
 } from "./ast";
 import { rsAttrsContainSkip, rsRewriteNodeAttrs, rsRewriteAttrs } from "./attr";
 import {
@@ -124,7 +130,7 @@ import {
 } from "./utils";
 import { RsVisitor } from "./visitor";
 import { rsNA, rsNAtn, rsNB, rsNC, rsND, rsNE, rsNFl, rsNHi, rsNKind, rsNLn, rsNLo, rsNX, rsTokAt } from "./nodes";
-import { add32, sub32 } from "../core/arr";
+import { add32, atI32, sub32 } from "../core/arr";
 
 // ---------------------------------------------------------------- Local (let)
 
@@ -308,11 +314,36 @@ export const rsFormatForeignMod = (v: RsVisitor, item: i32): void => {
   v.lastPos = hi;
 };
 
+/**
+ * A foreign item's `attrs` as rustc has them: the outer attributes, then, for
+ * a fn with a body (which rustc parses and rejects later), the body's inner
+ * attributes.
+ */
+const foreignItemAttrs = (ast: RsAst, item: i32): i32[] => {
+  const attrs: i32[] = [];
+  for (let i = 0; i < rsNAtn(ast, item); i++) {
+    attrs.push(ast.attr(item, i));
+  }
+  const body = rsNKind(ast, item) === N_FN ? rsNC(ast, item) : -1;
+  if (body >= 0) {
+    for (let i = 0; i < rsNAtn(ast, body); i++) {
+      attrs.push(ast.attr(body, i));
+    }
+  }
+  return attrs;
+};
+
+/**
+ * visit_foreign_item: the rewrite is pushed from the first attribute's lo.
+ * When that is a body's inner attribute, the missing span before it is the
+ * fn's own header, which format_missing_with_indent writes out first.
+ */
 const formatForeignItem = (v: RsVisitor, item: i32): void => {
   const ast = v.ast;
   const rw = rsRewriteForeignItem(v.ctx(), item, v.shape());
   const hi = rsNHi(ast, item);
-  const lo = rsNAtn(ast, item) === 0 ? rsNLo(ast, item) : rsNLo(ast, ast.attr(item, 0));
+  const attrs = foreignItemAttrs(ast, item);
+  const lo = attrs.length === 0 ? rsNLo(ast, item) : rsNLo(ast, atI32(attrs, 0));
   v.pushRewrite(lo, hi, rw);
   v.lastPos = hi;
 };
@@ -320,7 +351,8 @@ const formatForeignItem = (v: RsVisitor, item: i32): void => {
 /** Rewrite for ast::ForeignItem. */
 const rsRewriteForeignItem = (ctx: RsCtx, item: i32, shape: RsShape): string | null => {
   const ast = ctx.ast;
-  const attrsStr = rsRewriteNodeAttrs(ctx, item, shape);
+  const attrs = foreignItemAttrs(ast, item);
+  const attrsStr = rsRewriteAttrs(ctx, attrs, shape);
   if (attrsStr === null) {
     return null;
   }
@@ -364,7 +396,13 @@ const rsRewriteForeignItem = (ctx: RsCtx, item: i32, shape: RsShape): string | n
   if (itemStr === null) {
     return null;
   }
-  const mlo = rsNAtn(ast, item) === 0 ? lo : rsNHi(ast, ast.attr(item, sub32(rsNAtn(ast, item), 1)));
+  const na = toI32(attrs.length);
+  const mlo = na === 0 ? lo : rsNHi(ast, atI32(attrs, sub32(na, 1)));
+  // mk_sp(last attr hi, item lo): a body's inner attribute ends after the
+  // item starts, and Span::new swaps the two.
+  if (mlo > lo) {
+    return rsCombineStrsWithMissingComments(ctx, attrsStr, itemStr, lo, mlo, shape, false);
+  }
   return rsCombineStrsWithMissingComments(ctx, attrsStr, itemStr, mlo, lo, shape, false);
 };
 
@@ -813,7 +851,12 @@ export const rsRewriteParam = (ctx: RsCtx, p: i32, shape: RsShape): string | nul
     let selfStr = "";
     if ((f & PA_SELF_REF) !== 0) {
       const lt = rsND(ast, p) >= 0 ? rsRewriteLifetimeTok(ctx, rsND(ast, p)) + " " : "";
-      selfStr = "&" + lt + ((f & PA_REF_MUT) !== 0 ? "mut " : "") + "self";
+      if ((f & PA_SELF_PIN) !== 0) {
+        // SelfKind::Pinned: `&{lt}pin {mut|const} self`.
+        selfStr = "&" + lt + "pin " + ((f & PA_REF_MUT) !== 0 ? "mut" : "const") + " self";
+      } else {
+        selfStr = "&" + lt + ((f & PA_REF_MUT) !== 0 ? "mut " : "") + "self";
+      }
     } else if ((f & PA_SELF_EXPLICIT) !== 0) {
       const ts = rsRewriteTy(ctx, rsNB(ast, p), rsShapeLegacy(cfg.maxWidth, 0, 0));
       if (ts === null) {
@@ -1562,20 +1605,20 @@ export const rsVisitEnum = (v: RsVisitor, item: i32): void => {
     v.f.broken = true;
     return;
   }
+  // visit_item's format_missing_with_indent(item.lo) runs before the variant
+  // list raises the block indent, so the header keeps the item's indent even
+  // when the list fails.
+  v.formatMissingWithIndent(lo);
+  v.pushStr(header + gs);
+  v.lastPos = bodyStart;
   const s = formatVariantList(v, item, bodyStart, hi);
   if (s !== null && nv === 0) {
-    v.pushRewrite(lo, hi, header + gs + s);
-    return;
-  }
-  if (s !== null) {
-    const indent = v.indentStr();
+    v.pushStr(s);
+  } else {
+    v.pushRewrite(bodyStart, hi, s);
     v.blockUnindent();
-    v.pushRewrite(lo, hi, `${header}${gs}\n${indent}${s}`);
-    return;
   }
-  v.pushRewrite(lo, bodyStart, header + gs);
-  v.pushRewrite(bodyStart, hi, null);
-  v.blockUnindent();
+  v.lastPos = hi;
 };
 
 const formatVariantList = (v: RsVisitor, item: i32, bodyLo: i32, bodyHi: i32): string | null => {
@@ -1705,7 +1748,11 @@ const rewriteStatic = (ctx: RsCtx, item: i32, bi: i32, al: i32): string | null =
   const isConst = rsNKind(ast, item) === N_CONST;
   const g = isConst ? rsNA(ast, item) : -1;
   // rustfmt 1.10 does not format generic const items (generic_const_items): kept as written.
-  if (g >= 0 && (rsNLn(ast, rsNA(ast, g)) > 0 || rsNLn(ast, g) > 0)) {
+  // A bare `where` counts: rustc's WhereClause::is_empty needs no `where` token too.
+  if (
+    g >= 0 &&
+    (rsNLn(ast, rsNA(ast, g)) > 0 || (rsNFl(ast, rsNA(ast, g)) & WH_HAS_WHERE) !== 0 || rsNLn(ast, g) > 0)
+  ) {
     return null;
   }
   const ty = rsNB(ast, item);
@@ -1717,10 +1764,10 @@ const rewriteStatic = (ctx: RsCtx, item: i32, bi: i32, al: i32): string | null =
     }
   }
   const f = rsNFl(ast, item);
-  const defaultness = isConst && (f & IT_DEFAULT) !== 0 ? "default " : "";
+  const defaultness = !isConst ? "" : (f & IT_DEFAULT) !== 0 ? "default " : (f & IT_FINAL) !== 0 ? "final " : "";
   const safety = !isConst && (f & IT_UNSAFE) !== 0 ? "unsafe " : !isConst && (f & IT_SAFE) !== 0 ? "safe " : "";
   const mutStr = !isConst && (f & IT_MUT) !== 0 ? "mut " : "";
-  let prefix = `${rsFormatVisibility(ctx, rsNE(ast, item))}${defaultness}${safety}${isConst ? "const" : "static"} ${mutStr}${rsIdentStr(ctx, rsND(ast, item))}${generics}: `;
+  let prefix = `${rsFormatVisibility(ctx, rsNE(ast, item))}${defaultness}${safety}${!isConst ? "static" : (f & IT_TYPE_CONST) !== 0 ? "type const" : "const"} ${mutStr}${rsIdentStr(ctx, rsND(ast, item))}${generics}: `;
   const ts0 = rsShapeIndented(bi, 0, cfg).offsetLeft(add32(rsLastLineWidth(prefix, cfg.tabSpaces), 2));
   if (ts0 === null) {
     return null;
@@ -1743,7 +1790,9 @@ const rewriteStatic = (ctx: RsCtx, item: i32, bi: i32, al: i32): string | null =
   const expr = rsNC(ast, item);
   if (expr >= 0) {
     const commentsLo = ctx.spanAfter(rsNLo(ast, item), rsNHi(ast, item), "=");
-    const exprLo = rsLoWithAttrs(ast, expr);
+    // expr.span.lo(): after the expression's attributes, which the
+    // comments span then holds.
+    const exprLo = rsNLo(ast, expr);
     const lhs = `${prefix}${tyStr} =`;
     const remaining = ctx.budget(add32(bi, 1));
     const r = rsRewriteAssignRhsWithComments(
@@ -1904,7 +1953,10 @@ export const rsFormatImpl = (ctx: RsCtx, item: i32, bi: i32, al: i32): string | 
   const g = rsNA(ast, item);
   const w = rsNA(ast, g);
   const selfTy = rsNC(ast, item);
-  const ni = rsNLn(ast, item);
+  // `reuse impl Trait for S ...`: rustc gives the impl one item, a glob
+  // delegation whose span starts at `reuse`, before the impl's `{`.
+  const reuse = (rsNFl(ast, item) & IT_REUSE) !== 0;
+  const ni = reuse ? 1 : rsNLn(ast, item);
   const lo = rsNLo(ast, item);
   const hi = rsNHi(ast, item);
   const refAndType = formatImplRefAndType(ctx, item, bi, al);
@@ -1991,6 +2043,14 @@ export const rsFormatImpl = (ctx: RsCtx, item: i32, bi: i32, al: i32): string | 
     return null;
   }
   const openPos2 = add32(op2, 1);
+  if (reuse) {
+    // visit_impl_items reaches that item, and format_missing_indent panics
+    // on the inverted span from the `{` back to `reuse`: a rustfmt panic,
+    // which format_snippet catches (a macro body) and a file does not.
+    ctx.f.broken = true;
+    ctx.f.why = "reuse impl with a block";
+    return null;
+  }
   if (ni > 0 || rsContainsComment(rsCut(sn2, openPos2, toI32(sn2.length)))) {
     const sub = new RsVisitor(ctx.f);
     sub.bi = add32(bi, cfg.tabSpaces);
@@ -2023,6 +2083,8 @@ const formatImplRefAndType = (ctx: RsCtx, item: i32, bi: i32, al: i32): string |
   if (ofTrait >= 0) {
     if ((f & IT_DEFAULT) !== 0) {
       result = result + "default ";
+    } else if ((f & IT_FINAL) !== 0) {
+      result = result + "final ";
     }
     if ((f & IT_CONST) !== 0) {
       result = result + "const ";
@@ -2105,7 +2167,11 @@ export const rsFormatTrait = (ctx: RsCtx, item: i32, bi: i32, al: i32): string |
   const lo = rsNLo(ast, item);
   const hi = rsNHi(ast, item);
   const f = rsNFl(ast, item);
-  let result = `${rsFormatVisibility(ctx, rsNE(ast, item))}${(f & IT_CONST) !== 0 ? "const " : ""}${(f & IT_UNSAFE) !== 0 ? "unsafe " : ""}${(f & IT_AUTO) !== 0 ? "auto " : ""}trait `;
+  // format_impl_restriction: `in ` unless the restriction was the shorthand.
+  const restriction = rsNC(ast, item);
+  const implRestriction =
+    restriction >= 0 ? `impl(${(f & IT_RESTRICT_IN) !== 0 ? "in " : ""}${rsPathSegmentsStr(ctx, restriction)}) ` : "";
+  let result = `${rsFormatVisibility(ctx, rsNE(ast, item))}${implRestriction}${(f & IT_CONST) !== 0 ? "const " : ""}${(f & IT_UNSAFE) !== 0 ? "unsafe " : ""}${(f & IT_AUTO) !== 0 ? "auto " : ""}trait `;
   const bodyLo = ctx.spanAfter(lo, hi, "{");
   const shape = rsShapeIndented(bi, al, cfg).offsetLeft(toI32(result.length));
   if (shape === null) {

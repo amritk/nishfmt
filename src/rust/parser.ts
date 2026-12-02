@@ -6,7 +6,7 @@
 // Developers), for rustfmt 1.10.0 (MIT OR Apache-2.0, Copyright The Rust
 // Project Developers).
 
-import { atI32, growI32, sub32 } from "../core/arr";
+import { add32, atI32, growI32, sub32 } from "../core/arr";
 import { fault } from "../core/fault";
 import {
   KW_AS,
@@ -14,6 +14,7 @@ import {
   KW_AUTO,
   KW_AWAIT,
   KW_BECOME,
+  KW_BIKESHED,
   KW_BOX,
   KW_BREAK,
   KW_CONST,
@@ -22,6 +23,13 @@ import {
   KW_DEFAULT,
   KW_DO,
   KW_DYN,
+  KW_PIN,
+  KW_FINAL,
+  KW_CONTRACT_REQUIRES,
+  KW_CONTRACT_ENSURES,
+  KW_RESERVED_LT,
+  KW_REUSE,
+  KW_STATIC_LT,
   KW_TYPEOF,
   KW_ELSE,
   KW_ENUM,
@@ -56,11 +64,13 @@ import {
   KW_TRY,
   KW_TYPE,
   KW_UNDERSCORE,
+  KW_UNDERSCORE_LT,
   KW_UNION,
   KW_UNSAFE,
   KW_USE,
   KW_WHERE,
   KW_WHILE,
+  KW_YEET,
   KW_YIELD,
   RsTokens,
   T_AND,
@@ -128,13 +138,17 @@ import {
   rsIsReserved,
 } from "./lexer";
 import {
+  ADDR_PIN,
   ADDR_RAW,
   AT_DOC,
   AT_DOC_BLOCK,
   AT_INNER,
   AT_UNSAFE,
+  AW_USE,
+  AW_YIELD,
   BLK_UNSAFE,
   BM_MUT,
+  BM_PIN,
   BM_REF,
   BM_REF_MUT,
   CL_ASYNC,
@@ -148,7 +162,9 @@ import {
   FN_ASYNC,
   FN_CONST,
   FN_DEFAULT,
+  FN_FINAL,
   FN_EXTERN,
+  FN_GEN,
   FN_SAFE,
   FN_UNSAFE,
   FOR_AWAIT,
@@ -158,13 +174,18 @@ import {
   IT_AUTO,
   IT_CONST,
   IT_DEFAULT,
+  IT_FINAL,
+  IT_TYPE_CONST,
   IT_LOADED,
   IT_MACRO_RULES,
   IT_MUT,
   IT_NEGATIVE,
+  IT_RESTRICT_IN,
+  IT_REUSE,
   IT_SAFE,
   IT_SEMI,
   IT_UNSAFE,
+  MATCH_POSTFIX,
   MS_BRACES,
   MS_NOBRACES,
   MS_SEMI,
@@ -175,7 +196,9 @@ import {
   N_BOUNDS,
   N_CONST,
   N_CONSTRAINT,
+  N_CONST_BLOCK_ITEM,
   N_CRATE,
+  N_DELEGATION,
   N_ENUM,
   N_EXFIELD,
   N_EXTERN_CRATE,
@@ -205,6 +228,7 @@ import {
   N_EX_MAC,
   N_EX_MATCH,
   N_EX_METHOD,
+  N_EX_MOVE,
   N_EX_PAREN,
   N_EX_PATH,
   N_EX_RANGE,
@@ -239,10 +263,12 @@ import {
   N_PATFIELD,
   N_PATH,
   N_PAT_BOX,
+  N_PAT_DEREF,
   N_PAT_IDENT,
   N_PAT_LIT,
   N_PAT_MAC,
   N_PAT_NEVER,
+  N_PAT_GUARD,
   N_PAT_OR,
   N_PAT_PAREN,
   N_PAT_PATH,
@@ -271,6 +297,7 @@ import {
   N_TYPE_ALIAS,
   N_TY_ARRAY,
   N_TY_CVARARGS,
+  N_TY_DUMMY,
   N_TY_DYN,
   N_TY_FN,
   N_TY_IMPL,
@@ -283,6 +310,7 @@ import {
   N_TY_REF,
   N_TY_SLICE,
   N_TY_TUP,
+  N_TY_UNSAFE_BINDER,
   N_UNION,
   N_USE,
   N_USE_BOUND,
@@ -299,6 +327,7 @@ import {
   PA_MUT,
   PA_REF_MUT,
   PA_SELF_EXPLICIT,
+  PA_SELF_PIN,
   PA_SELF_REF,
   PA_SELF_VALUE,
   PS_REST,
@@ -317,6 +346,7 @@ import {
   TB_NEGATIVE,
   TB_PAREN,
   TY_DYN,
+  TY_PIN,
   UN_DEREF,
   UN_NEG,
   UN_NOT,
@@ -513,6 +543,11 @@ export class RsParser {
     const p = this.p;
     if (p < this.end) {
       const his = this.t.hi;
+      // expect_lifetime: a lifetime the parser reads (never one inside a
+      // token tree, which is skipped whole) may not be a reserved word.
+      if (atI32(this.t.kind, p) === T_LIFETIME && atI32(this.t.kw, p) === KW_RESERVED_LT) {
+        this.failed = true;
+      }
       if (p >= 0 && p < his.length) {
         this.ph = his[p];
         this.p = p + 1;
@@ -526,6 +561,16 @@ export class RsParser {
   fail(): i32 {
     this.failed = true;
     return -1;
+  }
+
+  /** eat_label's KeywordLabel: a label may not be a reserved word, `'_` and `'static` included. */
+  isKeywordLabel(): boolean {
+    const p = this.p;
+    if (this.off >= 0 || p >= this.end || atI32(this.t.kind, p) !== T_LIFETIME) {
+      return false;
+    }
+    const k = atI32(this.t.kw, p);
+    return k === KW_RESERVED_LT || k === KW_STATIC_LT || k === KW_UNDERSCORE_LT;
   }
 
   is(k: i32): boolean {
@@ -1004,7 +1049,7 @@ export class RsParser {
       if (k === KW_FN) {
         return true;
       }
-      if (k === KW_CONST || k === KW_ASYNC || k === KW_UNSAFE || k === KW_SAFE) {
+      if (k === KW_CONST || k === KW_ASYNC || k === KW_GEN_2024 || k === KW_UNSAFE || k === KW_SAFE) {
         i++;
         continue;
       }
@@ -1074,12 +1119,23 @@ export class RsParser {
       }
       return -1;
     }
+    // complain_if_pub_macro: an item macro call or a `macro_rules!` definition
+    // takes no visibility (an error rustc recovers from; rustfmt fails on it).
+    if (vis >= 0) {
+      const ik = atI32(this.ast.kind, it);
+      if (ik === N_MAC_ITEM || (ik === N_MACRO_DEF && (atI32(this.ast.fl, it) & IT_MACRO_RULES) !== 0)) {
+        return this.fail();
+      }
+    }
     rsPrPut(this.ast.e, it, vis);
     rsPrPut(this.ast.lo, it, lo);
     return it;
   }
 
   parseItemKind(lo: i32, macAllowed: boolean, assoc: boolean): i32 {
+    if (this.isKw(KW_FINAL)) {
+      return this.parseFinalItem(lo, assoc);
+    }
     const k = this.kw();
     // `default` (impl items, specialization).
     let def = false;
@@ -1100,7 +1156,7 @@ export class RsParser {
       }
     }
     const kk = this.kw();
-    if (kk === KW_USE) {
+    if (kk === KW_USE && !this.isUseClosure()) {
       return this.parseUse(lo);
     }
     if (this.isFnFront()) {
@@ -1116,6 +1172,10 @@ export class RsParser {
       }
       return this.parseForeignMod(lo, false);
     }
+    // check_trait_front_matter, then parse_item_trait.
+    if (this.isTraitFront()) {
+      return this.parseTraitFront(lo);
+    }
     if (kk === KW_UNSAFE) {
       const k1 = this.laKw(1);
       if (k1 === KW_EXTERN && (this.la(2) === T_LBRACE || this.la(3) === T_LBRACE)) {
@@ -1125,14 +1185,6 @@ export class RsParser {
       if (k1 === KW_IMPL) {
         this.bump();
         return this.parseImpl(lo, IT_UNSAFE | (def ? IT_DEFAULT : 0));
-      }
-      if (k1 === KW_TRAIT || (k1 === KW_AUTO && this.laKw(2) === KW_TRAIT)) {
-        this.bump();
-        const tr = this.parseTrait(lo);
-        if (tr >= 0) {
-          rsPrOr(this.ast.fl, tr, IT_UNSAFE);
-        }
-        return tr;
       }
       if (k1 === KW_MOD) {
         this.bump();
@@ -1154,7 +1206,26 @@ export class RsParser {
     }
     if (kk === KW_CONST) {
       const k1 = this.la(1);
-      if (k1 === T_LBRACE || k1 === T_OR || k1 === T_OROR || this.laKw(1) === KW_MOVE) {
+      // check_inline_const: a const block item where AllowConstBlockItems is
+      // Yes (a module's items, which allow macro items too) or DoesNotMatter
+      // (a trait, impl or extern block, which then rejects it).
+      if (k1 === T_LBRACE && (macAllowed || assoc)) {
+        if (assoc) {
+          return this.fail();
+        }
+        const cb = this.nd(N_CONST_BLOCK_ITEM, lo);
+        rsPrPut(this.ast.x, cb, this.p);
+        this.bump(); // const
+        const gvc = this.parseBlock(this.lo(), 0);
+        rsPrPut(this.ast.a, cb, gvc);
+        // parse_block: an inner attribute is not permitted in this context.
+        if (!this.failed && this.lastBlockInner > 0) {
+          return this.fail();
+        }
+        return this.fin(cb);
+      }
+      const w1 = this.laKw(1);
+      if (k1 === T_LBRACE || k1 === T_OR || k1 === T_OROR || w1 === KW_MOVE || w1 === KW_USE || w1 === KW_STATIC) {
         return -1; // a const block or const closure
       }
       // check_impl_frontmatter, then `const` and `unsafe` in that order.
@@ -1165,14 +1236,6 @@ export class RsParser {
           this.bump();
         }
         return this.parseImpl(lo, IT_CONST | (unsafeToo ? IT_UNSAFE : 0) | (def ? IT_DEFAULT : 0));
-      }
-      if (this.laKw(1) === KW_TRAIT) {
-        this.bump();
-        const tr = this.parseTrait(lo);
-        if (tr >= 0) {
-          rsPrOr(this.ast.fl, tr, IT_CONST);
-        }
-        return tr;
       }
       const c = this.parseConst(lo);
       if (c >= 0 && def) {
@@ -1192,11 +1255,36 @@ export class RsParser {
       this.bump();
       return this.parseStatic(lo, IT_SAFE);
     }
-    if (kk === KW_TRAIT || (kk === KW_AUTO && this.laKw(1) === KW_TRAIT)) {
-      return this.parseTrait(lo);
+    // is_reuse_item, before `mod` as in parse_item_kind.
+    const reuse = this.isReuseItem();
+    if (reuse === 1) {
+      return this.parseDelegation(lo);
+    }
+    if (reuse === 2) {
+      this.bump(); // reuse
+      // parse_item_impl: `const`, then `unsafe`, then `impl`.
+      let q = IT_REUSE | (def ? IT_DEFAULT : 0);
+      if (this.eatKw(KW_CONST)) {
+        q = q | IT_CONST;
+      }
+      if (this.eatKw(KW_UNSAFE)) {
+        q = q | IT_UNSAFE;
+      }
+      if (!this.isKw(KW_IMPL)) {
+        return this.fail();
+      }
+      return this.parseImpl(lo, q);
     }
     if (kk === KW_MOD) {
       return this.parseMod(lo);
+    }
+    if (kk === KW_TYPE && this.isTypeConst()) {
+      this.bump(); // type
+      const tc = this.parseConst(lo);
+      if (tc >= 0) {
+        rsPrOr(this.ast.fl, tc, IT_TYPE_CONST | (def ? IT_DEFAULT : 0));
+      }
+      return tc;
     }
     if (kk === KW_TYPE) {
       const ta = this.parseTypeAlias(lo);
@@ -1248,6 +1336,73 @@ export class RsParser {
       return this.fin(it);
     }
     return -1;
+  }
+
+  /**
+   * parse_defaultness ate `final` (a reserved word): the items that take a
+   * defaultness keep it (a fn, a const item, an impl; a type alias's is
+   * dropped by rustfmt, an inherent impl's by rustc); any other item is
+   * InappropriateFinal, and no item FinalNotFollowedByItem. A delegation
+   * takes it too, but is not handled here.
+   */
+  parseFinalItem(lo: i32, assoc: boolean): i32 {
+    this.bump(); // final
+    if (this.isFnFront()) {
+      const f = this.parseFn(lo, assoc);
+      if (f >= 0) {
+        rsPrOr(this.ast.fl, f, FN_FINAL);
+      }
+      return f;
+    }
+    const kk = this.kw();
+    if (kk === KW_TYPE && this.isTypeConst()) {
+      this.bump(); // type
+      const tc = this.parseConst(lo);
+      if (tc >= 0) {
+        rsPrOr(this.ast.fl, tc, IT_TYPE_CONST | IT_FINAL);
+      }
+      return tc;
+    }
+    if (kk === KW_TYPE) {
+      return this.parseTypeAlias(lo);
+    }
+    if (kk === KW_IMPL) {
+      return this.parseImpl(lo, IT_FINAL);
+    }
+    if (kk === KW_UNSAFE && this.laKw(1) === KW_IMPL) {
+      this.bump();
+      return this.parseImpl(lo, IT_UNSAFE | IT_FINAL);
+    }
+    if (kk === KW_CONST) {
+      const k1 = this.la(1);
+      const w1 = this.laKw(1);
+      if (k1 === T_LBRACE || k1 === T_OR || k1 === T_OROR || w1 === KW_MOVE || w1 === KW_USE || w1 === KW_STATIC) {
+        return this.fail(); // a const block or closure
+      }
+      const unsafeToo = this.laKw(1) === KW_UNSAFE && this.laKw(2) === KW_IMPL;
+      if (this.laKw(1) === KW_IMPL || unsafeToo) {
+        this.bump();
+        if (unsafeToo) {
+          this.bump();
+        }
+        return this.parseImpl(lo, IT_CONST | (unsafeToo ? IT_UNSAFE : 0) | IT_FINAL);
+      }
+      const c = this.parseConst(lo);
+      if (c >= 0) {
+        rsPrOr(this.ast.fl, c, IT_FINAL);
+      }
+      return c;
+    }
+    return this.fail();
+  }
+
+  /** At `type`: parse_constness takes the `const` after it unless a const block or closure follows. */
+  isTypeConst(): boolean {
+    if (this.laKw(1) !== KW_CONST) {
+      return false;
+    }
+    const k2 = this.la(2);
+    return k2 !== T_LBRACE && k2 !== T_OR && k2 !== T_OROR && this.laKw(2) !== KW_MOVE;
   }
 
   isPathStart(): boolean {
@@ -1340,7 +1495,8 @@ export class RsParser {
     } else {
       rsPrPut(this.ast.fl, n, UT_SIMPLE);
       if (this.eatKw(KW_AS)) {
-        if (this.tk() !== T_IDENT) {
+        // parse_rename: parse_ident_or_underscore.
+        if (!this.isIdent() && this.kw() !== KW_UNDERSCORE) {
           return this.fail();
         }
         rsPrPut(this.ast.d, n, this.identTok());
@@ -1359,6 +1515,10 @@ export class RsParser {
     }
     const orig = this.identTok();
     if (this.eatKw(KW_AS)) {
+      // parse_rename: parse_ident_or_underscore.
+      if (!this.isIdent() && this.kw() !== KW_UNDERSCORE) {
+        return this.fail();
+      }
       rsPrPut(this.ast.d, n, this.identTok());
       rsPrPut(this.ast.c, n, orig);
     } else {
@@ -1372,6 +1532,11 @@ export class RsParser {
     const k = this.tk();
     if (k === T_STR || k === T_RSTR) {
       const i = this.p;
+      // parse_str_lit reads it with MetaItemLit::from_token_lit, which
+      // rejects a suffix on a string.
+      if (atI32(this.t.suf, i) < atI32(this.t.hi, i)) {
+        return this.fail();
+      }
       this.bump();
       return i;
     }
@@ -1424,6 +1589,15 @@ export class RsParser {
           this.failed = true;
           return;
         }
+        this.failed = true;
+        return;
+      }
+      // An extern block takes no delegation (error_bad_item_kind), and a
+      // trait or impl no `reuse impl` (ImplReuseInherentImpl's sibling:
+      // "implementation is not supported in `trait`s or `impl`s").
+      const ik = atI32(this.ast.kind, it);
+      const reuseImpl = ik === N_IMPL && (atI32(this.ast.fl, it) & IT_REUSE) !== 0;
+      if ((mode === 2 && (ik === N_DELEGATION || reuseImpl)) || (mode === 1 && reuseImpl)) {
         this.failed = true;
         return;
       }
@@ -1491,6 +1665,11 @@ export class RsParser {
     if (this.eatKw(KW_ASYNC)) {
       f = f | FN_ASYNC;
     }
+    // parse_coroutine_kind: `gen` after `async`, or alone (`gen` is a
+    // keyword from edition 2024).
+    if (this.eatKw(KW_GEN_2024)) {
+      f = f | FN_GEN;
+    }
     if (this.eatKw(KW_UNSAFE)) {
       f = f | FN_UNSAFE;
     } else if (this.eatKw(KW_SAFE)) {
@@ -1510,6 +1689,7 @@ export class RsParser {
     rsPrPut(this.ast.a, n, g);
     const gv7 = this.parseFnDecl(true);
     rsPrPut(this.ast.b, n, gv7);
+    this.parseContract();
     this.parseWhereInto(g);
     if (this.failed) {
       return -1;
@@ -1523,6 +1703,31 @@ export class RsParser {
     const gv8 = this.parseBlock(this.lo(), 0);
     rsPrPut(this.ast.c, n, gv8);
     return this.fin(n);
+  }
+
+  /**
+   * parse_contract: `contract_requires { .. }` (a block) then `contract_ensures
+   * expr`. rustfmt keeps no node for it: the text is what lies between the
+   * fn's decl and its body.
+   */
+  parseContract(): void {
+    if (this.isKw(KW_CONTRACT_REQUIRES)) {
+      this.bump();
+      if (!this.is(T_LBRACE)) {
+        this.fail();
+        return;
+      }
+      this.parseBlock(this.lo(), 0);
+      // parse_block: an inner attribute is not permitted in this context.
+      if (!this.failed && this.lastBlockInner > 0) {
+        this.fail();
+        return;
+      }
+    }
+    if (!this.failed && this.isKw(KW_CONTRACT_ENSURES)) {
+      this.bump();
+      this.parseExpr();
+    }
   }
 
   parseFnDecl(items: boolean): i32 {
@@ -1552,7 +1757,12 @@ export class RsParser {
     const lo = this.lo();
     const am = this.sp;
     const na = this.outerAttrs();
-    const sp = first ? this.parseSelfParam() : -1;
+    // parse_param_general tries a self param everywhere; past the first
+    // (and in parenthesized args, which have none) it is an error.
+    const sp = this.parseSelfParam();
+    if (sp >= 0 && !first) {
+      return this.fail();
+    }
     if (sp >= 0) {
       this.setAttrs(sp, am, na);
       return sp;
@@ -1620,10 +1830,15 @@ export class RsParser {
         s = 1;
       }
       let f = 0;
+      const w1 = this.laKwAt(s + 1);
+      const w2 = this.laKwAt(s + 2);
       if (this.isSelfAt(s + 1)) {
         f = PA_SELF_REF;
-      } else if (this.laKwAt(s + 1) === KW_MUT && this.isSelfAt(s + 2)) {
+      } else if (w1 === KW_MUT && this.isSelfAt(s + 2)) {
         f = PA_SELF_REF | PA_REF_MUT;
+      } else if (w1 === KW_PIN && (w2 === KW_MUT || w2 === KW_CONST) && this.isSelfAt(s + 3)) {
+        // is_isolated_pin_mut_self, is_isolated_pin_const_self
+        f = PA_SELF_REF | PA_SELF_PIN | (w2 === KW_MUT ? PA_REF_MUT : 0);
       } else {
         return -1;
       }
@@ -1633,7 +1848,10 @@ export class RsParser {
         rsPrPut(this.ast.d, n, this.p);
         this.bump();
       }
-      if ((f & PA_REF_MUT) !== 0) {
+      if ((f & PA_SELF_PIN) !== 0) {
+        this.bump(); // pin
+        this.bump(); // const or mut
+      } else if ((f & PA_REF_MUT) !== 0) {
         this.bump();
       }
       this.bump(); // self
@@ -1668,8 +1886,13 @@ export class RsParser {
 
   /** Generics at `<`, or empty ones at the current position. */
   parseGenerics(): i32 {
+    return this.parseGenericsOpt(true);
+  }
+
+  /** parse_generics; with `allowLt` false, Generics::default() at the previous token's end. */
+  parseGenericsOpt(allowLt: boolean): i32 {
     const g = this.nd(N_GENERICS, this.lo());
-    if (this.isLt()) {
+    if (allowLt && this.isLt()) {
       this.eatLt();
       const mark = this.sp;
       while (!this.failed && !this.isGt()) {
@@ -1712,7 +1935,7 @@ export class RsParser {
     } else if (this.isKw(KW_CONST)) {
       rsPrPut(this.ast.fl, n, GP_CONST);
       this.bump();
-      rsPrPut(this.ast.d, n, this.identTok());
+      rsPrPut(this.ast.d, n, this.itemIdent()); // parse_ident
       this.expect(T_COLON);
       const gv16 = this.parseTy();
       rsPrPut(this.ast.a, n, gv16);
@@ -1722,7 +1945,7 @@ export class RsParser {
       }
     } else {
       rsPrPut(this.ast.fl, n, GP_TYPE);
-      rsPrPut(this.ast.d, n, this.identTok());
+      rsPrPut(this.ast.d, n, this.itemIdent()); // parse_ident
       if (this.is(T_COLON)) {
         rsPrPut(this.ast.x, n, this.p);
         this.bump();
@@ -1795,12 +2018,28 @@ export class RsParser {
   parseWhere(): i32 {
     const w = this.nd(N_WHERE, this.lo());
     this.bump(); // where
+    // WhereOnGenerics: `where<T>` is parsed as generics, and reported.
+    if (this.chooseGenerics()) {
+      this.fail();
+      return w;
+    }
     rsPrPut(this.ast.fl, w, WH_HAS_WHERE);
     const mark = this.sp;
     while (!this.failed) {
       const k = this.tk();
       if (k === T_LBRACE || k === T_SEMI || k === T_EOF || k === T_EQ) {
         break;
+      }
+      // parse_outer_attributes before each predicate; the predicate's span
+      // starts after them. Attributes with no predicate after them are an
+      // error (AttrWithoutWherePredicates, DocCommentDoesNotDocumentAnything).
+      const am = this.sp;
+      const na = this.outerAttrs();
+      if (na > 0) {
+        const ka = this.tk();
+        if (ka === T_LBRACE || ka === T_SEMI || ka === T_EOF || ka === T_EQ) {
+          return this.fail();
+        }
       }
       const lo = this.lo();
       if (this.is(T_LIFETIME)) {
@@ -1810,7 +2049,9 @@ export class RsParser {
         this.expect(T_COLON);
         const gv21 = this.parseLtBounds();
         rsPrPut(this.ast.b, pr, gv21);
-        this.push(this.fin(pr));
+        this.fin(pr);
+        this.setAttrs(pr, am, na);
+        this.push(pr);
       } else {
         let binder = -1;
         if (this.isKw(KW_FOR) && this.la(1) === T_LT) {
@@ -1827,14 +2068,18 @@ export class RsParser {
           rsPrPut(this.ast.c, pr, binder);
           const gv22 = this.parseBounds(true);
           rsPrPut(this.ast.b, pr, gv22);
-          this.push(this.fin(pr));
+          this.fin(pr);
+          this.setAttrs(pr, am, na);
+          this.push(pr);
         } else if (this.is(T_EQ) || this.is(T_EQEQ)) {
           this.bump();
           const pr = this.nd(N_WPRED_EQ, lo);
           rsPrPut(this.ast.a, pr, ty);
           const gv23 = this.parseTy();
           rsPrPut(this.ast.b, pr, gv23);
-          this.push(this.fin(pr));
+          this.fin(pr);
+          this.setAttrs(pr, am, na);
+          this.push(pr);
         } else {
           return this.fail();
         }
@@ -2047,7 +2292,8 @@ export class RsParser {
       if (this.eatKw(KW_UNSAFE)) {
         rsPrOr(this.ast.fl, f, FD_UNSAFE);
       }
-      if (this.tk() !== T_IDENT) {
+      // parse_field_ident: no reserved word (`fn: u8`).
+      if (!this.isIdent()) {
         this.failed = true;
         return;
       }
@@ -2154,6 +2400,10 @@ export class RsParser {
       const v = this.nd(N_VARIANT, vlo);
       const gv34 = this.parseVis();
       rsPrPut(this.ast.e, v, gv34);
+      // parse_field_ident("enum"): no reserved word but `_`.
+      if (!this.isIdent() && this.kw() !== KW_UNDERSCORE) {
+        return this.fail();
+      }
       rsPrPut(this.ast.d, v, this.identTok());
       const vd = this.nd(N_VDATA, this.lo());
       rsPrPut(this.ast.b, v, vd);
@@ -2191,12 +2441,18 @@ export class RsParser {
     rsPrPut(this.ast.d, n, this.itemIdent());
     const g = this.parseGenerics();
     rsPrPut(this.ast.a, n, g);
-    if (this.eat(T_COLON)) {
+    const hadColon = this.eat(T_COLON);
+    if (hadColon) {
       const gv36 = this.parseBounds(true);
       rsPrPut(this.ast.b, n, gv36);
     }
     if (this.eat(T_EQ)) {
-      // A trait alias.
+      // A trait alias: no `:` before the `=`, bounds or not
+      // (BoundsNotAllowedOnTraitAliases), and no `auto` (TraitAliasCannotBeAuto);
+      // the caller rejects `unsafe` (TraitAliasCannotBeUnsafe).
+      if (hadColon || (atI32(this.ast.fl, n) & IT_AUTO) !== 0) {
+        return this.fail();
+      }
       rsPrPut(this.ast.kind, n, N_TRAIT_ALIAS);
       const gv37 = this.parseBounds(true);
       rsPrPut(this.ast.b, n, gv37);
@@ -2214,7 +2470,109 @@ export class RsParser {
     return this.fin(n);
   }
 
-  /** Whether `impl <...` starts generics rather than a qualified path. */
+  /** is_use_closure: `use` before `|` or `||` (after a `move` or `async`, which are errors there). */
+  isUseClosure(): boolean {
+    if (this.kw() !== KW_USE) {
+      return false;
+    }
+    const w1 = this.laKw(1);
+    const d = w1 === KW_MOVE || w1 === KW_ASYNC ? 2 : 1;
+    const t = this.la(d);
+    return t === T_OR || t === T_OROR;
+  }
+
+  /** Whether `[const] [unsafe] [auto] trait` starts at lookahead `i` (check_trait_front_matter's SUFFIXES). */
+  isTraitSuffixAt(i: i32): boolean {
+    let j = i;
+    if (this.laKw(j) === KW_CONST) {
+      j = add32(j, 1);
+    }
+    if (this.laKw(j) === KW_UNSAFE) {
+      j = add32(j, 1);
+    }
+    if (this.laKw(j) === KW_AUTO) {
+      j = add32(j, 1);
+    }
+    return this.laKw(j) === KW_TRAIT;
+  }
+
+  /**
+   * check_trait_front_matter: an `impl(..)` restriction (`impl(in`, or
+   * `impl(crate|self|super)` before a trait suffix, or any parenthesized
+   * group before one, which parse_restriction then rejects), or a suffix.
+   */
+  isTraitFront(): boolean {
+    if (this.kw() === KW_IMPL && this.la(1) === T_LPAREN) {
+      const k2 = this.laKw(2);
+      if (k2 === KW_IN) {
+        return true;
+      }
+      if (
+        (k2 === KW_CRATE || k2 === KW_SELF || k2 === KW_SUPER) &&
+        this.la(3) === T_RPAREN &&
+        this.isTraitSuffixAt(4)
+      ) {
+        return true;
+      }
+      // tree_look_ahead: the `( .. )` group is one tree.
+      const open = add32(this.p, 1);
+      if (this.off >= 0 || open < 0 || open >= this.end) {
+        return false;
+      }
+      const close = atI32(this.t.match, open);
+      if (close <= open) {
+        return false;
+      }
+      return this.isTraitSuffixAt(add32(sub32(close, this.p), 1));
+    }
+    return this.isTraitSuffixAt(0);
+  }
+
+  /**
+   * parse_item_trait's front: parse_impl_restriction (`impl(in path)` or
+   * `impl(crate|self|super)`, else IncorrectImplRestriction), `const`,
+   * `unsafe`, then parseTrait (`auto`, `trait`). A trait alias takes neither
+   * `unsafe` nor a restriction.
+   */
+  parseTraitFront(lo: i32): i32 {
+    let restriction = -1;
+    let f = 0;
+    if (this.eatKw(KW_IMPL)) {
+      if (!this.expect(T_LPAREN)) {
+        return -1;
+      }
+      if (this.eatKw(KW_IN)) {
+        f = f | IT_RESTRICT_IN;
+      } else {
+        const k = this.kw();
+        if (!((k === KW_CRATE || k === KW_SELF || k === KW_SUPER) && this.la(1) === T_RPAREN)) {
+          return this.fail();
+        }
+      }
+      restriction = this.parsePath(PS_MOD);
+      if (!this.expect(T_RPAREN)) {
+        return -1;
+      }
+    }
+    if (this.eatKw(KW_CONST)) {
+      f = f | IT_CONST;
+    }
+    if (this.eatKw(KW_UNSAFE)) {
+      f = f | IT_UNSAFE;
+    }
+    const tr = this.parseTrait(lo);
+    if (tr < 0) {
+      return -1;
+    }
+    if (atI32(this.ast.kind, tr) === N_TRAIT_ALIAS && ((f & IT_UNSAFE) !== 0 || restriction >= 0)) {
+      return this.fail(); // TraitAliasCannotBeUnsafe, TraitAliasCannotBeImplRestricted
+    }
+    rsPrOr(this.ast.fl, tr, f);
+    rsPrPut(this.ast.c, tr, restriction);
+    return tr;
+  }
+
+  /** choose_generics_over_qpath(0): whether `<...` here starts generics rather than a qualified path (impls, `where`). */
   chooseGenerics(): boolean {
     if (!this.isLt()) {
       return false;
@@ -2223,15 +2581,15 @@ export class RsParser {
       return false;
     }
     const k1 = this.la(1);
-    if (k1 === T_POUND || k1 === T_GT || k1 === T_LIFETIME) {
+    if (k1 === T_POUND || k1 === T_GT) {
       return true;
     }
     if (this.laKw(1) === KW_CONST) {
       return true;
     }
-    if (k1 === T_IDENT) {
+    if (k1 === T_IDENT || k1 === T_LIFETIME) {
       const k2 = this.la(2);
-      return k2 === T_GT || k2 === T_COMMA || k2 === T_COLON || k2 === T_EQ;
+      return k2 === T_GT || k2 === T_COMMA || k2 === T_COLON || k2 === T_EQ || k2 === T_QUESTION;
     }
     return false;
   }
@@ -2242,10 +2600,12 @@ export class RsParser {
     rsPrPut(this.ast.fl, n, quals);
     this.bump(); // impl
     let g = -1;
+    // choose_generics_over_qpath: otherwise a `<` starts a qualified path
+    // (`impl <T as Tr>::A {}`).
     if (this.chooseGenerics()) {
       g = this.parseGenerics();
     } else {
-      g = this.parseGenerics();
+      g = this.parseGenericsOpt(false);
     }
     rsPrPut(this.ast.a, n, g);
     // rustc 1.99 reads no `const` here: `impl const S` is an impl of the
@@ -2268,7 +2628,15 @@ export class RsParser {
         return this.fail();
       }
       rsPrPut(this.ast.b, n, ty1);
-      const gv38 = this.parseTy();
+      // `impl Trait for .. {}`: a TyKind::Dummy, which AST validation rejects.
+      let gv38 = -1;
+      if (this.is(T_DOTDOT)) {
+        gv38 = this.nd(N_TY_DUMMY, this.lo());
+        this.bump();
+        this.fin(gv38);
+      } else {
+        gv38 = this.parseTy();
+      }
       rsPrPut(this.ast.c, n, gv38);
     } else {
       // An inherent impl takes no `unsafe`, `!` or `default`
@@ -2279,12 +2647,121 @@ export class RsParser {
       rsPrPut(this.ast.c, n, ty1);
     }
     this.parseWhereInto(g);
+    if ((quals & IT_REUSE) !== 0) {
+      // parse_impl_delegation: only a trait impl (ImplReuseInherentImpl),
+      // then parse_delegation_body: a block or `;`.
+      if (atI32(this.ast.b, n) < 0) {
+        return this.fail();
+      }
+      if (this.is(T_LBRACE)) {
+        const body = this.parseBlock(this.lo(), 0);
+        rsPrPut(this.ast.d, n, body);
+        // parse_block: an inner attribute is not permitted in this context.
+        if (!this.failed && this.lastBlockInner > 0) {
+          return this.fail();
+        }
+      } else if (!this.expect(T_SEMI)) {
+        return -1;
+      }
+      return this.fin(n);
+    }
     if (!this.is(T_LBRACE)) {
       return this.fail();
     }
     rsPrPut(this.ast.x, n, this.p);
     this.bump();
     this.parseItemListBody(n, 1);
+    return this.fin(n);
+  }
+
+  /**
+   * is_reuse_item: 1 for `reuse` before a path (not `::path`, which stays a
+   * macro-call path), 2 for `reuse` before check_impl_frontmatter(1) (at most
+   * two `const`/`unsafe`, then `impl`), else 0.
+   */
+  isReuseItem(): i32 {
+    if (this.kw() !== KW_REUSE) {
+      return 0;
+    }
+    const k1 = this.la(1);
+    const w1 = this.laKw(1);
+    if (
+      k1 === T_LT ||
+      k1 === T_SHL ||
+      (k1 === T_IDENT &&
+        (!rsIsReserved(w1) || w1 === KW_SELF || w1 === KW_SELF_TY || w1 === KW_SUPER || w1 === KW_CRATE))
+    ) {
+      return 1;
+    }
+    for (let i = 1; i <= 2; i++) {
+      const w = this.laKw(i);
+      if (w === KW_IMPL) {
+        return 2;
+      }
+      if (w !== KW_CONST && w !== KW_UNSAFE) {
+        return 0;
+      }
+    }
+    return 0;
+  }
+
+  /** parse_path_like_delegation, at `reuse`. */
+  parseDelegation(lo: i32): i32 {
+    const n = this.nd(N_DELEGATION, lo);
+    this.bump(); // reuse
+    if (this.isLt()) {
+      const q = this.parseQPath(PS_EXPR);
+      rsPrPut(this.ast.a, n, q);
+      rsPrPut(this.ast.b, n, this.qpPath);
+    } else {
+      const pa = this.parsePath(PS_EXPR);
+      rsPrPut(this.ast.b, n, pa);
+    }
+    if (this.failed) {
+      return -1;
+    }
+    if (this.eat(T_COLONCOLON)) {
+      // `::*`, or `::{suffix [as name], ..}` (parse_path_segment_ident, parse_ident).
+      if (!this.eat(T_STAR)) {
+        if (!this.expect(T_LBRACE)) {
+          return -1;
+        }
+        while (!this.failed && !this.is(T_RBRACE)) {
+          if (!this.isPathSegIdent()) {
+            return this.fail();
+          }
+          this.bump();
+          if (this.eatKw(KW_AS)) {
+            if (!this.isIdent()) {
+              return this.fail();
+            }
+            this.bump();
+          }
+          if (!this.eat(T_COMMA)) {
+            break;
+          }
+        }
+        if (!this.expect(T_RBRACE)) {
+          return -1;
+        }
+      }
+    } else if (this.eatKw(KW_AS)) {
+      if (!this.isIdent()) {
+        return this.fail();
+      }
+      this.bump();
+    }
+    // parse_delegation_body
+    if (this.is(T_LBRACE)) {
+      const body = this.parseBlock(this.lo(), 0);
+      rsPrPut(this.ast.c, n, body);
+      // parse_block: an inner attribute is not permitted in this context.
+      if (!this.failed && this.lastBlockInner > 0) {
+        return this.fail();
+      }
+    } else if (!this.expect(T_SEMI)) {
+      return -1;
+    }
     return this.fin(n);
   }
 
@@ -2530,10 +3007,23 @@ export class RsParser {
       return true;
     }
     const kk = this.kw();
+    // check_const_arg's is_mgca_arg: `const {`.
+    if (kk === KW_CONST && this.la(1) === T_LBRACE) {
+      return true;
+    }
     return kk === KW_TRUE || kk === KW_FALSE;
   }
 
   parseConstArg(): i32 {
+    // An unbraced const arg that is a const block (expr_is_valid_const_arg).
+    if (this.isKw(KW_CONST) && this.la(1) === T_LBRACE) {
+      const clo = this.lo();
+      const cb = this.nd(N_EX_CONST_BLOCK, clo);
+      this.bump(); // const
+      const gvb = this.parseBlock(this.lo(), 0);
+      rsPrPut(this.ast.a, cb, gvb);
+      return this.fin(cb);
+    }
     if (this.is(T_LBRACE)) {
       const lo = this.lo();
       const e = this.nd(N_EX_BLOCK, lo);
@@ -2667,6 +3157,14 @@ export class RsParser {
     }
     rsPrPut(this.ast.x, q, pos);
     this.fin(q);
+    // parse_qpath: before an import coupler (`::{` or `::*`, delegation's
+    // list and glob) neither the `::` nor a segment is read.
+    if (this.is(T_COLONCOLON) && (this.la(1) === T_LBRACE || this.la(1) === T_STAR)) {
+      this.endList(pa, mark);
+      this.fin(pa);
+      this.qpPath = pa;
+      return q;
+    }
     if (!this.expect(T_COLONCOLON)) {
       return -1;
     }
@@ -2789,7 +3287,14 @@ export class RsParser {
         rsPrPut(this.ast.d, ty, this.p);
         this.bump();
       }
-      if (this.eatKw(KW_MUT)) {
+      // parse_pin_and_mut: `&pin const T`, `&pin mut T` (TyKind::PinnedRef).
+      if (this.isPinAndMut()) {
+        this.bump(); // pin
+        rsPrPut(this.ast.fl, ty, TY_PIN | (this.eatKw(KW_MUT) ? MUT : 0));
+        if ((atI32(this.ast.fl, ty) & MUT) === 0) {
+          this.bump(); // const
+        }
+      } else if (this.eatKw(KW_MUT)) {
         rsPrPut(this.ast.fl, ty, MUT);
       }
       const gv61 = this.parseTyNoPlus();
@@ -2889,11 +3394,17 @@ export class RsParser {
       }
       return ty;
     }
-    if (k === T_DOTDOTDOT) {
-      ty = this.nd(N_TY_CVARARGS, lo);
-      this.bump();
-      return this.fin(ty);
+    // parse_unsafe_binder_ty: `unsafe` `<` generic params `>` type.
+    if (kk === KW_UNSAFE && this.la(1) === T_LT) {
+      const ub = this.nd(N_TY_UNSAFE_BINDER, lo);
+      const gp = this.parseForBinder();
+      rsPrPut(this.ast.a, ub, gp);
+      const inner = this.parseTy();
+      rsPrPut(this.ast.b, ub, inner);
+      return this.fin(ub);
     }
+    // NestedCVariadicType: `...` is a type only as a whole parameter's type,
+    // which parseParam reads itself (AllowCVariadic::Yes).
     return this.fail();
   }
 
@@ -2962,6 +3473,12 @@ export class RsParser {
         i++;
         continue;
       }
+      // check_fn_front_matter: `safe fn` or `safe extern` (a weak keyword,
+      // so only before `fn` or a reserved qualifier).
+      if (k === KW_SAFE && i === 0 && (this.laKwAt(1) === KW_FN || this.laKwAt(1) === KW_EXTERN)) {
+        i++;
+        continue;
+      }
       if (k === KW_EXTERN) {
         const j = i + 1;
         const lk = this.laAt(j);
@@ -2981,8 +3498,12 @@ export class RsParser {
     rsPrPut(this.ast.c, ty, binder);
     // parse_fn_front_matter (FunctionPtrType): `unsafe`? (`extern` ABI?)? `fn`, in that order.
     let f = 0;
+    // parse_safety: `unsafe` or `safe` (FnPointerCannotBeSafe is AST validation's).
     if (this.eatKw(KW_UNSAFE)) {
       f = f | FN_UNSAFE;
+    } else if (this.isKw(KW_SAFE) && (this.laKw(1) === KW_FN || this.laKw(1) === KW_EXTERN)) {
+      this.bump();
+      f = f | FN_SAFE;
     }
     if (this.eatKw(KW_EXTERN)) {
       f = f | FN_EXTERN;
@@ -3023,6 +3544,24 @@ export class RsParser {
     }
     this.endList(n, mark);
     return this.fin(n);
+  }
+
+  /**
+   * parse_pat_allow_top_guard: a pattern, then `if cond` makes a guard
+   * pattern whose span runs to the condition's end.
+   */
+  parsePatAllowTopGuard(): i32 {
+    const lo = this.lo();
+    const pat = this.parsePatTopAlt();
+    if (this.failed || !this.isKw(KW_IF)) {
+      return pat;
+    }
+    this.bump(); // if
+    const g = this.nd(N_PAT_GUARD, lo);
+    rsPrPut(this.ast.a, g, pat);
+    const cond = this.parseExpr();
+    rsPrPut(this.ast.b, g, cond);
+    return this.fin(g);
   }
 
   parsePatAlts(): i32 {
@@ -3105,6 +3644,10 @@ export class RsParser {
     if (this.isPatRangeEnd() && !(k === T_DOTDOT && this.isPatTerminator())) {
       const gv72 = this.parseRangeEnd();
       rsPrPut(this.ast.b, n, gv72);
+    } else if (k !== T_DOTDOT) {
+      // parse_pat_range_begin_with: RangeEnd::Included with no end is
+      // inclusive_range_with_incorrect_end, an error.
+      return this.fail();
     }
     return this.fin(n);
   }
@@ -3129,6 +3672,10 @@ export class RsParser {
     return k === T_DOTDOTEQ || k === T_DOTDOTDOT || k === T_DOTDOT;
   }
 
+  /**
+   * parse_pat_with_range_pat. Without `allowRange` (after `&` or `box`) a
+   * range is ban_pat_range_if_ambiguous's error, except the `...` form.
+   */
   parsePatRange(allowRange: boolean): i32 {
     const lo = this.lo();
     const k = this.tk();
@@ -3137,7 +3684,14 @@ export class RsParser {
     if (k === T_AND || k === T_ANDAND) {
       pat = this.nd(N_PAT_REF, lo);
       this.eatAnd();
-      if (this.eatKw(KW_MUT)) {
+      // parse_pin_and_mut
+      if (this.isPinAndMut()) {
+        this.bump(); // pin
+        rsPrPut(this.ast.fl, pat, ADDR_PIN | (this.eatKw(KW_MUT) ? MUT : 0));
+        if ((atI32(this.ast.fl, pat) & MUT) === 0) {
+          this.bump(); // const
+        }
+      } else if (this.eatKw(KW_MUT)) {
         rsPrPut(this.ast.fl, pat, MUT);
       }
       const gv73 = this.parsePatRange(false);
@@ -3150,7 +3704,7 @@ export class RsParser {
       let count = 0;
       let trailing = false;
       while (!this.failed && !this.is(T_RPAREN)) {
-        this.push(this.parsePatTopAlt());
+        this.push(this.parsePatAllowTopGuard());
         // Only `count === 1` is read: stop at 2.
         if (count < 2) {
           count++;
@@ -3181,7 +3735,7 @@ export class RsParser {
       pat = this.nd(N_PAT_SLICE, lo);
       const mark = this.sp;
       while (!this.failed && !this.is(T_RBRACKET)) {
-        this.push(this.parsePatTopAlt());
+        this.push(this.parsePatAllowTopGuard());
         if (!this.eat(T_COMMA)) {
           break;
         }
@@ -3233,7 +3787,7 @@ export class RsParser {
     }
     if (kk === KW_CONST && this.la(1) === T_LBRACE) {
       const e = this.parseRangeEnd();
-      if (allowRange && this.isRangeOp()) {
+      if (this.isRangeOp() && (allowRange || this.is(T_DOTDOTDOT))) {
         return this.parsePatRangeRest(lo, e);
       }
       pat = this.nd(N_PAT_LIT, lo);
@@ -3242,7 +3796,7 @@ export class RsParser {
     }
     if ((k >= T_INT && k <= T_RCSTR) || k === T_MINUS || kk === KW_TRUE || kk === KW_FALSE) {
       const e = this.parseLitMaybeNeg();
-      if (allowRange && this.isRangeOp()) {
+      if (this.isRangeOp() && (allowRange || this.is(T_DOTDOTDOT))) {
         return this.parsePatRangeRest(lo, e);
       }
       pat = this.nd(N_PAT_LIT, lo);
@@ -3283,7 +3837,7 @@ export class RsParser {
         this.bump();
         const mark = this.sp;
         while (!this.failed && !this.is(T_RPAREN)) {
-          this.push(this.parsePatTopAlt());
+          this.push(this.parsePatAllowTopGuard());
           if (!this.eat(T_COMMA)) {
             break;
           }
@@ -3295,7 +3849,7 @@ export class RsParser {
       if (this.is(T_LBRACE)) {
         return this.parsePatStruct(lo, q, pa);
       }
-      if (allowRange && this.isRangeOp()) {
+      if (this.isRangeOp() && (allowRange || this.is(T_DOTDOTDOT))) {
         const e = this.nd(N_EX_PATH, lo);
         rsPrPut(this.ast.a, e, q);
         rsPrPut(this.ast.b, e, pa);
@@ -3329,19 +3883,47 @@ export class RsParser {
     );
   }
 
-  parsePatIdent(lo: i32): i32 {
-    const pat = this.nd(N_PAT_IDENT, lo);
+  /** parse_pin_and_mut's test: `pin` before `mut` or `const`. */
+  isPinAndMut(): boolean {
+    const w = this.laKw(1);
+    return this.isKw(KW_PIN) && (w === KW_MUT || w === KW_CONST);
+  }
+
+  /**
+   * A binding's mode: `mut`? then parse_byref (`ref`, then parse_pin_and_mut:
+   * `pin mut`, `pin const`, `mut` or nothing), as parse_pat_ident_mut and a
+   * struct pattern's shorthand field read it.
+   */
+  parseBindingMode(): i32 {
     let f = 0;
-    if (this.eatKw(KW_REF)) {
-      f = BM_REF;
-      if (this.eatKw(KW_MUT)) {
-        f = BM_REF_MUT;
-      }
-    } else if (this.eatKw(KW_MUT)) {
+    if (this.eatKw(KW_MUT)) {
       f = BM_MUT;
     }
+    if (this.eatKw(KW_REF)) {
+      if (this.isPinAndMut()) {
+        this.bump(); // pin
+        f = f | BM_PIN;
+        if (this.eatKw(KW_MUT)) {
+          f = f | BM_REF_MUT;
+        } else {
+          this.bump(); // const
+          f = f | BM_REF;
+        }
+      } else if (this.eatKw(KW_MUT)) {
+        f = f | BM_REF_MUT;
+      } else {
+        f = f | BM_REF;
+      }
+    }
+    return f;
+  }
+
+  parsePatIdent(lo: i32): i32 {
+    const pat = this.nd(N_PAT_IDENT, lo);
+    const f = this.parseBindingMode();
     rsPrPut(this.ast.fl, pat, f);
-    if (this.tk() !== T_IDENT) {
+    // parse_pat_ident: parse_ident.
+    if (!this.isIdent()) {
       return this.fail();
     }
     rsPrPut(this.ast.d, pat, this.identTok());
@@ -3376,7 +3958,7 @@ export class RsParser {
         rsPrPut(this.ast.d, f, this.p);
         this.bump();
         this.bump();
-        const gv77 = this.parsePatTopAlt();
+        const gv77 = this.parsePatAllowTopGuard();
         rsPrPut(this.ast.a, f, gv77);
       } else {
         // Shorthand: `ref mut x`, `box x`, `x`.
@@ -3387,15 +3969,7 @@ export class RsParser {
         }
         const plo = this.lo();
         const ip = this.nd(N_PAT_IDENT, plo);
-        let bf = 0;
-        if (this.eatKw(KW_REF)) {
-          bf = BM_REF;
-          if (this.eatKw(KW_MUT)) {
-            bf = BM_REF_MUT;
-          }
-        } else if (this.eatKw(KW_MUT)) {
-          bf = BM_MUT;
-        }
+        const bf = this.parseBindingMode();
         rsPrPut(this.ast.fl, ip, bf);
         const id = this.itemIdent();
         rsPrPut(this.ast.d, ip, id);
@@ -3573,6 +4147,8 @@ export class RsParser {
         if (this.isRangeRhsStart()) {
           const gv79 = this.parseExprAssoc(P_RANGE + 1);
           rsPrPut(this.ast.b, r, gv79);
+        } else if (k !== T_DOTDOT) {
+          return this.fail(); // mk_range: InclusiveRangeWithNoEnd
         }
         lhs = this.fin(r);
         break;
@@ -3615,6 +4191,14 @@ export class RsParser {
     return lhs;
   }
 
+  /** parse_expr_prefix_common: a unary operator's or a borrow's operand, which may be a prefix range. */
+  parsePrefixOperand(): i32 {
+    if (this.tk() === T_DOTDOT || this.tk() === T_DOTDOTEQ) {
+      return this.parsePrefixRange(this.lo());
+    }
+    return this.parseExprPrefix();
+  }
+
   parsePrefixRange(lo: i32): i32 {
     const k = this.tk();
     this.bump();
@@ -3625,6 +4209,8 @@ export class RsParser {
     if (this.isRangeRhsStart()) {
       const gv80 = this.parseExprAssoc(P_RANGE + 1);
       rsPrPut(this.ast.b, r, gv80);
+    } else if (k === T_DOTDOTEQ) {
+      return this.fail(); // mk_range: InclusiveRangeWithNoEnd
     }
     return this.fin(r);
   }
@@ -3694,8 +4280,8 @@ export class RsParser {
 
   parseExprPrefix(): i32 {
     const lo = this.lo();
-    // Outer attributes on an expression.
-    if (this.is(T_POUND) && this.la(1) === T_LBRACKET) {
+    // Outer attributes on an expression (parse_outer_attributes: doc comments too).
+    if ((this.is(T_POUND) && this.la(1) === T_LBRACKET) || this.isDocOuter()) {
       const am = this.sp;
       const na = this.outerAttrs();
       const e = this.parseExprPrefix();
@@ -3710,7 +4296,7 @@ export class RsParser {
       this.bump();
       const u = this.nd(N_EX_UNARY, lo);
       rsPrPut(this.ast.x, u, k === T_NOT ? UN_NOT : k === T_MINUS ? UN_NEG : UN_DEREF);
-      const gv81 = this.parseExprPrefix();
+      const gv81 = this.parsePrefixOperand();
       rsPrPut(this.ast.a, u, gv81);
       return this.fin(u);
     }
@@ -3726,16 +4312,38 @@ export class RsParser {
         } else {
           this.bump();
         }
+      } else if (this.isPinAndMut()) {
+        // parse_borrow_modifiers: `pin const` / `pin mut` (BorrowKind::Pin).
+        this.bump();
+        f = ADDR_PIN;
+        if (this.eatKw(KW_MUT)) {
+          f = f | MUT;
+        } else {
+          this.bump();
+        }
       } else if (this.eatKw(KW_MUT)) {
         f = MUT;
       }
       rsPrPut(this.ast.fl, u, f);
-      const gv82 = this.parseExprPrefix();
+      const gv82 = this.parsePrefixOperand();
       rsPrPut(this.ast.a, u, gv82);
       return this.fin(u);
     }
     if (this.isKw(KW_BOX) && this.canBeginExprAt1()) {
       return this.fail();
+    }
+    // parse_expr_move: `move` `(` expr `)`, a prefix expression (no
+    // postfix after it).
+    if (this.isKw(KW_MOVE) && this.la(1) === T_LPAREN) {
+      const mv = this.nd(N_EX_MOVE, lo);
+      this.bump(); // move
+      this.bump(); // (
+      const gvm = this.parseExpr();
+      rsPrPut(this.ast.a, mv, gvm);
+      if (!this.expect(T_RPAREN)) {
+        return -1;
+      }
+      return this.fin(mv);
     }
     const e = this.parseExprBottom();
     if (this.failed) {
@@ -3863,8 +4471,26 @@ export class RsParser {
     const k = this.tk();
     if (k === T_IDENT && this.kw() === KW_AWAIT) {
       this.bump();
+      // recover_from_await_method_call: `x.await()` is IncorrectUseOfAwait.
+      if (this.is(T_LPAREN) && this.la(1) === T_RPAREN) {
+        return this.fail();
+      }
       const a = this.nd(N_EX_AWAIT, lo);
       rsPrPut(this.ast.a, a, e);
+      return this.fin(a);
+    }
+    // parse_dot_suffix: `.use` (ergonomic clones) and a postfix `.yield`,
+    // which rustfmt's chains treat as they treat `.await`.
+    if (k === T_IDENT && (this.kw() === KW_USE || this.kw() === KW_YIELD)) {
+      const which = this.kw() === KW_USE ? AW_USE : AW_YIELD;
+      this.bump();
+      // recover_from_use: `x.use()` is IncorrectUseOfUse.
+      if (which === AW_USE && this.is(T_LPAREN) && this.la(1) === T_RPAREN) {
+        return this.fail();
+      }
+      const a = this.nd(N_EX_AWAIT, lo);
+      rsPrPut(this.ast.a, a, e);
+      rsPrPut(this.ast.x, a, which);
       return this.fin(a);
     }
     if (k === T_INT) {
@@ -3964,7 +4590,16 @@ export class RsParser {
     }
     if (k === T_IDENT) {
       if (this.kw() === KW_MATCH) {
-        // Postfix match (unstable).
+        // parse_dot_suffix: a postfix match (MatchKind::Postfix), whose
+        // scrutinee is the receiver.
+        const m = this.nd(N_EX_MATCH, lo);
+        this.bump(); // match
+        rsPrPut(this.ast.a, m, e);
+        rsPrPut(this.ast.fl, m, MATCH_POSTFIX);
+        return this.parseMatchBlock(m);
+      }
+      // parse_path_segment_ident: a path segment keyword, else parse_ident.
+      if (!this.isPathSegIdent()) {
         return this.fail();
       }
       const segLo = this.lo();
@@ -4091,7 +4726,7 @@ export class RsParser {
     }
     if (k === T_LIFETIME) {
       // A label: `'a: loop`, `'a: {`.
-      if (this.la(1) !== T_COLON) {
+      if (this.la(1) !== T_COLON || this.isKeywordLabel()) {
         return this.fail();
       }
       const label = this.p;
@@ -4112,7 +4747,7 @@ export class RsParser {
       }
       return this.fail();
     }
-    if (kk === KW_MOVE || kk === KW_STATIC) {
+    if (kk === KW_MOVE || kk === KW_USE || kk === KW_STATIC) {
       return this.parseClosure(lo);
     }
     if (kk === KW_IF) {
@@ -4145,11 +4780,22 @@ export class RsParser {
         rsPrPut(this.ast.a, cb, gv85);
         return this.fin(cb);
       }
-      return this.parseClosure(lo);
+      // check_const_closure: `const` before `move`, `use`, `static`, `|` or `||`.
+      const k1 = this.la(1);
+      const w1 = this.laKw(1);
+      if (k1 === T_OR || k1 === T_OROR || w1 === KW_MOVE || w1 === KW_USE || w1 === KW_STATIC) {
+        return this.parseClosure(lo);
+      }
+      return this.fail();
     }
-    if (kk === KW_TRY && this.la(1) === T_LBRACE) {
+    // is_try_block: `try {`, or `try bikeshed Ty {` (parse_try_block).
+    if (kk === KW_TRY && (this.la(1) === T_LBRACE || this.laKw(1) === KW_BIKESHED)) {
       this.bump();
       const tb = this.nd(N_EX_TRY_BLOCK, lo);
+      if (this.eatKw(KW_BIKESHED)) {
+        const gvt = this.parseTy();
+        rsPrPut(this.ast.b, tb, gvt);
+      }
       const gv86 = this.parseBlock(this.lo(), 0);
       rsPrPut(this.ast.a, tb, gv86);
       return this.fin(tb);
@@ -4157,8 +4803,9 @@ export class RsParser {
     if (kk === KW_RETURN) {
       this.bump();
       const r = this.nd(N_EX_RET, lo);
+      // parse_expr_opt: the operand is a whole expression, restrictions cleared.
       if (this.canBeginExpr()) {
-        const gv87 = this.parseExprAssoc(0);
+        const gv87 = this.parseExpr();
         rsPrPut(this.ast.a, r, gv87);
       }
       return this.fin(r);
@@ -4167,6 +4814,9 @@ export class RsParser {
       this.bump();
       const c = this.nd(N_EX_CONTINUE, lo);
       if (this.is(T_LIFETIME)) {
+        if (this.isKeywordLabel()) {
+          return this.fail();
+        }
         rsPrPut(this.ast.d, c, this.p);
         this.bump();
       }
@@ -4175,12 +4825,20 @@ export class RsParser {
     if (kk === KW_BREAK) {
       this.bump();
       const b = this.nd(N_EX_BREAK, lo);
-      if (this.is(T_LIFETIME) && this.la(1) !== T_COLON) {
+      // parse_expr_break: a label followed by `:` is a labeled loop as the
+      // value, which needs parentheses (LabeledLoopInBreak).
+      if (this.is(T_LIFETIME) && this.la(1) === T_COLON) {
+        return this.fail();
+      }
+      if (this.is(T_LIFETIME)) {
+        if (this.isKeywordLabel()) {
+          return this.fail();
+        }
         rsPrPut(this.ast.d, b, this.p);
         this.bump();
       }
       if (this.canBeginExpr() && !(this.is(T_LBRACE) && (this.res & R_NO_STRUCT) !== 0)) {
-        const gv88 = this.parseExprAssoc(0);
+        const gv88 = this.parseExpr();
         rsPrPut(this.ast.a, b, gv88);
       }
       return this.fin(b);
@@ -4189,7 +4847,7 @@ export class RsParser {
       this.bump();
       const y = this.nd(N_EX_YIELD, lo);
       if (this.canBeginExpr()) {
-        const gv89 = this.parseExprAssoc(0);
+        const gv89 = this.parseExpr();
         rsPrPut(this.ast.a, y, gv89);
       }
       return this.fin(y);
@@ -4197,8 +4855,19 @@ export class RsParser {
     if (kk === KW_BECOME) {
       this.bump();
       const y = this.nd(N_EX_BECOME, lo);
-      const gv90 = this.parseExprAssoc(0);
+      const gv90 = this.parseExpr();
       rsPrPut(this.ast.a, y, gv90);
+      return this.fin(y);
+    }
+    // is_do_yeet, parse_expr_yeet: `do yeet` and parse_expr_opt.
+    if (kk === KW_DO && this.laKw(1) === KW_YEET) {
+      this.bump();
+      this.bump();
+      const y = this.nd(N_EX_YEET, lo);
+      if (this.canBeginExpr()) {
+        const gvy = this.parseExpr();
+        rsPrPut(this.ast.a, y, gvy);
+      }
       return this.fin(y);
     }
     if (kk === KW_DO && this.la(1) === T_IDENT) {
@@ -4404,11 +5073,20 @@ export class RsParser {
     if (this.eatKw(KW_STATIC)) {
       f = f | CL_STATIC;
     }
+    // parse_coroutine_kind: `async`, `async gen` or `gen` (`gen` from edition 2024).
     if (this.eatKw(KW_ASYNC)) {
       f = f | CL_ASYNC;
+      if (this.eatKw(KW_GEN_2024)) {
+        f = f | CL_GEN;
+      }
+    } else if (this.eatKw(KW_GEN_2024)) {
+      f = f | CL_GEN;
     }
+    // parse_capture_clause: `move` or `use` (ergonomic clones).
     if (this.eatKw(KW_MOVE)) {
       f = f | CL_MOVE;
+    } else if (this.eatKw(KW_USE)) {
+      f = f | CL_USE;
     }
     rsPrPut(this.ast.fl, c, f);
     const decl = this.nd(N_FNDECL, this.lo());
@@ -4420,7 +5098,9 @@ export class RsParser {
       if (!this.expect(T_OR)) {
         return -1;
       }
-      while (!this.failed && !this.is(T_OR)) {
+      // parse_seq_to_before_tokens stops at `|` or `||`, and expect_or
+      // takes the first `|` of a `||`.
+      while (!this.failed && !this.is(T_OR) && !this.is(T_OROR)) {
         const plo = this.lo();
         const am = this.sp;
         const na = this.outerAttrs();
@@ -4442,8 +5122,8 @@ export class RsParser {
           break;
         }
       }
-      if (!this.expect(T_OR)) {
-        return -1;
+      if (!this.eatOr()) {
+        return this.fail();
       }
     }
     this.endList(decl, mark);
@@ -4612,7 +5292,7 @@ export class RsParser {
       this.bump();
       rsPrPut(this.ast.fl, n, FOR_AWAIT);
     }
-    const gv109 = this.parsePatTopAlt();
+    const gv109 = this.parsePatAllowTopGuard();
     rsPrPut(this.ast.a, n, gv109);
     if (!this.eatKw(KW_IN)) {
       return this.fail();
@@ -4635,6 +5315,11 @@ export class RsParser {
     this.bump(); // match
     const gv112 = this.parseExprRes(R_NO_STRUCT);
     rsPrPut(this.ast.a, n, gv112);
+    return this.parseMatchBlock(n);
+  }
+
+  /** parse_match_block: from the `{`, the arms of match `n` (prefix or postfix). */
+  parseMatchBlock(n: i32): i32 {
     if (!this.is(T_LBRACE)) {
       return this.fail();
     }
@@ -4652,8 +5337,32 @@ export class RsParser {
       const alo = this.lo();
       const arm = this.nd(N_ARM, alo);
       this.res = 0;
+      const armParen = this.is(T_LPAREN);
       const gv113 = this.parsePatTopAlt();
       rsPrPut(this.ast.a, arm, gv113);
+      // parse_match_arm_pat_and_guard: `($pat if $cond) =>` is
+      // ParenthesesInMatchPat, an error rustc recovers from.
+      if (
+        armParen &&
+        gv113 >= 0 &&
+        atI32(this.ast.kind, gv113) === N_PAT_PAREN &&
+        atI32(this.ast.kind, atI32(this.ast.a, gv113)) === N_PAT_GUARD
+      ) {
+        return this.fail();
+      }
+      // parse_pat_no_top_guard_inner (RecoverComma::Yes): a `,` right after an
+      // alternative that could not be a never pattern is
+      // maybe_recover_unexpected_comma's error.
+      if (gv113 >= 0 && this.is(T_COMMA)) {
+        let last = gv113;
+        const nk = atI32(this.ast.ln, gv113);
+        if (atI32(this.ast.kind, gv113) === N_PAT_OR && nk > 0) {
+          last = this.ast.kid(gv113, sub32(nk, 1));
+        }
+        if (!this.couldBeNeverPat(last)) {
+          return this.fail();
+        }
+      }
       if (this.eatKw(KW_IF)) {
         // expect_match_arm_guard_cond: let chains are allowed in a guard at
         // every edition (LetChainsPolicy::AlwaysAllowed).
@@ -4665,6 +5374,21 @@ export class RsParser {
       }
       if (this.failed) {
         break;
+      }
+      // parse_arm: an arm with no body (for a never pattern) when no `=>`
+      // or a token like it follows a pattern that could be a never pattern,
+      // or when `,` or `}` follows any pattern.
+      const ka = this.tk();
+      const almostFat = ka === T_EQ || ka === T_RARROW || ka === T_GE || ka === T_GT;
+      if ((ka !== T_FATARROW && !almostFat && this.couldBeNeverPat(gv113)) || ka === T_COMMA || ka === T_RBRACE) {
+        this.fin(arm);
+        this.setAttrs(arm, aam, ana);
+        this.push(arm);
+        if (!this.eat(T_COMMA) && !this.is(T_RBRACE)) {
+          this.fail();
+          break;
+        }
+        continue;
       }
       if (!this.expect(T_FATARROW)) {
         break;
@@ -4691,6 +5415,58 @@ export class RsParser {
     this.endList(n, mark);
     this.innerOf(n, innerKids, na);
     return this.fin(n);
+  }
+
+  /** Pat::could_be_never_pattern: the last of the walk's verdicts. */
+  couldBeNeverPat(p: i32): boolean {
+    const st: boolean[] = [false];
+    this.neverWalk(p, st);
+    return st.length > 0 && st[0];
+  }
+
+  /** Pat::walk in preorder: `!` and macro calls set the verdict and stop; an or-pattern sets it to whether every alternative could be one. */
+  neverWalk(p: i32, st: boolean[]): void {
+    if (p < 0 || st.length === 0) {
+      return;
+    }
+    const ast = this.ast;
+    const k = atI32(ast.kind, p);
+    if (k === N_PAT_NEVER || k === N_PAT_MAC) {
+      st[0] = true;
+      return;
+    }
+    if (k === N_PAT_OR) {
+      let all = true;
+      for (let i = 0; i < atI32(ast.ln, p); i++) {
+        if (!this.couldBeNeverPat(ast.kid(p, i))) {
+          all = false;
+        }
+      }
+      st[0] = all;
+      return;
+    }
+    if (
+      k === N_PAT_IDENT ||
+      k === N_PAT_BOX ||
+      k === N_PAT_DEREF ||
+      k === N_PAT_REF ||
+      k === N_PAT_PAREN ||
+      k === N_PAT_GUARD
+    ) {
+      this.neverWalk(atI32(ast.a, p), st);
+      return;
+    }
+    if (k === N_PAT_TUPLE || k === N_PAT_TUPLE_STRUCT || k === N_PAT_SLICE) {
+      for (let i = 0; i < atI32(ast.ln, p); i++) {
+        this.neverWalk(ast.kid(p, i), st);
+      }
+      return;
+    }
+    if (k === N_PAT_STRUCT) {
+      for (let i = 0; i < atI32(ast.ln, p); i++) {
+        this.neverWalk(atI32(ast.a, ast.kid(p, i)), st);
+      }
+    }
   }
 
   // ---------------------------------------------------------------- blocks and statements
@@ -4743,7 +5519,10 @@ export class RsParser {
     if (k === KW_PUB) {
       return true;
     }
-    if (k === KW_USE) {
+    if (this.isReuseItem() !== 0) {
+      return true;
+    }
+    if (k === KW_USE && !this.isUseClosure()) {
       return true;
     }
     if (this.isFnFront()) {
@@ -4766,9 +5545,14 @@ export class RsParser {
         k1 === KW_IMPL || k1 === KW_TRAIT || k1 === KW_AUTO || k1 === KW_EXTERN || k1 === KW_MOD || k1 === KW_STATIC
       );
     }
+    if (k === KW_FINAL) {
+      return true; // parse_defaultness takes it before any item
+    }
     if (k === KW_CONST) {
+      // check_inline_const and check_const_closure.
       const k1 = this.la(1);
-      return !(k1 === T_LBRACE || k1 === T_OR || k1 === T_OROR || this.laKw(1) === KW_MOVE);
+      const w1 = this.laKw(1);
+      return !(k1 === T_LBRACE || k1 === T_OR || k1 === T_OROR || w1 === KW_MOVE || w1 === KW_USE || w1 === KW_STATIC);
     }
     if (k === KW_STATIC) {
       const k1 = this.la(1);

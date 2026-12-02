@@ -5,7 +5,7 @@
 // Ported from rustfmt 1.10.0 (MIT OR Apache-2.0, Copyright The Rust Project
 // Developers): visitor.rs, missed_spans.rs.
 
-import { add32, sub32 } from "../core/arr";
+import { add32, atI32, sub32 } from "../core/arr";
 
 import { fault } from "../core/fault";
 import {
@@ -17,6 +17,8 @@ import {
   N_ATTR,
   N_BLOCK,
   N_CONST,
+  N_CONST_BLOCK_ITEM,
+  N_DELEGATION,
   N_ENUM,
   N_EXTERN_CRATE,
   N_EX_BREAK,
@@ -49,7 +51,13 @@ import {
   N_USE,
   RsAst,
 } from "./ast";
-import { rsAttrsContainSkip, rsExprAttrsContainSkip, rsIsSkipAttrPath, rsRewriteAttrs } from "./attr";
+import {
+  rsAttrsContainSkip,
+  rsExprAttrsContainSkip,
+  rsIsSkipAttrPath,
+  rsRewriteAttrs,
+  rsSkipContextUpdate,
+} from "./attr";
 import {
   CK_COMMENT,
   CK_NORMAL,
@@ -57,10 +65,11 @@ import {
   rsContainsComment,
   rsIsLastCommentBlock,
   rsLastLineWidth,
+  rsRecoverCommentRemoved,
   rsRewriteComment,
 } from "./comment";
 import { RsCtx, RsFile, RsRanges } from "./context";
-import { rsFormatStmt } from "./expr";
+import { rsFormatStmt, rsRewriteBlockNode } from "./expr";
 import { rsFormatImport } from "./imports";
 import {
   rsFormatForeignMod,
@@ -76,7 +85,7 @@ import {
 } from "./items";
 import { rsMacroPosItem, rsMacroPosStatement, rsMacroStyleIsBraces, rsRewriteMacro, rsRewriteMacroDef } from "./macros";
 import { rsVisitItemsWithReordering } from "./reorder";
-import { RsShape, rsIndentFromWidth, rsIndentStr, rsIndentStrNl, rsShapeIndented } from "./shape";
+import { RsShape, rsIndentFromWidth, rsIndentStr, rsIndentStrNl, rsShapeIndented, rsShapeLegacy } from "./shape";
 import {
   RsStrBuf,
   rsCountNewlines,
@@ -90,7 +99,7 @@ import {
 } from "./str";
 
 import { rsFormatVisibility, rsIdentStr } from "./utils";
-import { rsNA, rsNAtn, rsNC, rsND, rsNE, rsNFl, rsNHi, rsNKind, rsNLastI32, rsNLn, rsNLo } from "./nodes";
+import { rsNA, rsNAtn, rsNC, rsND, rsNE, rsNFl, rsNHi, rsNKind, rsNLastI32, rsNLn, rsNLo, rsNX } from "./nodes";
 
 export class RsVisitor {
   f: RsFile;
@@ -523,7 +532,19 @@ export class RsVisitor {
     return rsNLo(ast, n);
   }
 
+  /** visit_item: the item's skip names apply inside it, then are dropped. */
   visitItem(item: i32): void {
+    const f = this.f;
+    const savedMacros = f.skipMacros;
+    const savedAttrs = f.skipAttrs;
+    const ast = this.ast;
+    rsSkipContextUpdate(this.ctx(), item, rsNKind(ast, item) === N_FN ? rsNC(ast, item) : -1);
+    this.visitItemInner(item);
+    f.skipMacros = savedMacros;
+    f.skipAttrs = savedAttrs;
+  }
+
+  visitItemInner(item: i32): void {
     const ast = this.ast;
     const k = rsNKind(ast, item);
     if (k === N_USE || k === N_EXTERN_CRATE) {
@@ -581,6 +602,22 @@ export class RsVisitor {
     } else if (k === N_MACRO_DEF) {
       const rw = rsRewriteMacroDef(this.ctx(), this.shape(), this.bi, this.al, item);
       this.pushRewrite(lo, hi, rw);
+    } else if (k === N_DELEGATION) {
+      // rustfmt 1.10 leaves delegation items as written (a TODO in visit_item).
+      this.pushRewrite(lo, hi, null);
+    } else if (k === N_CONST_BLOCK_ITEM) {
+      // ItemKind::ConstBlock: `const ` and the block, shaped at the block
+      // indent; pushed over the item's whole span, so a visibility is lost.
+      const c = this.ctx();
+      const block = rsNA(ast, item);
+      const rw = rsRewriteBlockNode(c, block, rsShapeLegacy(c.budget(this.bi), this.bi, 0));
+      const constLo = atI32(this.f.t.lo, rsNX(ast, item));
+      let r: string | null = null;
+      if (rw !== null) {
+        r = rsRecoverCommentRemoved(c, "const " + rw, constLo, rsNHi(ast, block));
+      }
+      this.took(c);
+      this.pushRewrite(lo, hi, r);
     } else {
       this.f.unsupported = true;
     }
@@ -626,6 +663,9 @@ export class RsVisitor {
       rsVisitTypeAlias(this, item, this.assocKind);
     } else if (k === N_MAC_ITEM) {
       this.visitMac(rsNA(ast, item), true, item);
+    } else if (k === N_DELEGATION) {
+      // As in visit_item: kept as written.
+      this.pushRewrite(rsNLo(ast, item), rsNHi(ast, item), null);
     } else {
       this.f.unsupported = true;
     }

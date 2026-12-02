@@ -51,9 +51,9 @@ harness). It is full of rare syntax and comment placements; the 53 skipped
 files use syntax the parser does not take (unstable features such as
 `mut ref`, pin sugar, postfix match, guard patterns, unsafe binders,
 `final`/`impl` restrictions), or `rustfmt::skip::macros`/`attributes`.
-(`super let`, unsafe fields and macros 2.0 were among them when this was
-measured; they are ported now, see "Unstable syntax from rust-analyzer's
-parser tests".)
+(`super let`, unsafe fields, macros 2.0, `mut ref`, pin sugar, postfix
+match, unsafe binders, `impl` restrictions and the skip context were among
+them when this was measured; they are ported now, see the sections below.)
 
 ## The reference source
 
@@ -96,7 +96,20 @@ Behaviors of rustfmt 1.10.0 that look like bugs, which the port keeps
   of a raw string without `#`s is normal code;
 - an enum whose variant list fails is pushed as header, then the body's
   snippet on a new line at the (still raised) variant indent; generics that
-  fail there panic (the file is skipped).
+  fail there panic (the file is skipped). The header keeps the item's own
+  indent: visit_item writes it before the list raises the block indent
+  (`enum_default_field_values`; a variant field with a default value is one
+  way to fail the list);
+- a foreign fn with a body (which rustc parses and rejects later) has its
+  body's inner attributes in its `attrs`: they are printed before the fn,
+  and with no outer attribute the item is pushed from the inner one, so the
+  fn's header goes out twice (`binary_quirks_foreign_fn_body`; the output
+  does not parse, so the case's `.expected` is skipped, not reformatted);
+- a closure body that `rewrite_closure_with_block` wraps (a loop, say) is
+  visited with `body.attrs` as the synthetic block's inner attributes, and
+  in rustc a block-like expression's attrs hold its block's inner ones: the
+  attribute is pushed, and the loop then asks for an inverted span, a panic
+  (#6209; `closures.ts`, `skip_closure_loop_inner_attr*`).
 
 ## rustfmt 1.10.0
 
@@ -130,8 +143,8 @@ Not ported, and why:
 - The long-return-type fix (#6835) is style edition 2027 only. (#6840, a
   commented single fn parameter, is in the style edition 2024 path of
   `rewrite_fn_base`, ported below.)
-- Unstable syntax: field representing types, `impl` restrictions, fn
-  delegation, pattern types, direct const args,
+- Unstable syntax: field representing types, pattern types, direct
+  const args,
   `cfg_select!` (formatted on nightly only). Such files stay skipped. Try
   blocks are formatted: the `expr.rs` try-block arms are the same in 1.9.0
   and 1.10.0, so the forms the parser takes need no change.
@@ -187,6 +200,283 @@ change (written back unchanged, not reported skipped):
 unbraced path as a const param default) and `0038_endless_inclusive_range.rs`
 (`0..=;`).
 
+## rust-lang/rust
+
+Formatting every `.rs` of rust-lang/rust (82fc181, 40,020 files, 38,126 of
+which rustfmt formats) at nishfmt's style found these, each now ported:
+
+| What differed | rustfmt / rustc | Case |
+| --- | --- | --- |
+| `::m!()` lost its `::` | rustc gives `::m` a `{{root}}` segment, so `rewrite_macro_name` prints it with pprust | `global_macro_path` |
+| `const _: () = () where;` lost `where` | `WhereClause::is_empty` needs no `where` token either, so `rewrite_static` keeps the item | `const_bare_where` |
+| `pub m!();` and `pub macro_rules!` lost `pub` | `complain_if_pub_macro` (an error rustc recovers from) | `skip_pub_macro_item`, `skip_pub_macro_rules`, `skip_pub_macro_assoc`, `macro_rules_pub_macro_call` |
+| `#[cfg(x)] const { 5 }` joined | the ConstBlock arm passes `expr.attrs` to `rewrite_block` | `const_block_attrs` |
+| `#![a = 5z]` respaced | a literal `LitKind::from_token_lit` rejects makes `Attribute::meta` None | `attr_invalid_literal` |
+| `#[r#derive(..)]`, `extern "\x43"` kept | `has_name` compares symbols; `format_extern` writes `symbol_unescaped` | `raw_derive_abi_escapes` |
+| `return { a }// c ()` kept | `parse_expr_opt` clears the statement restriction for `return`, `break`, `yield`, `become` | `jump_operand_restrictions` |
+| `type F = fn(self);` faulted | a `self` param has no type node | `fn_ptr_self_param` |
+
+The rest is unstable syntax the parser does not take (fn delegation, `impl`
+restrictions, `gen fn`, postfix match, unsafe binders, …), almost all in
+`tests/ui` and rustfmt's own tests, which rust-lang/rust's `x fmt` ignores.
+
+### Files rustfmt rejects
+
+`cmp.sh` leaves out the files rustfmt rejects, so it cannot see nishfmt
+formatting one. Formatting rust-lang/rust with nishfmt and then running
+rustfmt 1.10.0 over every file through stdin found 32 that rustfmt rejects
+and nishfmt had formatted. Each rejection is ported from rustc 1.99.1, with a
+`skip_*` case:
+
+- `cook_lexer_literal` and rustc-literal-escaper 0.0.8's `check_for_errors`
+  (`litcheck.ts`, from `lexer.ts`): every escape and char of a char, byte,
+  string, byte string and C string literal, raw ones included; a `_` suffix;
+  no digits after `0x`, `0o`, `0b`; a digit outside the base; a float in
+  another base; an exponent with no digits (any `e` after a decimal int
+  starts one, so `1e` is a float);
+- lifetimes: `'1` (a number first), a raw lifetime that cannot be raw
+  (`'r#_`) or that a `'` follows; `expect_lifetime`'s KeywordLifetime
+  (`'let`, checked as the parser bumps a lifetime: one inside a token tree is
+  never bumped) and `eat_label`'s KeywordLabel (`'static:`, `'_:` too), and
+  `break 'l: loop {}` without parentheses;
+- `parse_ident` and its kin: `_` or a keyword as a generic param, a field
+  (`fn: u8`), a variant (`Self`; `_` is allowed there), a `ref`/`mut`
+  binding, after `.` (a path segment keyword is allowed), or an `as` rename
+  (`_` is allowed); `self` past the first param, or in parenthesized args;
+  `...` inside a type (NestedCVariadicType); `where<T>`
+  (`choose_generics_over_qpath`, now exactly rustc's); a suffix on an ABI
+  string.
+
+`.use` and a postfix `.yield` are parsed as rustc parses them: `N_EX_AWAIT`
+with `x` set, which the chain code writes as rustfmt's `ChainItemKind::Use`
+and `Yield` (`.await`'s twins). They had been field accesses, which printed
+the same.
+
+Guard case (it passes on the base binary): `lexer_parser_rejection_guards`
+holds the forms beside the new rejections that rustc takes. It failed on two
+intermediate heads: one that read a variant name with `parse_ident` (a `_`
+variant, which corpus2's rust-analyzer files have, was skipped) and one that
+rejected every reserved word after `.` (`.use`, `.yield`).
+
+## Fn delegation
+
+rustfmt 1.10.0 does not format `reuse` items: `visit_item` and
+`visit_assoc_item` push their span as written (a TODO). The parser takes
+them as rustc 1.99.1 does (`is_reuse_item`, `parse_path_like_delegation`,
+`parse_impl_delegation`: `parser.ts` `isReuseItem`, `parseDelegation`,
+`parseImpl`), with its rejections: `reuse impl` of an inherent impl, or in
+a trait, impl or extern block; any delegation in an extern block; an inner
+attribute in a delegation body (`parse_block`); a reserved word as a
+rename; three qualifiers before `impl` (check_impl_frontmatter looks two
+tokens ahead). `reuse` is a contextual keyword (`KW_REUSE`), and `parse_qpath`
+stops before `::{` and `::*`.
+
+`reuse impl Trait for S ...` is an impl with one item, a glob delegation
+whose span starts at `reuse`. `format_impl` fails when the item's text has
+no `{` (`reuse impl Trait for S;` is kept as written); with one it visits
+that item and panics on the inverted span back to `reuse` (`broken`, which
+`format_snippet` and `rewrite_macro` catch).
+
+Cases: `delegation`; skip cases for the rejections and the panic. The skip
+cases pass on the base binary, which took no `reuse`: they guard the new
+acceptance, each failing under a one-line mutation that was run: dropping
+the inherent-impl check (`skip_delegation_inherent_impl`), the body's
+inner attribute check (`skip_delegation_inner_attr`), looking three tokens
+ahead (`skip_delegation_impl_three_quals`), taking any identifier as a
+rename (`skip_delegation_rename_reserved`), and not flagging the impl as a
+reuse impl in `rsFormatImpl`, which then wrote `impl Trait for S {}`
+(`skip_delegation_impl_block`). The delegation forms in an extern block and
+an impl were left without cases: a second check (the formatter takes no
+such item there) rejects them too, so no one-line change shows them.
+
+Trait aliases now take rustc's rejections: `auto`, `unsafe`, and any `:`
+before the `=`, with bounds or none (`skip_trait_alias_*`; the base binary
+formatted them, dropping `auto` and `unsafe`).
+
+## Trait front matter
+
+`check_trait_front_matter` and the front of `parse_item_trait` are ported
+whole (`parser.ts` `isTraitFront`, `parseTraitFront`): an `impl` restriction
+(`impl(in path)`, or `impl(crate|self|super)` before a trait), then
+`const`, `unsafe`, `auto`, `trait`, which also brings `const unsafe trait`.
+`format_trait` writes the restriction after the visibility, through
+`format_impl_restriction` (`in ` unless it was the shorthand; a global
+path loses its `::`, as for `mut` restrictions). Rejected as rustc does:
+any other `impl(path)` (IncorrectImplRestriction), and a restriction or
+`unsafe` on a trait alias. Cases: `trait_front_matter`; guard cases
+`skip_impl_restriction_path` and `skip_impl_restriction_alias` (the base
+binary took no restriction; each failed under a one-line mutation that let
+the form through).
+
+## Postfix match, unsafe binders and other expressions
+
+`do yeet` (`is_do_yeet`, then `parse_expr_opt`), `try bikeshed Ty {..}`
+(`is_try_block`; `TryBlock(block, Some(ty))` shapes the type after the
+keyword, then the block as a try block's), `move(expr)` (`parse_expr_move`,
+a prefix expression written as a call to `move`) and `use` closures
+(`CaptureBy::Use`; `is_use_closure` keeps `use ||` at a statement's start
+from being a `use` item). `yeet` and `bikeshed` are contextual keywords
+(`KW_YEET`, `KW_BIKESHED`). Cases: `do_yeet_try_bikeshed`,
+`move_expr_use_closures`, and the guard case `skip_do_catch` (the base
+binary took no `do`; it failed under a mutation that read `do` before any
+identifier as `do yeet`, which wrote `do yeet {}`).
+
+
+`expr.match { .. }` (MatchKind::Postfix) is an `N_EX_MATCH` with
+`MATCH_POSTFIX`, parsed in `parseDotSuffix` with the receiver as its
+scrutinee. `rewrite_match` writes `cond.match {`, but with no arms it writes
+the prefix `match cond {}`; `rewrite_cond` takes only the prefix kind
+(`postfix_match`).
+
+`unsafe<'a> T` (`parse_unsafe_binder_ty`, after every other type form) is
+`N_TY_UNSAFE_BINDER`, written `unsafe<params> inner`, or `unsafe<> inner`;
+params that fail to rewrite drop the binder, as rustfmt 1.10 does
+(`unsafe_binder_type`). `builtin # wrap_binder(..)` is not parsed (the
+file is skipped); rustfmt keeps every `builtin #` expression as written.
+
+## Pin ergonomics and const blocks
+
+`pin` is a contextual keyword (`KW_PIN`) read only where
+`parse_pin_and_mut` reads it: `pin` then `mut` or `const` after `&` in a
+reference type, a borrow, a `&` pattern, a self param (`&'a pin mut self`)
+and after `ref` in a binding. `parse_pat_ident_mut` and `parse_byref` are
+ported whole (`parseBindingMode`), so `mut ref` and `mut ref mut` bindings
+parse, and `rewrite_ident_pat` (`patterns.ts`) writes the binding mode's
+three parts with the comments between them. `&pin` alone is a borrow of
+`pin`.
+
+A const block is a generic arg (`check_const_arg`: `const {` is a
+`ConstBlock` arg, written as the expression) and, where `AllowConstBlockItems`
+is Yes (a module's items), an item, `N_CONST_BLOCK_ITEM`. rustfmt pushes it
+over the item's span as `const ` plus the block, so a `pub` before it is
+lost. Rejected as rustc does: an inner attribute in the block, and `pub const
+{}` where items do not allow it (a statement). Cases: `pin_ergonomics`,
+`const_block_args_items`; guard cases `skip_const_block_item_inner_attr` and
+`skip_const_block_item_stmt_vis` (the base binary took no const block item;
+each failed under a one-line mutation that dropped the rejection).
+
+## Where-predicate attributes, the skip context and contracts
+
+`parse_where_clause_common` reads outer attributes before each predicate;
+the predicate's span starts after them, and `Spanned` (`span_with_attrs`)
+brings them back for the list. `Rewrite for WherePredicate` was already
+ported: each attribute goes on its own line, since `inline_attribute_width`
+is 0, unless a comment sits between the last one and the predicate.
+Attributes with no predicate after them are rejected
+(AttrWithoutWherePredicates). Case: `where_predicate_attrs`.
+
+`SkipContext` (`skip.rs`) lives on the file (`RsFile.skipMacros`,
+`skipAttrs`): the crate's inner attributes start it, and `visitItem` adds
+an item's `rustfmt::skip::macros(..)`/`rustfmt::skip::attributes(..)`
+names (with a fn body's inner attributes, which rustc keeps on the item)
+for the item and puts the old lists back after it, as `visit_item` does;
+assoc and foreign items add nothing. A named macro is left as written
+(`SkipFormatting`, not a macro rewrite failure), a named attribute too, and
+`derive` stops derives from being merged. Case: `rustfmt_skip_names`.
+
+`contract_requires { .. }` and `contract_ensures expr` after a fn's decl
+(`parse_contract`) leave no node rustfmt reads: their text is the gap
+between the return type and the body, which `rewrite_fn_base` keeps after a
+return type and drops without one or with a where clause. The keyword table
+now reads identifiers up to 17 bytes. Cases: `fn_contracts`; guard case
+`skip_contract_inner_attr` (the base binary took no contract; it failed
+under a one-line mutation that let the inner attribute through).
+
+## `final`, guard patterns, never-pattern arms and other parser gaps
+
+`final` is a reserved word that `parse_defaultness` eats before any item
+(`parseFinalItem`). A fn (`FN_FINAL`), a const item and a trait impl
+(`IT_FINAL`) keep it through `format_defaultness`; `rewrite_type_alias`
+prints only `default`, so a type alias's `final` is dropped, and rustc drops
+an inherent impl's. Any other item is InappropriateFinal (a delegation would
+take it, but is skipped). Cases: `final_defaultness`; guard case
+`skip_final_struct` (the base binary took no `final`; it failed under a
+mutation that parsed any item after it).
+
+Guard patterns (`N_PAT_GUARD`, `parse_pat_allow_top_guard`) are read in
+parenthesized, tuple, slice and tuple-struct patterns, after a struct
+field's `:` and in a `for` head, and written as their snippet;
+`($pat if $cond) =>` is ParenthesesInMatchPat. Cases: `guard_patterns`;
+guard case `skip_paren_guard_arm` (the base binary took no guard pattern;
+it failed under a mutation that dropped the check).
+
+`parse_arm` takes an arm with no body after a pattern that
+`could_be_never_pattern` (`couldBeNeverPat`, the walk's last verdict), or
+before `,` or `}`; `rewrite_match_arm` then fails, so the match is kept as
+written. A `,` right after an arm's alternative that could not be a never
+pattern stays an error (`maybe_recover_unexpected_comma`). Case:
+`never_pattern_arms`; guard case `skip_arm_pattern_comma` (it passes on the
+base binary and failed on the intermediate head without that check).
+
+Also ported: a unary operator's or a borrow's operand may be a prefix
+range (`parse_expr_prefix_common`, `&..0`); closure params end at `|` or the
+first half of `||` (`|_||x| x`); doc comments are expression attributes;
+`impl <T as Tr>::A {}` is a qualified path unless `choose_generics_over_qpath`
+says generics (the parser read generics either way). `rewrite_static`'s
+comments span now ends at `expr.span.lo()`, after the expression's
+attributes, as rustfmt's does. `mk_range` and `parse_pat_range_begin_with`
+reject `..=` with no end (`skip_inclusive_range_no_end`,
+`skip_inclusive_range_no_end_prefix`, `skip_inclusive_range_pat_no_end`,
+which the base binary formatted). Cases: `prefix_range_operands`,
+`closure_params_oror`, `expr_doc_attrs`, `impl_qpath_self_ty`.
+
+With doc comments read as expression attributes, a macro argument that
+starts with one parsed as an expression. rustfmt's `parse_macro_arg` first
+asks `nonterminal_may_begin_with`, which a doc comment fails for an
+expression, a type and a pattern, so only the item parse is tried, and it
+fails. Guard case `macro_doc_comment_arg` (it passes on the base binary and
+failed on the intermediate head that read doc comments on expressions).
+
+## The last files nishfmt skipped in rust-lang/rust
+
+After the batches above, nishfmt still skipped ten files rustfmt formats;
+each is ported now except the one rustfmt hangs on.
+
+- `&1...2` and `box a...b`: `parse_pat_with_range_pat` parses a range after
+  `&` and `box` too, and `ban_pat_range_if_ambiguous` exempts the `...`
+  form. Case `ref_dotdotdot_range_pat`; guard case
+  `skip_ref_dotdoteq_range_pat` (the base binary skipped every range there;
+  it failed under a mutation that let `..=` through instead).
+- `safe fn()` and `safe extern "C" fn()` types (`parse_safety` in the fn
+  pointer front matter; rustc rejects them only in AST validation). Case
+  `safe_fn_ptr_types`.
+- `impl Trait for .. {}`: a `TyKind::Dummy` self type (`N_TY_DUMMY`),
+  written as its snippet. Case `impl_for_dotdot`.
+- `async gen`, `gen` and `static gen` closures (`parse_coroutine_kind`). Case
+  `async_gen_closures`.
+- `type const` items (`IT_TYPE_CONST`, prefix `type const`). Case
+  `type_const_items`.
+- An identifier with a multi-byte char made a span lookup fail:
+  `rsFindUncommentedIn` matched one byte of each char read through the
+  comment scanner, where `find_uncommented` compares whole chars. Case
+  `non_ascii_span_lookup`.
+- `#![rustfmt::skip]` on the crate: rustfmt echoes the input
+  (`echo_back_stdin`) with no `format_lines` pass, so trailing whitespace in
+  it is no error (`RsFormatted.echoed`). The output is the input either way,
+  so no case can pin it; only the skip message changes. At the start of a
+  macro body the same echo goes to rustfmt's own stdout, ahead of the file:
+  nishfmt skips such a file (`skip_macro_body_crate_skip`, which the base
+  binary formatted).
+- `tests/ui/closures/deeply-nested_closures.rs` (96 nested closures): rustfmt
+  does not finish on it, and nishfmt runs out of memory, so the file is left
+  as written.
+
+## Review fixes
+
+- Attribute paths and skip names are compared as Ident's Display prints
+  them (`identPrinted` in `attr.ts`): `r#` stays only on a reserved word, so
+  `#[rustfmt::skip::r#macros(m)]` and `#[r#rustfmt::skip]` count. Case
+  `rustfmt_skip_raw_idents`.
+- `check_const_closure`: `const` starts a closure only before `move`, `use`,
+  `static`, `|` or `||`, in an expression, at a statement's start and as an
+  item. `const gen ||` and `const async ||` are rejected
+  (`skip_const_gen_closure`, `skip_const_async_closure`, which the base
+  binary formatted), and `const use ||` at a statement's start is a closure.
+  A statement that starts with `final` is an item. Case `final_const_use_stmts`.
+- `recover_from_await_method_call` and `recover_from_use`: `x.await()` and
+  `x.use()` are rejected (`skip_await_method_call`, `skip_use_method_call`,
+  which the base binary formatted).
+
 ## Edition 2024
 
 Parsing (rustc_lexer, rustc_parse at 1.99.1): `gen` is reserved, guarded
@@ -202,8 +492,11 @@ Formatting: `pairs.rs` `rewrite_all_pairs` writes a `&&` chain holding a
 not an ident there: rustc gives it a `{{root}}` segment.
 
 `gen` blocks and `async gen` blocks (the unstable gen_blocks, which rustc
-parses at 2024) are ported (`gen_blocks`). Not ported (the file is
-skipped): `gen fn` and `async gen fn`.
+parses at 2024) are ported (`gen_blocks`), and so are `gen fn` and
+`async gen fn`: `parse_coroutine_kind` reads `gen` after `async` or alone,
+and `FnSig::to_str` writes `format_coro` after `const` (`gen_fn`; guard
+case `skip_gen_async_fn`, which the base binary skipped for its `gen`, and
+which failed under a mutation that read `async` after `gen`).
 
 ## Style edition 2024
 
@@ -315,6 +608,12 @@ byte.
 - **is_macro_def** reaches only the top-level visitor of a macro body and the
   contexts it makes; visitors made for nested blocks start with it off, so
   `return` gets its `;` there (rustfmt does the same).
+- **Panics.** Where rustfmt panics the port sets `broken`. A file that
+  breaks is skipped, but `format_snippet` (macro_rules bodies) and
+  `rewrite_macro` run under `catch_unwind`: there a panic fails only the
+  snippet or the macro call, which is kept as written (`macros.ts`
+  `rsRewriteMacro`; guard case `closure_panic_in_macro`, which a file skip
+  fails, as it did under a mutation that dropped the catch).
 - **skipped_range** is kept per visitor (source line of the start, *output*
   line count of the visitor's buffer for the end, as rustfmt computes it),
   merged from block visitors only, and is consulted by macro-body indentation
@@ -333,18 +632,14 @@ byte.
 None of these occur in the two corpora.
 
 - The rest of rust-analyzer's parser tests at aa198229 that rustfmt formats
-  (`final` assoc fns, `impl` restrictions, `try bikeshed` blocks, `type
-  const` items, `do yeet`) and `gen fn`: unstable syntax the parser does not
-  take.
+  (`type const` items): unstable syntax the parser does not take. (`final`,
+  `impl` restrictions, `try bikeshed`, `do yeet` and `gen fn` are ported
+  now.)
 
 - Foreign items other than fns, statics, type aliases and macro calls.
-- Match arms without a body (never-pattern arms), `mut ref` bindings,
-  where-clause equality predicates.
+- Where-clause equality predicates (rustc rejects them too).
 - Expression, pattern and type kinds the dispatchers do not know
   (`rewrite of node kind`, `expr kind`, `pattern kind`, `type kind`).
-- `#[rustfmt::skip::macros(...)]` / `#[rustfmt::skip::attributes(...)]`
-  (the skip context); `#[rustfmt::skip]` is handled, including as an inner
-  attribute of a block or a fn body.
 
 ## Known differences
 

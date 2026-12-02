@@ -6,6 +6,7 @@
 import {
   AT_INNER,
   BLK_UNSAFE,
+  MATCH_POSTFIX,
   N_EX_ADDR_OF,
   N_EX_ARRAY,
   N_EX_BLOCK,
@@ -117,7 +118,12 @@ export const rsRewriteMatch = (ctx: RsCtx, e: i32, shape: RsShape): string | nul
   if (arms === null) {
     return null;
   }
-  return `match ${condStr}${blockSep}{\n${innerStr}${nestedIndentStr}${arms}\n${rsIndentStr(cfg, shape.bi, shape.al)}}`;
+  const close = `{\n${innerStr}${nestedIndentStr}${arms}\n${rsIndentStr(cfg, shape.bi, shape.al)}}`;
+  // MatchKind::Postfix. (With no arms, above, rustfmt 1.10 writes the prefix form.)
+  if ((atI32(ast.fl, e) & MATCH_POSTFIX) !== 0) {
+    return `${condStr}.match${blockSep}${close}`;
+  }
+  return `match ${condStr}${blockSep}${close}`;
 };
 
 const armComma = (ast: RsAst, body: i32, isLast: boolean): string => {
@@ -184,8 +190,7 @@ const rewriteMatchArm = (
   const pat = atI32(ast.a, arm);
   const body = atI32(ast.c, arm);
   if (body < 0) {
-    ctx.unsupported("arm without body");
-    return null;
+    return null; // `arm.body.unknown_error()?`: a never-pattern arm fails the match
   }
   let mlo = armLo(ast, arm);
   let mhi = mlo;

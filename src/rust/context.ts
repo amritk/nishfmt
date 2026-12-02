@@ -25,6 +25,11 @@ export class RsFile {
   broken: boolean = false;
   // recover_comment_removed kept a snippet (ErrorKind::LostComment).
   lostComment: boolean = false;
+  // The visitor's SkipContext: the macro and attribute names that
+  // `#[rustfmt::skip::macros(..)]` and `#[rustfmt::skip::attributes(..)]`
+  // on the items around the current one name.
+  skipMacros: string[] = [];
+  skipAttrs: string[] = [];
   // The byte offset of each line's start, built on first use.
   lineStarts: i32[];
   nLines: i32 = -1;

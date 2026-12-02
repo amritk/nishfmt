@@ -22,18 +22,168 @@ import {
   rsWriteList,
 } from "./lists";
 import { OC_META, rsRewriteWithParens } from "./overflow";
-import { T_COLONCOLON, T_COMMA, T_EQ, T_IDENT, T_INT, T_LPAREN, T_RCSTR, KW_FALSE, KW_TRUE } from "./lexer";
+import {
+  T_COLONCOLON,
+  T_COMMA,
+  T_EQ,
+  T_FLOAT,
+  T_IDENT,
+  T_INT,
+  T_LPAREN,
+  T_RCSTR,
+  KW_FALSE,
+  KW_GEN,
+  KW_TRUE,
+  rsIsReserved,
+  rsKeywordOf,
+} from "./lexer";
 import { RsShape, rsIndentStr, rsIndentStrNl } from "./shape";
 import { rsCountNewlines, rsHasByte, rsIndexOfByte, rsWsLenAt } from "./str";
 import { PC_TYPE, rsRewritePath } from "./types";
 import { rsExprInnerBlock } from "./utils";
-import { add32, atI32, sub32 } from "../core/arr";
+import { add32, atI32, atU8, sub32 } from "../core/arr";
 import { fault } from "../core/fault";
 
 // Meta item kinds: in N_META's `x`.
 const MK_WORD: i32 = 0;
 const MK_LIST: i32 = 1;
 const MK_NV: i32 = 2;
+
+/** Whether bytes [lo, hi) of `src` spell `w`. */
+const rsBytesAre = (src: u8[], lo: i32, hi: i32, w: string): boolean => {
+  if (lo < 0 || hi > src.length || sub32(hi, lo) !== toI32(w.length)) {
+    return false;
+  }
+  for (let i = 0; i < w.length; i++) {
+    const j = add32(lo, i);
+    if (j < 0 || j >= src.length || toI32(src[j]) !== toI32(w.charCodeAt(i) & 255)) {
+      return false;
+    }
+  }
+  return true;
+};
+
+/** A float suffix filtered_float_lit takes. */
+const isFloatSuffix = (src: u8[], lo: i32, hi: i32): boolean =>
+  rsBytesAre(src, lo, hi, "f16") ||
+  rsBytesAre(src, lo, hi, "f32") ||
+  rsBytesAre(src, lo, hi, "f64") ||
+  rsBytesAre(src, lo, hi, "f128");
+
+/** An integer suffix integer_lit takes. */
+const isIntSuffix = (src: u8[], lo: i32, hi: i32): boolean => {
+  const names = ["isize", "i8", "i16", "i32", "i64", "i128", "usize", "u8", "u16", "u32", "u64", "u128"];
+  for (const w of names) {
+    if (rsBytesAre(src, lo, hi, w)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+/** Whether bytes [lo, hi) of a token start with a `0x`, `0o` or `0b` base prefix. */
+const hasBasePrefix = (src: u8[], lo: i32, hi: i32): boolean => {
+  if (sub32(hi, lo) < 2 || atU8(src, lo) !== 48) {
+    return false;
+  }
+  const b1 = atU8(src, add32(lo, 1));
+  return b1 === 120 || b1 === 111 || b1 === 98;
+};
+
+/**
+ * Whether integer token bytes [lo, hi) (no suffix) fit u128::from_str_radix,
+ * after integer_lit strips underscores and the base prefix.
+ */
+const intDigitsFit = (src: u8[], lo: i32, hi: i32): boolean => {
+  let base = 10;
+  let p = lo;
+  if (hasBasePrefix(src, lo, hi)) {
+    const b1 = atU8(src, add32(lo, 1));
+    base = b1 === 120 ? 16 : b1 === 111 ? 8 : 2;
+    p = add32(lo, 2);
+  }
+  // The significant digits (leading zeros and underscores dropped), and for
+  // a decimal of 39 of them, how it compares with u128::MAX.
+  const max = "340282366920938463463374607431768211455";
+  let n = 0;
+  let any = false;
+  let cmp = 0;
+  let first = 0;
+  for (let i = p; i < hi; i++) {
+    const c = atU8(src, i);
+    if (c === 95) {
+      continue;
+    }
+    let d = 16;
+    if (c >= 48 && c <= 57) {
+      d = c - 48;
+    } else if (c >= 97 && c <= 102) {
+      d = c - 87;
+    } else if (c >= 65 && c <= 70) {
+      d = c - 55;
+    }
+    if (d >= base) {
+      return false;
+    }
+    any = true;
+    if (n === 0 && d === 0) {
+      continue;
+    }
+    if (n === 0) {
+      first = d;
+    }
+    if (base === 10 && cmp === 0 && n >= 0 && n < max.length) {
+      const mc = max.charCodeAt(n) & 255;
+      cmp = c < mc ? -1 : c > mc ? 1 : 0;
+    }
+    if (n < 1000) {
+      n = n + 1;
+    }
+  }
+  if (!any) {
+    return false;
+  }
+  if (base === 16) {
+    return n <= 32;
+  }
+  if (base === 2) {
+    return n <= 128;
+  }
+  if (base === 8) {
+    return n < 43 || (n === 43 && first <= 3);
+  }
+  return n < 39 || (n === 39 && cmp <= 0);
+};
+
+/**
+ * LitKind::from_token_lit succeeds for literal token `i`: no suffix on a kind
+ * that takes none, a known int or float suffix, an integer within u128, no
+ * float suffix on a non-decimal integer. A literal that fails makes
+ * Attribute::meta answer None (MetaItemKind::from_attr_args, list_from_tokens).
+ */
+const rsLitTokConverts = (ctx: RsCtx, i: i32): boolean => {
+  const t = ctx.f.t;
+  const src = ctx.f.src;
+  const k = atI32(t.kind, i);
+  const lo = atI32(t.lo, i);
+  const hi = atI32(t.hi, i);
+  const sf = atI32(t.suf, i);
+  if (k === T_IDENT) {
+    return true; // true / false
+  }
+  const hasSuffix = sf < hi;
+  if (k === T_FLOAT) {
+    return !hasSuffix || isFloatSuffix(src, sf, hi);
+  }
+  if (k !== T_INT) {
+    return !hasSuffix;
+  }
+  if (hasSuffix && !isIntSuffix(src, sf, hi)) {
+    // `1f32` is a float literal; any other suffix is an error.
+    return atU8(src, sf) === 102 && !hasBasePrefix(src, lo, sf) && isFloatSuffix(src, sf, hi);
+  }
+  return intDigitsFit(src, lo, sf);
+};
 
 class MetaParser {
   ctx: RsCtx;
@@ -100,6 +250,9 @@ class MetaParser {
     const ast = this.ctx.ast;
     const t = this.ctx.f.t;
     if (this.isLitTok(this.p)) {
+      if (!rsLitTokConverts(this.ctx, this.p)) {
+        return -1;
+      }
       const n = ast.add(N_META_LIT, atI32(t.lo, this.p));
       rsAstPut(ast.hi, n, atI32(t.hi, this.p));
       rsAstPut(ast.d, n, this.p);
@@ -165,7 +318,7 @@ class MetaParser {
       this.p = close + 1;
     } else if (k2 === T_EQ) {
       this.step();
-      if (!this.isLitTok(this.p)) {
+      if (!this.isLitTok(this.p) || !rsLitTokConverts(this.ctx, this.p)) {
         return -1;
       }
       rsAstPut(ast.x, n, MK_NV);
@@ -220,7 +373,7 @@ export const rsAttrMeta = (ctx: RsCtx, a: i32): i32 => {
       rsAstPut(ast.x, n, MK_LIST);
     }
   } else if (val >= 0) {
-    if (atI32(ast.kind, val) === N_EX_LIT) {
+    if (atI32(ast.kind, val) === N_EX_LIT && rsLitTokConverts(ctx, atI32(ast.d, val))) {
       rsAstPut(ast.x, n, MK_NV);
       rsAstPut(ast.d, n, atI32(ast.d, val));
     } else {
@@ -237,6 +390,24 @@ export const rsAttrMeta = (ctx: RsCtx, a: i32): i32 => {
   return n;
 };
 
+/**
+ * An identifier token as Ident's Display prints it: a raw identifier keeps
+ * `r#` only when its name is a reserved word (is_raw_guess), so
+ * `r#macros` prints `macros`.
+ */
+const identPrinted = (ctx: RsCtx, tok: i32): string => {
+  const s = ctx.tokStr(tok);
+  if (!s.startsWith("r#")) {
+    return s;
+  }
+  const t = ctx.f.t;
+  const k = rsKeywordOf(ctx.f.src, add32(atI32(t.lo, tok), 2), atI32(t.hi, tok));
+  // `gen` is reserved from edition 2024.
+  const reserved = rsIsReserved(k) || (k === KW_GEN && ctx.cfg.edition >= 2024);
+  return reserved ? s : s.substring(2);
+};
+
+/** pprust::path_to_string for an attribute's path. */
 const pathStr = (ctx: RsCtx, path: i32): string => {
   const ast = ctx.ast;
   let s = (atI32(ast.fl, path) & 1) !== 0 ? "::" : "";
@@ -244,7 +415,7 @@ const pathStr = (ctx: RsCtx, path: i32): string => {
     if (i > 0) {
       s = s + "::";
     }
-    s = s + ctx.tokStr(atI32(ast.d, ast.kid(path, i)));
+    s = s + identPrinted(ctx, atI32(ast.d, ast.kid(path, i)));
   }
   return s;
 };
@@ -256,11 +427,6 @@ const isSkipMeta = (ctx: RsCtx, m: i32): boolean => {
   }
   const k = atI32(ast.x, m);
   const ps = pathStr(ctx, atI32(ast.a, m));
-  if (ps.startsWith("rustfmt::skip::")) {
-    // #[rustfmt::skip::macros(..)] / ::attributes(..): the skip context is not ported.
-    ctx.unsupported("rustfmt::skip:: attribute");
-    return false;
-  }
   if (k === MK_WORD) {
     return ps === "rustfmt::skip" || ps === "rustfmt_skip";
   }
@@ -301,6 +467,86 @@ export const rsAttrListContainsSkip = (ctx: RsCtx, attrs: i32[]): boolean => {
   return false;
 };
 
+/**
+ * get_skip_names: the names listed by node `n`'s attributes whose path is
+ * `path` (`rustfmt::skip::macros` or `rustfmt::skip::attributes`), each a
+ * list item with a one-segment path (MetaItemInner::ident).
+ */
+const skipNames = (ctx: RsCtx, n: i32, path: string): string[] => {
+  const ast = ctx.ast;
+  const names: string[] = [];
+  for (let i = 0; i < atI32(ast.atn, n); i++) {
+    const m = rsAttrMeta(ctx, ast.attr(n, i));
+    if (m < 0 || atI32(ast.x, m) !== MK_LIST || pathStr(ctx, atI32(ast.a, m)) !== path) {
+      continue;
+    }
+    for (let j = 0; j < atI32(ast.ln, m); j++) {
+      const k = ast.kid(m, j);
+      if (atI32(ast.kind, k) !== N_META) {
+        continue;
+      }
+      const p = atI32(ast.a, k);
+      if (atI32(ast.ln, p) !== 1 || (atI32(ast.fl, p) & 1) !== 0) {
+        continue;
+      }
+      // Ident's Display, as get_skip_names takes it.
+      names.push(identPrinted(ctx, atI32(ast.d, ast.kid(p, 0))));
+    }
+  }
+  return names;
+};
+
+const concatNames = (a: string[], b: string[]): string[] => {
+  if (b.length === 0) {
+    return a;
+  }
+  const r: string[] = [];
+  for (const x of a) {
+    r.push(x);
+  }
+  for (const x of b) {
+    r.push(x);
+  }
+  return r;
+};
+
+/**
+ * SkipContext::update_with_attrs over node `n`'s attributes (and, for a fn,
+ * its body's inner attributes, which rustc keeps on the item). The caller
+ * saves `ctx.f.skipMacros` and `ctx.f.skipAttrs` first and puts them back
+ * after the item, as visit_item does.
+ */
+export const rsSkipContextUpdate = (ctx: RsCtx, n: i32, body: i32): void => {
+  const f = ctx.f;
+  f.skipMacros = concatNames(f.skipMacros, skipNames(ctx, n, "rustfmt::skip::macros"));
+  f.skipAttrs = concatNames(f.skipAttrs, skipNames(ctx, n, "rustfmt::skip::attributes"));
+  if (body >= 0) {
+    f.skipMacros = concatNames(f.skipMacros, skipNames(ctx, body, "rustfmt::skip::macros"));
+    f.skipAttrs = concatNames(f.skipAttrs, skipNames(ctx, body, "rustfmt::skip::attributes"));
+  }
+};
+
+/** SkipNameContext::skip. */
+export const rsSkipNamed = (names: string[], name: string): boolean => {
+  for (const x of names) {
+    if (x === name) {
+      return true;
+    }
+  }
+  return false;
+};
+
+/** Attribute::name: the symbol of a one-segment path (without `r#`). */
+const attrName = (ctx: RsCtx, a: i32): string | null => {
+  const ast = ctx.ast;
+  const p = atI32(ast.a, a);
+  if (atI32(ast.ln, p) !== 1 || (atI32(ast.fl, p) & 1) !== 0) {
+    return null;
+  }
+  const s = ctx.tokStr(atI32(ast.d, ast.kid(p, 0)));
+  return s.startsWith("r#") ? s.substring(2) : s;
+};
+
 export const rsIsSkipAttrPath = (ctx: RsCtx, path: i32): boolean => {
   const s = pathStr(ctx, path);
   return s === "rustfmt::skip";
@@ -314,7 +560,13 @@ const isDerive = (ctx: RsCtx, a: i32): boolean => {
     return false;
   }
   const p = atI32(ast.a, a);
-  return atI32(ast.ln, p) === 1 && (atI32(ast.fl, p) & 1) === 0 && ctx.tokStr(atI32(ast.d, ast.kid(p, 0))) === "derive";
+  if (atI32(ast.ln, p) !== 1 || (atI32(ast.fl, p) & 1) !== 0) {
+    return false;
+  }
+  // has_name compares the symbol, so `r#derive` is a derive too (and is
+  // printed as `derive`).
+  const s = ctx.tokStr(atI32(ast.d, ast.kid(p, 0)));
+  return s === "derive" || s === "r#derive";
 };
 
 /** take_while_with_pred: how many attributes from `from` satisfy `pred` in one group. pred: 0 doc, 1 derive. */
@@ -488,7 +740,11 @@ export const rsRewriteAttr = (ctx: RsCtx, a: i32, shape: RsShape): string | null
     return rsRewriteDocComment(snippet, shape.comment(ctx.cfg), ctx.cfg);
   }
   const prefix = attrPrefix(ast, a);
-  if (rsContainsComment(snippet)) {
+  let name: string | null = null;
+  if (ctx.f.skipAttrs.length > 0) {
+    name = attrName(ctx, a);
+  }
+  if ((name !== null && rsSkipNamed(ctx.f.skipAttrs, name)) || rsContainsComment(snippet)) {
     return snippet;
   }
   const m = rsAttrMeta(ctx, a);
@@ -552,7 +808,8 @@ export const rsRewriteAttrs = (ctx: RsCtx, attrs: i32[], shape: RsShape): string
       i = end;
       continue;
     }
-    if (isDerive(ctx, atI32(attrs, i))) {
+    // `#[rustfmt::skip::attributes(derive)]`: derives are not merged.
+    if (!rsSkipNamed(ctx.f.skipAttrs, "derive") && isDerive(ctx, atI32(attrs, i))) {
       const dl = takeWhileWithPred(ctx, attrs, i, 1);
       const derives: i32[] = [];
       for (let k = 0; k < dl; k++) {

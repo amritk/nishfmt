@@ -7,10 +7,12 @@
 // Developers): macros.rs, header.rs, parse/macros/mod.rs,
 // parse/macros/lazy_static.rs.
 
+import { rsSkipNamed } from "./attr";
 import {
   IT_MACRO_RULES,
   N_MACRO_ARGS,
   N_MACRO_KW,
+  PATH_GLOBAL,
   RsAst,
   rsAstPut,
   rsIsExprKind,
@@ -33,10 +35,6 @@ import {
   KW_STATIC,
   T_COLON,
   T_COMMA,
-  T_DOC_BLOCK_INNER,
-  T_DOC_BLOCK_OUTER,
-  T_DOC_LINE_INNER,
-  T_DOC_LINE_OUTER,
   T_EOF,
   T_EQ,
   T_FATARROW,
@@ -97,7 +95,9 @@ export const rsMacroStyleIsBraces = (ctx: RsCtx, mac: i32): boolean => macroStyl
 const macroName = (ctx: RsCtx, path: i32): string => {
   const ast = ctx.ast;
   let s = "";
-  if ((atI32(ast.fl, path) & 1) !== 0 && atI32(ast.ln, path) > 1) {
+  // A global path's `{{root}}` segment makes even `::m` two segments, so
+  // rewrite_macro_name prints it with pprust, which writes the `::`.
+  if ((atI32(ast.fl, path) & PATH_GLOBAL) !== 0) {
     s = "::";
   }
   for (let i = 0; i < atI32(ast.ln, path); i++) {
@@ -138,9 +138,6 @@ const rewriteItemAsArg = (ctx: RsCtx, item: i32, shape: RsShape): string | null 
 
 const rsItemSpanLo = (ast: RsAst, item: i32): i32 =>
   atI32(ast.atn, item) > 0 ? atI32(ast.lo, ast.attr(item, 0)) : atI32(ast.lo, item);
-
-const isDocTok = (k: i32): boolean =>
-  k === T_DOC_LINE_OUTER || k === T_DOC_LINE_INNER || k === T_DOC_BLOCK_OUTER || k === T_DOC_BLOCK_INNER;
 
 /** parse_macro_args over the tokens of N_TTS `tts`: an N_MACRO_ARGS node (cached on the mac's `c`). */
 const parseMacroArgs = (ctx: RsCtx, mac: i32, style: i32, forcedBracket: boolean): i32 => {
@@ -228,9 +225,10 @@ const parseOneArg = (ctx: RsCtx, p: RsParser): i32 => {
       return n;
     }
   }
-  const isDoc = isDocTok(p.tk());
+  // nonterminal_may_begin_with: a doc comment begins no expression, type or
+  // pattern, so only the item parse is tried.
   // Expr.
-  if ((p.canBeginExpr() && p.kw() !== KW_LET) || isDoc) {
+  if (p.canBeginExpr() && p.kw() !== KW_LET) {
     const s = p.save();
     const e = p.parseExpr();
     if (!p.failed && e >= 0) {
@@ -239,7 +237,7 @@ const parseOneArg = (ctx: RsCtx, p: RsParser): i32 => {
     p.restore(s);
   }
   // Type.
-  if (p.canBeginType() || isDoc) {
+  if (p.canBeginType()) {
     const s = p.save();
     const ty = p.parseTy();
     if (!p.failed && ty >= 0) {
@@ -248,7 +246,7 @@ const parseOneArg = (ctx: RsCtx, p: RsParser): i32 => {
     p.restore(s);
   }
   // Pattern.
-  if (p.canBeginPat() || isDoc) {
+  if (p.canBeginPat()) {
     const s = p.save();
     const pat = p.parsePatNoTopAlt();
     if (!p.failed && pat >= 0) {
@@ -294,10 +292,23 @@ const parseFailureFallback = (ctx: RsCtx, shape: RsShape, pos: i32, lo: i32, hi:
 
 /** rewrite_macro. */
 export const rsRewriteMacro = (ctx: RsCtx, mac: i32, shape: RsShape, pos: i32): string | null => {
+  // A macro the skip context names is left as written (SkipFormatting, which
+  // is not a macro rewrite failure).
+  if (ctx.f.skipMacros.length > 0 && rsSkipNamed(ctx.f.skipMacros, ctx.snip(atI32(ctx.ast.a, mac)))) {
+    return null;
+  }
   const nested = ctx.insideMacro;
   ctx.insideMacro = true;
-  const r = rewriteMacroInner(ctx, mac, shape, pos, nested);
+  const wasBroken = ctx.f.broken;
+  let r = rewriteMacroInner(ctx, mac, shape, pos, nested);
   ctx.insideMacro = nested;
+  // rewrite_macro runs under catch_unwind: a rustfmt panic inside the call
+  // (`broken`) is a macro failure, not the file's.
+  if (!wasBroken && ctx.f.broken) {
+    ctx.f.broken = false;
+    ctx.f.why = "";
+    r = null;
+  }
   if (r === null) {
     ctx.macroRewriteFailure = true;
   }

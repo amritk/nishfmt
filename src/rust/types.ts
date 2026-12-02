@@ -5,11 +5,12 @@
 // Developers): types.rs.
 
 import { add32, atI32, sub32 } from "../core/arr";
-import { rsParamSpannedLo, rsRewriteParam } from "./items";
+import { rsParamSpanHi, rsParamSpannedLo, rsRewriteParam } from "./items";
 import {
   AT_DOC,
   FN_EXTERN,
   FN_UNSAFE,
+  FN_SAFE,
   GP_CONST,
   GP_TYPE,
   MUT,
@@ -21,6 +22,7 @@ import {
   N_TRAIT_BOUND,
   N_TY_ARRAY,
   N_TY_CVARARGS,
+  N_TY_DUMMY,
   N_TY_DYN,
   N_TY_FN,
   N_TY_IMPL,
@@ -34,6 +36,7 @@ import {
   N_TY_REF,
   N_TY_SLICE,
   N_TY_TUP,
+  N_TY_UNSAFE_BINDER,
   N_USE_BOUND,
   N_WPRED_BOUND,
   N_WPRED_EQ,
@@ -46,6 +49,7 @@ import {
   TB_MAYBE_CONST,
   TB_NEGATIVE,
   TY_DYN,
+  TY_PIN,
   rsIsExprKind,
 } from "./ast";
 import { rsRewriteNodeAttrs } from "./attr";
@@ -307,7 +311,8 @@ const formatFunctionType = (
       ")",
       ",",
       (i: i32): i32 => rsParamSpannedLo(ast, ast.kid(decl, i)),
-      (i: i32): i32 => atI32(ast.hi, atI32(ast.b, ast.kid(decl, i))),
+      // arg.ty.span.hi(): a `self` param's type (Param::from_self) ends with `self`.
+      (i: i32): i32 => rsParamSpanHi(ast, ast.kid(decl, i)),
       (i: i32): string | null => rsRewriteParam(ctx, ast.kid(decl, i), listShape),
       listLo,
       spanHi,
@@ -816,6 +821,26 @@ export const rsRewriteTy = (ctx: RsCtx, ty: i32, shape: RsShape): string | null 
   if (k === N_TY_NEVER) {
     return "!";
   }
+  if (k === N_TY_UNSAFE_BINDER) {
+    // `unsafe<>` always (`unsafe<> T` and `T` differ); bound params that
+    // fail to rewrite leave the binder out altogether, as rustfmt 1.10 does.
+    const gp = atI32(ast.a, ty);
+    let result = "";
+    if (atI32(ast.ln, gp) === 0) {
+      result = "unsafe<> ";
+    } else {
+      const ls = rsRewriteBoundParams(ctx, shape, gp);
+      if (ls !== null) {
+        result = "unsafe<" + ls + "> ";
+      }
+    }
+    const inner = shape.offsetLeft(toI32(result.length));
+    if (inner === null) {
+      return null;
+    }
+    const r = rsRewriteTy(ctx, atI32(ast.b, ty), inner);
+    return r === null ? null : result + r;
+  }
   if (k === N_TY_MAC) {
     return rsRewriteMacro(ctx, atI32(ast.a, ty), shape, rsMacroPosExpr());
   }
@@ -833,6 +858,9 @@ export const rsRewriteTy = (ctx: RsCtx, ty: i32, shape: RsShape): string | null 
       return null;
     }
     return s.length === 0 ? "impl" : "impl " + s;
+  }
+  if (k === N_TY_DUMMY) {
+    return ctx.snip(ty);
   }
   if (k === N_TY_CVARARGS) {
     return "...";
@@ -871,6 +899,13 @@ const rewriteRefTy = (ctx: RsCtx, ty: i32, shape: RsShape): string | null => {
     }
     result = result + " ";
     cmntLo = atI32(ctx.f.t.hi, lt);
+  }
+  // TyKind::PinnedRef: `pin `, and `const ` when not `mut`.
+  if ((atI32(ast.fl, ty) & TY_PIN) !== 0) {
+    result = result + "pin ";
+    if (!isMut) {
+      result = result + "const ";
+    }
   }
   if (isMut) {
     const mutHi = ctx.spanAfter(atI32(ast.lo, ty), atI32(ast.hi, ty), "mut");
@@ -916,6 +951,8 @@ const rewriteFnPtr = (ctx: RsCtx, ty: i32, shape: RsShape): string | null => {
   const f = atI32(ast.fl, ty);
   if ((f & FN_UNSAFE) !== 0) {
     result = result + "unsafe ";
+  } else if ((f & FN_SAFE) !== 0) {
+    result = result + "safe ";
   }
   result = result + rsFormatExtern(ctx, (f & FN_EXTERN) !== 0, atI32(ast.x, ty));
   result = result + "fn";
@@ -925,7 +962,9 @@ const rewriteFnPtr = (ctx: RsCtx, ty: i32, shape: RsShape): string | null => {
   }
   const decl = atI32(ast.b, ty);
   const n = atI32(ast.ln, decl);
-  const variadic = n > 0 && atI32(ast.kind, atI32(ast.b, ast.kid(decl, n - 1))) === N_TY_CVARARGS;
+  // A `self` param has no type node: it is never the C variadic.
+  const lastTy = n > 0 ? atI32(ast.b, ast.kid(decl, n - 1)) : -1;
+  const variadic = lastTy >= 0 && atI32(ast.kind, lastTy) === N_TY_CVARARGS;
   // rustfmt 1.10 looks for the parameter list from the start of the whole type.
   const rw = formatFunctionType(ctx, decl, atI32(ast.a, decl), variadic, atI32(ast.lo, ty), atI32(ast.hi, ty), fs);
   if (rw === null) {

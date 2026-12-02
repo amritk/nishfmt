@@ -6,6 +6,7 @@
 import { rsRewriteTraitAliasBounds } from "./items";
 import { rsRewriteBounds } from "./types";
 import {
+  ADDR_PIN,
   ADDR_RAW,
   AT_INNER,
   BLK_UNSAFE,
@@ -13,6 +14,7 @@ import {
   CL_GEN,
   CL_MOVE,
   FOR_AWAIT,
+  MATCH_POSTFIX,
   MUT,
   N_ATTR,
   N_BLOCK,
@@ -43,6 +45,7 @@ import {
   N_EX_MAC,
   N_EX_MATCH,
   N_EX_METHOD,
+  N_EX_MOVE,
   N_EX_PAREN,
   N_EX_PATH,
   N_EX_RANGE,
@@ -284,7 +287,9 @@ export const rsFormatExpr = (ctx: RsCtx, e: i32, exprType: i32, shape0: RsShape)
     const cf = toControlFlow(ctx, e, exprType);
     rw = cf === null ? null : cf.rewrite(ctx, sh);
   } else if (k === N_EX_CONST_BLOCK) {
-    const r = rsRewriteBlock(ctx, rsNA(ast, e), true, -1, sh);
+    // rewrite_block(block, Some(&expr.attrs)): is_simple_block also needs the
+    // expression's outer attributes empty.
+    const r = rewriteBlockInner(ctx, rsNA(ast, e), true, -1, rsNAtn(ast, e) === 0, sh);
     rw = r === null ? null : "const " + r;
   } else if (k === N_EX_BLOCK) {
     const block = rsNA(ast, e);
@@ -344,6 +349,8 @@ export const rsFormatExpr = (ctx: RsCtx, e: i32, exprType: i32, shape0: RsShape)
     let op = "&";
     if ((f & ADDR_RAW) !== 0) {
       op = (f & MUT) !== 0 ? "&raw mut " : "&raw const ";
+    } else if ((f & ADDR_PIN) !== 0) {
+      op = (f & MUT) !== 0 ? "&pin mut " : "&pin const ";
     } else if ((f & MUT) !== 0) {
       op = "&mut ";
     }
@@ -356,8 +363,28 @@ export const rsFormatExpr = (ctx: RsCtx, e: i32, exprType: i32, shape0: RsShape)
     rw = rsRewritePair(ctx, rsNA(ast, e), rsNB(ast, e), new RsPairParts("[", "; ", "]"), sh, SPB_BACK);
   } else if (k === N_EX_RANGE) {
     rw = rsRewriteRange(ctx, sh, rsNA(ast, e), rsNB(ast, e), (rsNFl(ast, e) & RANGE_CLOSED) !== 0 ? "..=" : "..");
+  } else if (k === N_EX_TRY_BLOCK && rsNB(ast, e) >= 0) {
+    // TryBlock(block, Some(ty)): `try bikeshed {ty} `, the type shaped after
+    // the keyword and before ` {`.
+    const keyword = "try bikeshed ";
+    const ts0 = sh.shrinkLeft(toI32(keyword.length));
+    let ts: RsShape | null = null;
+    if (ts0 !== null) {
+      ts = ts0.subWidth(2);
+    }
+    let tyStr: string | null = null;
+    if (ts !== null) {
+      tyStr = rsRewriteTy(ctx, rsNB(ast, e), ts);
+    }
+    if (tyStr !== null) {
+      const prefix = keyword + tyStr + " ";
+      rw = rewritePrefixedBlockExpr(ctx, e, prefix, toI32(prefix.length), sh);
+    }
   } else if (k === N_EX_TRY_BLOCK) {
     rw = rewritePrefixedBlockExpr(ctx, e, "try ", 9, sh);
+  } else if (k === N_EX_MOVE) {
+    // ExprKind::Move: rewrite_call("move", [expr]) over the span after `move`.
+    rw = rsRewriteCall(ctx, "move", [rsNA(ast, e)], add32(rsNLo(ast, e), 4), rsNHi(ast, e), sh);
   } else if (k === N_EX_ASYNC) {
     // `{kind} {mover}`: a `use` capture clause is not printed.
     const f = rsNFl(ast, e);
@@ -989,7 +1016,9 @@ const toControlFlow = (ctx: RsCtx, e: i32, exprType: i32): ControlFlow | null =>
 /** rewrite_cond: the condition part of a control flow (or a match's scrutinee). */
 export const rsRewriteCond = (ctx: RsCtx, e: i32, shape: RsShape): string | null => {
   const ast = ctx.ast;
-  if (rsNKind(ast, e) === N_EX_MATCH) {
+  // ExprKind::Match(.., MatchKind::Prefix) only: a postfix match goes to
+  // to_control_flow, which takes no match.
+  if (rsNKind(ast, e) === N_EX_MATCH && (rsNFl(ast, e) & MATCH_POSTFIX) === 0) {
     const cs = shape.offsetLeft(8);
     if (cs === null) {
       return null;
