@@ -308,7 +308,19 @@ any other `impl(path)` (IncorrectImplRestriction), and a restriction or
 binary took no restriction; each failed under a one-line mutation that let
 the form through).
 
-## Postfix match and unsafe binders
+## Postfix match, unsafe binders and other expressions
+
+`do yeet` (`is_do_yeet`, then `parse_expr_opt`), `try bikeshed Ty {..}`
+(`is_try_block`; `TryBlock(block, Some(ty))` shapes the type after the
+keyword, then the block as a try block's), `move(expr)` (`parse_expr_move`,
+a prefix expression written as a call to `move`) and `use` closures
+(`CaptureBy::Use`; `is_use_closure` keeps `use ||` at a statement's start
+from being a `use` item). `yeet` and `bikeshed` are contextual keywords
+(`KW_YEET`, `KW_BIKESHED`). Cases: `do_yeet_try_bikeshed`,
+`move_expr_use_closures`, and the guard case `skip_do_catch` (the base
+binary took no `do`; it failed under a mutation that read `do` before any
+identifier as `do yeet`, which wrote `do yeet {}`).
+
 
 `expr.match { .. }` (MatchKind::Postfix) is an `N_EX_MATCH` with
 `MATCH_POSTFIX`, parsed in `parseDotSuffix` with the receiver as its
@@ -477,9 +489,9 @@ byte.
 None of these occur in the two corpora.
 
 - The rest of rust-analyzer's parser tests at aa198229 that rustfmt formats
-  (`final` assoc fns, `impl` restrictions, `try bikeshed` blocks, `type
-  const` items, `do yeet`) and `gen fn`: unstable syntax the parser does not
-  take.
+  (`final` assoc fns, `type const` items): unstable syntax the parser does
+  not take. (`impl` restrictions, `try bikeshed`, `do yeet` and `gen fn` are
+  ported now.)
 
 - Foreign items other than fns, statics, type aliases and macro calls.
 - Match arms without a body (never-pattern arms), `mut ref` bindings,

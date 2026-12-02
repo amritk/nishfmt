@@ -14,6 +14,7 @@ import {
   KW_AUTO,
   KW_AWAIT,
   KW_BECOME,
+  KW_BIKESHED,
   KW_BOX,
   KW_BREAK,
   KW_CONST,
@@ -65,6 +66,7 @@ import {
   KW_USE,
   KW_WHERE,
   KW_WHILE,
+  KW_YEET,
   KW_YIELD,
   RsTokens,
   T_AND,
@@ -216,6 +218,7 @@ import {
   N_EX_MAC,
   N_EX_MATCH,
   N_EX_METHOD,
+  N_EX_MOVE,
   N_EX_PAREN,
   N_EX_PATH,
   N_EX_RANGE,
@@ -1135,7 +1138,7 @@ export class RsParser {
       }
     }
     const kk = this.kw();
-    if (kk === KW_USE) {
+    if (kk === KW_USE && !this.isUseClosure()) {
       return this.parseUse(lo);
     }
     if (this.isFnFront()) {
@@ -2297,6 +2300,17 @@ export class RsParser {
     this.bump();
     this.parseItemListBody(n, 1);
     return this.fin(n);
+  }
+
+  /** is_use_closure: `use` before `|` or `||` (after a `move` or `async`, which are errors there). */
+  isUseClosure(): boolean {
+    if (this.kw() !== KW_USE) {
+      return false;
+    }
+    const w1 = this.laKw(1);
+    const d = w1 === KW_MOVE || w1 === KW_ASYNC ? 2 : 1;
+    const t = this.la(d);
+    return t === T_OR || t === T_OROR;
   }
 
   /** Whether `[const] [unsafe] [auto] trait` starts at lookahead `i` (check_trait_front_matter's SUFFIXES). */
@@ -4037,6 +4051,19 @@ export class RsParser {
     if (this.isKw(KW_BOX) && this.canBeginExprAt1()) {
       return this.fail();
     }
+    // parse_expr_move: `move` `(` expr `)`, a prefix expression (no
+    // postfix after it).
+    if (this.isKw(KW_MOVE) && this.la(1) === T_LPAREN) {
+      const mv = this.nd(N_EX_MOVE, lo);
+      this.bump(); // move
+      this.bump(); // (
+      const gvm = this.parseExpr();
+      rsPrPut(this.ast.a, mv, gvm);
+      if (!this.expect(T_RPAREN)) {
+        return -1;
+      }
+      return this.fin(mv);
+    }
     const e = this.parseExprBottom();
     if (this.failed) {
       return -1;
@@ -4431,7 +4458,7 @@ export class RsParser {
       }
       return this.fail();
     }
-    if (kk === KW_MOVE || kk === KW_STATIC) {
+    if (kk === KW_MOVE || kk === KW_USE || kk === KW_STATIC) {
       return this.parseClosure(lo);
     }
     if (kk === KW_IF) {
@@ -4466,9 +4493,14 @@ export class RsParser {
       }
       return this.parseClosure(lo);
     }
-    if (kk === KW_TRY && this.la(1) === T_LBRACE) {
+    // is_try_block: `try {`, or `try bikeshed Ty {` (parse_try_block).
+    if (kk === KW_TRY && (this.la(1) === T_LBRACE || this.laKw(1) === KW_BIKESHED)) {
       this.bump();
       const tb = this.nd(N_EX_TRY_BLOCK, lo);
+      if (this.eatKw(KW_BIKESHED)) {
+        const gvt = this.parseTy();
+        rsPrPut(this.ast.b, tb, gvt);
+      }
       const gv86 = this.parseBlock(this.lo(), 0);
       rsPrPut(this.ast.a, tb, gv86);
       return this.fin(tb);
@@ -4530,6 +4562,17 @@ export class RsParser {
       const y = this.nd(N_EX_BECOME, lo);
       const gv90 = this.parseExpr();
       rsPrPut(this.ast.a, y, gv90);
+      return this.fin(y);
+    }
+    // is_do_yeet, parse_expr_yeet: `do yeet` and parse_expr_opt.
+    if (kk === KW_DO && this.laKw(1) === KW_YEET) {
+      this.bump();
+      this.bump();
+      const y = this.nd(N_EX_YEET, lo);
+      if (this.canBeginExpr()) {
+        const gvy = this.parseExpr();
+        rsPrPut(this.ast.a, y, gvy);
+      }
       return this.fin(y);
     }
     if (kk === KW_DO && this.la(1) === T_IDENT) {
@@ -4738,8 +4781,11 @@ export class RsParser {
     if (this.eatKw(KW_ASYNC)) {
       f = f | CL_ASYNC;
     }
+    // parse_capture_clause: `move` or `use` (ergonomic clones).
     if (this.eatKw(KW_MOVE)) {
       f = f | CL_MOVE;
+    } else if (this.eatKw(KW_USE)) {
+      f = f | CL_USE;
     }
     rsPrPut(this.ast.fl, c, f);
     const decl = this.nd(N_FNDECL, this.lo());
@@ -5082,7 +5128,7 @@ export class RsParser {
     if (this.isReuseItem() !== 0) {
       return true;
     }
-    if (k === KW_USE) {
+    if (k === KW_USE && !this.isUseClosure()) {
       return true;
     }
     if (this.isFnFront()) {

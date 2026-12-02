@@ -10,6 +10,7 @@ import {
   CL_CONST,
   CL_MOVE,
   CL_STATIC,
+  CL_USE,
   N_BLOCK,
   N_EX_ADDR_OF,
   N_EX_ASSIGN,
@@ -310,7 +311,8 @@ const rewriteClosureFnDecl = (ctx: RsCtx, e: i32, body: i32, shape: RsShape): Fn
   const const_ = (f & CL_CONST) !== 0 ? "const " : "";
   const immovable = (f & CL_STATIC) !== 0 ? "static " : "";
   const coro = (f & CL_ASYNC) !== 0 ? "async " : "";
-  const capture = (f & CL_MOVE) !== 0 ? "move " : "";
+  // CaptureBy: `move `, `use ` (ergonomic clones), or none.
+  const capture = (f & CL_MOVE) !== 0 ? "move " : (f & CL_USE) !== 0 ? "use " : "";
   const offset = add32(
     add32(add32(add32(toI32(binder.length), toI32(const_.length)), toI32(immovable.length)), toI32(coro.length)),
     toI32(capture.length),

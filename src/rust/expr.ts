@@ -44,6 +44,7 @@ import {
   N_EX_MAC,
   N_EX_MATCH,
   N_EX_METHOD,
+  N_EX_MOVE,
   N_EX_PAREN,
   N_EX_PATH,
   N_EX_RANGE,
@@ -359,8 +360,28 @@ export const rsFormatExpr = (ctx: RsCtx, e: i32, exprType: i32, shape0: RsShape)
     rw = rsRewritePair(ctx, rsNA(ast, e), rsNB(ast, e), new RsPairParts("[", "; ", "]"), sh, SPB_BACK);
   } else if (k === N_EX_RANGE) {
     rw = rsRewriteRange(ctx, sh, rsNA(ast, e), rsNB(ast, e), (rsNFl(ast, e) & RANGE_CLOSED) !== 0 ? "..=" : "..");
+  } else if (k === N_EX_TRY_BLOCK && rsNB(ast, e) >= 0) {
+    // TryBlock(block, Some(ty)): `try bikeshed {ty} `, the type shaped after
+    // the keyword and before ` {`.
+    const keyword = "try bikeshed ";
+    const ts0 = sh.shrinkLeft(toI32(keyword.length));
+    let ts: RsShape | null = null;
+    if (ts0 !== null) {
+      ts = ts0.subWidth(2);
+    }
+    let tyStr: string | null = null;
+    if (ts !== null) {
+      tyStr = rsRewriteTy(ctx, rsNB(ast, e), ts);
+    }
+    if (tyStr !== null) {
+      const prefix = keyword + tyStr + " ";
+      rw = rewritePrefixedBlockExpr(ctx, e, prefix, toI32(prefix.length), sh);
+    }
   } else if (k === N_EX_TRY_BLOCK) {
     rw = rewritePrefixedBlockExpr(ctx, e, "try ", 9, sh);
+  } else if (k === N_EX_MOVE) {
+    // ExprKind::Move: rewrite_call("move", [expr]) over the span after `move`.
+    rw = rsRewriteCall(ctx, "move", [rsNA(ast, e)], add32(rsNLo(ast, e), 4), rsNHi(ast, e), sh);
   } else if (k === N_EX_ASYNC) {
     // `{kind} {mover}`: a `use` capture clause is not printed.
     const f = rsNFl(ast, e);

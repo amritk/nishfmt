@@ -154,6 +154,9 @@ export const KW_GEN: i32 = 68;
 export const KW_RESERVED_LT: i32 = 69;
 // `reuse`, a contextual keyword (fn delegation).
 export const KW_REUSE: i32 = 70;
+// `yeet` (in `do yeet`) and `bikeshed` (in `try bikeshed Ty {}`), contextual.
+export const KW_YEET: i32 = 71;
+export const KW_BIKESHED: i32 = 72;
 
 /** Whether keyword id `k` is a strict or reserved keyword (never a plain identifier). */
 export const rsIsReserved = (k: i32): boolean => k > 0 && k < 60;
@@ -383,6 +386,7 @@ export const rsKeywordOf = (src: u8[], a: i32, b: i32): i32 => {
     if (rsEq(src, a, b, "break")) return KW_BREAK;
     if (rsEq(src, a, b, "become")) return KW_BECOME;
     if (rsEq(src, a, b, "box")) return KW_BOX;
+    if (rsEq(src, a, b, "bikeshed")) return KW_BIKESHED;
     return 0;
   }
   if (c0 === 99) {
@@ -472,6 +476,7 @@ export const rsKeywordOf = (src: u8[], a: i32, b: i32): i32 => {
   }
   if (c0 === 121) {
     if (rsEq(src, a, b, "yield")) return KW_YIELD;
+    if (rsEq(src, a, b, "yeet")) return KW_YEET;
     return 0;
   }
   if (c0 === 111) {

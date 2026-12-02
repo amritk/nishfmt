@@ -127,7 +127,7 @@ export const N_EX_ASYNC: i32 = 117; // ExprKind::Gen. a: block; fl: CL_MOVE, CL_
 export const N_EX_AWAIT: i32 = 118; // a; x: -1 `.await`, AW_USE `.use`, AW_YIELD `.yield` (each a ChainItemKind of its own, alike)
 export const AW_USE: i32 = 1;
 export const AW_YIELD: i32 = 2;
-export const N_EX_TRY_BLOCK: i32 = 119; // a: block
+export const N_EX_TRY_BLOCK: i32 = 119; // a: block, b: the `try bikeshed Ty` type or -1
 export const N_EX_ASSIGN: i32 = 120; // a, b
 export const N_EX_ASSIGN_OP: i32 = 121; // a, b; x: operator token kind
 export const N_EX_FIELD: i32 = 122; // a: expr, d: ident token; x: byte span end override for split floats
@@ -151,6 +151,7 @@ export const N_EX_GEN: i32 = 139;
 export const N_EXFIELD: i32 = 140; // d: ident token, a: expr; fl: SHORTHAND
 export const N_ARM: i32 = 141; // a: pat, b: guard or -1, c: body or -1
 export const N_EX_TYPE_ASCRIPTION: i32 = 142;
+export const N_EX_MOVE: i32 = 143; // `move(expr)` (ExprKind::Move): a: expr
 
 // ---- Blocks and statements
 export const N_BLOCK: i32 = 150; // list: stmts; fl: BLK_UNSAFE; attrs: inner attributes
@@ -458,7 +459,7 @@ export class RsAst {
   }
 }
 
-export const rsIsExprKind = (k: i32): boolean => k >= 100 && k < 140;
+export const rsIsExprKind = (k: i32): boolean => (k >= 100 && k < 140) || k === N_EX_MOVE;
 export const rsIsTyKind = (k: i32): boolean => k >= 50 && k < 70;
 export const rsIsPatKind = (k: i32): boolean => k >= 80 && k < 97;
 export const rsIsItemKind = (k: i32): boolean => (k >= 10 && k <= 25) || k === N_DELEGATION;
