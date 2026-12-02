@@ -15,6 +15,7 @@ import {
   IT_DEFAULT,
   IT_MUT,
   IT_NEGATIVE,
+  IT_RESTRICT_IN,
   IT_REUSE,
   IT_SAFE,
   IT_UNSAFE,
@@ -2154,7 +2155,11 @@ export const rsFormatTrait = (ctx: RsCtx, item: i32, bi: i32, al: i32): string |
   const lo = rsNLo(ast, item);
   const hi = rsNHi(ast, item);
   const f = rsNFl(ast, item);
-  let result = `${rsFormatVisibility(ctx, rsNE(ast, item))}${(f & IT_CONST) !== 0 ? "const " : ""}${(f & IT_UNSAFE) !== 0 ? "unsafe " : ""}${(f & IT_AUTO) !== 0 ? "auto " : ""}trait `;
+  // format_impl_restriction: `in ` unless the restriction was the shorthand.
+  const restriction = rsNC(ast, item);
+  const implRestriction =
+    restriction >= 0 ? `impl(${(f & IT_RESTRICT_IN) !== 0 ? "in " : ""}${rsPathSegmentsStr(ctx, restriction)}) ` : "";
+  let result = `${rsFormatVisibility(ctx, rsNE(ast, item))}${implRestriction}${(f & IT_CONST) !== 0 ? "const " : ""}${(f & IT_UNSAFE) !== 0 ? "unsafe " : ""}${(f & IT_AUTO) !== 0 ? "auto " : ""}trait `;
   const bodyLo = ctx.spanAfter(lo, hi, "{");
   const shape = rsShapeIndented(bi, al, cfg).offsetLeft(toI32(result.length));
   if (shape === null) {

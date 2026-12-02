@@ -26,7 +26,7 @@ export const N_FN: i32 = 10; // a: generics, b: N_FNDECL, c: body block, d: iden
 export const N_STRUCT: i32 = 11; // a: generics, b: N_VDATA, d: ident, e: vis
 export const N_UNION: i32 = 12; // as N_STRUCT
 export const N_ENUM: i32 = 13; // a: generics, d: ident, e: vis; list: N_VARIANT
-export const N_TRAIT: i32 = 14; // a: generics, b: N_BOUNDS, d: ident, e: vis; list: items; fl: IT_UNSAFE, IT_AUTO, IT_CONST
+export const N_TRAIT: i32 = 14; // a: generics, b: N_BOUNDS, c: impl restriction N_PATH or -1, d: ident, e: vis; list: items; fl: IT_UNSAFE, IT_AUTO, IT_CONST, IT_RESTRICT_IN
 export const N_TRAIT_ALIAS: i32 = 15; // a: generics, b: N_BOUNDS, d: ident, e: vis
 export const N_IMPL: i32 = 16; // a: generics, b: trait path ty or -1, c: self ty, e: vis; list: items; fl: IT_*
 export const N_MOD: i32 = 17; // d: ident, e: vis; list: items; fl: IT_LOADED (has a body), IT_UNSAFE; x: `{` token
@@ -200,6 +200,8 @@ export const IT_MACRO_RULES: i32 = 256;
 export const IT_SEMI: i32 = 512;
 // `reuse impl Trait for S ...`: an N_IMPL with no items and d: its body block or -1.
 export const IT_REUSE: i32 = 1024;
+// A trait's impl restriction written `impl(in path)`, not the `impl(crate)` shorthand.
+export const IT_RESTRICT_IN: i32 = 2048;
 
 export const UT_SIMPLE: i32 = 1;
 export const UT_NESTED: i32 = 2;

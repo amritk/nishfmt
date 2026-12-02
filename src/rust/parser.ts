@@ -6,7 +6,7 @@
 // Developers), for rustfmt 1.10.0 (MIT OR Apache-2.0, Copyright The Rust
 // Project Developers).
 
-import { atI32, growI32, sub32 } from "../core/arr";
+import { add32, atI32, growI32, sub32 } from "../core/arr";
 import { fault } from "../core/fault";
 import {
   KW_AS,
@@ -168,6 +168,7 @@ import {
   IT_MACRO_RULES,
   IT_MUT,
   IT_NEGATIVE,
+  IT_RESTRICT_IN,
   IT_REUSE,
   IT_SAFE,
   IT_SEMI,
@@ -1147,6 +1148,10 @@ export class RsParser {
       }
       return this.parseForeignMod(lo, false);
     }
+    // check_trait_front_matter, then parse_item_trait.
+    if (this.isTraitFront()) {
+      return this.parseTraitFront(lo);
+    }
     if (kk === KW_UNSAFE) {
       const k1 = this.laKw(1);
       if (k1 === KW_EXTERN && (this.la(2) === T_LBRACE || this.la(3) === T_LBRACE)) {
@@ -1156,18 +1161,6 @@ export class RsParser {
       if (k1 === KW_IMPL) {
         this.bump();
         return this.parseImpl(lo, IT_UNSAFE | (def ? IT_DEFAULT : 0));
-      }
-      if (k1 === KW_TRAIT || (k1 === KW_AUTO && this.laKw(2) === KW_TRAIT)) {
-        this.bump();
-        const tr = this.parseTrait(lo);
-        if (tr >= 0) {
-          // TraitAliasCannotBeUnsafe
-          if (atI32(this.ast.kind, tr) === N_TRAIT_ALIAS) {
-            return this.fail();
-          }
-          rsPrOr(this.ast.fl, tr, IT_UNSAFE);
-        }
-        return tr;
       }
       if (k1 === KW_MOD) {
         this.bump();
@@ -1201,14 +1194,6 @@ export class RsParser {
         }
         return this.parseImpl(lo, IT_CONST | (unsafeToo ? IT_UNSAFE : 0) | (def ? IT_DEFAULT : 0));
       }
-      if (this.laKw(1) === KW_TRAIT) {
-        this.bump();
-        const tr = this.parseTrait(lo);
-        if (tr >= 0) {
-          rsPrOr(this.ast.fl, tr, IT_CONST);
-        }
-        return tr;
-      }
       const c = this.parseConst(lo);
       if (c >= 0 && def) {
         rsPrOr(this.ast.fl, c, IT_DEFAULT);
@@ -1226,9 +1211,6 @@ export class RsParser {
     if (kk === KW_SAFE && this.laKw(1) === KW_STATIC) {
       this.bump();
       return this.parseStatic(lo, IT_SAFE);
-    }
-    if (kk === KW_TRAIT || (kk === KW_AUTO && this.laKw(1) === KW_TRAIT)) {
-      return this.parseTrait(lo);
     }
     // is_reuse_item, before `mod` as in parse_item_kind.
     const reuse = this.isReuseItem();
@@ -2307,6 +2289,97 @@ export class RsParser {
     this.bump();
     this.parseItemListBody(n, 1);
     return this.fin(n);
+  }
+
+  /** Whether `[const] [unsafe] [auto] trait` starts at lookahead `i` (check_trait_front_matter's SUFFIXES). */
+  isTraitSuffixAt(i: i32): boolean {
+    let j = i;
+    if (this.laKw(j) === KW_CONST) {
+      j = add32(j, 1);
+    }
+    if (this.laKw(j) === KW_UNSAFE) {
+      j = add32(j, 1);
+    }
+    if (this.laKw(j) === KW_AUTO) {
+      j = add32(j, 1);
+    }
+    return this.laKw(j) === KW_TRAIT;
+  }
+
+  /**
+   * check_trait_front_matter: an `impl(..)` restriction (`impl(in`, or
+   * `impl(crate|self|super)` before a trait suffix, or any parenthesized
+   * group before one, which parse_restriction then rejects), or a suffix.
+   */
+  isTraitFront(): boolean {
+    if (this.kw() === KW_IMPL && this.la(1) === T_LPAREN) {
+      const k2 = this.laKw(2);
+      if (k2 === KW_IN) {
+        return true;
+      }
+      if (
+        (k2 === KW_CRATE || k2 === KW_SELF || k2 === KW_SUPER) &&
+        this.la(3) === T_RPAREN &&
+        this.isTraitSuffixAt(4)
+      ) {
+        return true;
+      }
+      // tree_look_ahead: the `( .. )` group is one tree.
+      const open = add32(this.p, 1);
+      if (this.off >= 0 || open < 0 || open >= this.end) {
+        return false;
+      }
+      const close = atI32(this.t.match, open);
+      if (close <= open) {
+        return false;
+      }
+      return this.isTraitSuffixAt(add32(sub32(close, this.p), 1));
+    }
+    return this.isTraitSuffixAt(0);
+  }
+
+  /**
+   * parse_item_trait's front: parse_impl_restriction (`impl(in path)` or
+   * `impl(crate|self|super)`, else IncorrectImplRestriction), `const`,
+   * `unsafe`, then parseTrait (`auto`, `trait`). A trait alias takes neither
+   * `unsafe` nor a restriction.
+   */
+  parseTraitFront(lo: i32): i32 {
+    let restriction = -1;
+    let f = 0;
+    if (this.eatKw(KW_IMPL)) {
+      if (!this.expect(T_LPAREN)) {
+        return -1;
+      }
+      if (this.eatKw(KW_IN)) {
+        f = f | IT_RESTRICT_IN;
+      } else {
+        const k = this.kw();
+        if (!((k === KW_CRATE || k === KW_SELF || k === KW_SUPER) && this.la(1) === T_RPAREN)) {
+          return this.fail();
+        }
+      }
+      restriction = this.parsePath(PS_MOD);
+      if (!this.expect(T_RPAREN)) {
+        return -1;
+      }
+    }
+    if (this.eatKw(KW_CONST)) {
+      f = f | IT_CONST;
+    }
+    if (this.eatKw(KW_UNSAFE)) {
+      f = f | IT_UNSAFE;
+    }
+    const tr = this.parseTrait(lo);
+    if (tr < 0) {
+      return -1;
+    }
+    if (atI32(this.ast.kind, tr) === N_TRAIT_ALIAS && ((f & IT_UNSAFE) !== 0 || restriction >= 0)) {
+      return this.fail(); // TraitAliasCannotBeUnsafe, TraitAliasCannotBeImplRestricted
+    }
+    rsPrOr(this.ast.fl, tr, f);
+    rsPrPut(this.ast.c, tr, restriction);
+    return tr;
   }
 
   /** choose_generics_over_qpath(0): whether `<...` here starts generics rather than a qualified path (impls, `where`). */

@@ -143,8 +143,8 @@ Not ported, and why:
 - The long-return-type fix (#6835) is style edition 2027 only. (#6840, a
   commented single fn parameter, is in the style edition 2024 path of
   `rewrite_fn_base`, ported below.)
-- Unstable syntax: field representing types, `impl` restrictions,
-  pattern types, direct const args,
+- Unstable syntax: field representing types, pattern types, direct
+  const args,
   `cfg_select!` (formatted on nightly only). Such files stay skipped. Try
   blocks are formatted: the `expr.rs` try-block arms are the same in 1.9.0
   and 1.10.0, so the forms the parser takes need no change.
@@ -292,6 +292,21 @@ such item there) rejects them too, so no one-line change shows them.
 Trait aliases now take rustc's rejections: `auto`, `unsafe`, and any `:`
 before the `=`, with bounds or none (`skip_trait_alias_*`; the base binary
 formatted them, dropping `auto` and `unsafe`).
+
+## Trait front matter
+
+`check_trait_front_matter` and the front of `parse_item_trait` are ported
+whole (`parser.ts` `isTraitFront`, `parseTraitFront`): an `impl` restriction
+(`impl(in path)`, or `impl(crate|self|super)` before a trait), then
+`const`, `unsafe`, `auto`, `trait`, which also brings `const unsafe trait`.
+`format_trait` writes the restriction after the visibility, through
+`format_impl_restriction` (`in ` unless it was the shorthand; a global
+path loses its `::`, as for `mut` restrictions). Rejected as rustc does:
+any other `impl(path)` (IncorrectImplRestriction), and a restriction or
+`unsafe` on a trait alias. Cases: `trait_front_matter`; guard cases
+`skip_impl_restriction_path` and `skip_impl_restriction_alias` (the base
+binary took no restriction; each failed under a one-line mutation that let
+the form through).
 
 ## Edition 2024
 
