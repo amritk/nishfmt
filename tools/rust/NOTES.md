@@ -215,6 +215,44 @@ The rest is unstable syntax the parser does not take (fn delegation, `impl`
 restrictions, `gen fn`, postfix match, unsafe binders, …), almost all in
 `tests/ui` and rustfmt's own tests, which rust-lang/rust's `x fmt` ignores.
 
+### Files rustfmt rejects
+
+`cmp.sh` leaves out the files rustfmt rejects, so it cannot see nishfmt
+formatting one. Formatting rust-lang/rust with nishfmt and then running
+rustfmt 1.10.0 over every file through stdin found 32 that rustfmt rejects
+and nishfmt had formatted. Each rejection is ported from rustc 1.99.1, with a
+`skip_*` case:
+
+- `cook_lexer_literal` and rustc-literal-escaper 0.0.8's `check_for_errors`
+  (`litcheck.ts`, from `lexer.ts`): every escape and char of a char, byte,
+  string, byte string and C string literal, raw ones included; a `_` suffix;
+  no digits after `0x`, `0o`, `0b`; a digit outside the base; a float in
+  another base; an exponent with no digits (any `e` after a decimal int
+  starts one, so `1e` is a float);
+- lifetimes: `'1` (a number first), a raw lifetime that cannot be raw
+  (`'r#_`) or that a `'` follows; `expect_lifetime`'s KeywordLifetime
+  (`'let`, checked as the parser bumps a lifetime: one inside a token tree is
+  never bumped) and `eat_label`'s KeywordLabel (`'static:`, `'_:` too), and
+  `break 'l: loop {}` without parentheses;
+- `parse_ident` and its kin: `_` or a keyword as a generic param, a field
+  (`fn: u8`), a variant (`Self`; `_` is allowed there), a `ref`/`mut`
+  binding, after `.` (a path segment keyword is allowed), or an `as` rename
+  (`_` is allowed); `self` past the first param, or in parenthesized args;
+  `...` inside a type (NestedCVariadicType); `where<T>`
+  (`choose_generics_over_qpath`, now exactly rustc's); a suffix on an ABI
+  string.
+
+`.use` and a postfix `.yield` are parsed as rustc parses them: `N_EX_AWAIT`
+with `x` set, which the chain code writes as rustfmt's `ChainItemKind::Use`
+and `Yield` (`.await`'s twins). They had been field accesses, which printed
+the same.
+
+Guard case (it passes on the base binary): `lexer_parser_rejection_guards`
+holds the forms beside the new rejections that rustc takes. It failed on two
+intermediate heads: one that read a variant name with `parse_ident` (a `_`
+variant, which corpus2's rust-analyzer files have, was skipped) and one that
+rejected every reserved word after `.` (`.use`, `.yield`).
+
 ## Edition 2024
 
 Parsing (rustc_lexer, rustc_parse at 1.99.1): `gen` is reserved, guarded

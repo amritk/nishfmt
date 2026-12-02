@@ -519,6 +519,7 @@
       "src/rust/items.ts",
       "src/rust/lexer.ts",
       "src/rust/lists.ts",
+      "src/rust/litcheck.ts",
       "src/rust/macros.ts",
       "src/rust/matches.ts",
       "src/rust/nodes.ts",

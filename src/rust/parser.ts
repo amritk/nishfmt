@@ -22,6 +22,8 @@ import {
   KW_DEFAULT,
   KW_DO,
   KW_DYN,
+  KW_RESERVED_LT,
+  KW_STATIC_LT,
   KW_TYPEOF,
   KW_ELSE,
   KW_ENUM,
@@ -56,6 +58,7 @@ import {
   KW_TRY,
   KW_TYPE,
   KW_UNDERSCORE,
+  KW_UNDERSCORE_LT,
   KW_UNION,
   KW_UNSAFE,
   KW_USE,
@@ -133,6 +136,8 @@ import {
   AT_DOC_BLOCK,
   AT_INNER,
   AT_UNSAFE,
+  AW_USE,
+  AW_YIELD,
   BLK_UNSAFE,
   BM_MUT,
   BM_REF,
@@ -513,6 +518,11 @@ export class RsParser {
     const p = this.p;
     if (p < this.end) {
       const his = this.t.hi;
+      // expect_lifetime: a lifetime the parser reads (never one inside a
+      // token tree, which is skipped whole) may not be a reserved word.
+      if (atI32(this.t.kind, p) === T_LIFETIME && atI32(this.t.kw, p) === KW_RESERVED_LT) {
+        this.failed = true;
+      }
       if (p >= 0 && p < his.length) {
         this.ph = his[p];
         this.p = p + 1;
@@ -526,6 +536,16 @@ export class RsParser {
   fail(): i32 {
     this.failed = true;
     return -1;
+  }
+
+  /** eat_label's KeywordLabel: a label may not be a reserved word, `'_` and `'static` included. */
+  isKeywordLabel(): boolean {
+    const p = this.p;
+    if (this.off >= 0 || p >= this.end || atI32(this.t.kind, p) !== T_LIFETIME) {
+      return false;
+    }
+    const k = atI32(this.t.kw, p);
+    return k === KW_RESERVED_LT || k === KW_STATIC_LT || k === KW_UNDERSCORE_LT;
   }
 
   is(k: i32): boolean {
@@ -1348,7 +1368,8 @@ export class RsParser {
     } else {
       rsPrPut(this.ast.fl, n, UT_SIMPLE);
       if (this.eatKw(KW_AS)) {
-        if (this.tk() !== T_IDENT) {
+        // parse_rename: parse_ident_or_underscore.
+        if (!this.isIdent() && this.kw() !== KW_UNDERSCORE) {
           return this.fail();
         }
         rsPrPut(this.ast.d, n, this.identTok());
@@ -1367,6 +1388,10 @@ export class RsParser {
     }
     const orig = this.identTok();
     if (this.eatKw(KW_AS)) {
+      // parse_rename: parse_ident_or_underscore.
+      if (!this.isIdent() && this.kw() !== KW_UNDERSCORE) {
+        return this.fail();
+      }
       rsPrPut(this.ast.d, n, this.identTok());
       rsPrPut(this.ast.c, n, orig);
     } else {
@@ -1380,6 +1405,11 @@ export class RsParser {
     const k = this.tk();
     if (k === T_STR || k === T_RSTR) {
       const i = this.p;
+      // parse_str_lit reads it with MetaItemLit::from_token_lit, which
+      // rejects a suffix on a string.
+      if (atI32(this.t.suf, i) < atI32(this.t.hi, i)) {
+        return this.fail();
+      }
       this.bump();
       return i;
     }
@@ -1560,7 +1590,12 @@ export class RsParser {
     const lo = this.lo();
     const am = this.sp;
     const na = this.outerAttrs();
-    const sp = first ? this.parseSelfParam() : -1;
+    // parse_param_general tries a self param everywhere; past the first
+    // (and in parenthesized args, which have none) it is an error.
+    const sp = this.parseSelfParam();
+    if (sp >= 0 && !first) {
+      return this.fail();
+    }
     if (sp >= 0) {
       this.setAttrs(sp, am, na);
       return sp;
@@ -1720,7 +1755,7 @@ export class RsParser {
     } else if (this.isKw(KW_CONST)) {
       rsPrPut(this.ast.fl, n, GP_CONST);
       this.bump();
-      rsPrPut(this.ast.d, n, this.identTok());
+      rsPrPut(this.ast.d, n, this.itemIdent()); // parse_ident
       this.expect(T_COLON);
       const gv16 = this.parseTy();
       rsPrPut(this.ast.a, n, gv16);
@@ -1730,7 +1765,7 @@ export class RsParser {
       }
     } else {
       rsPrPut(this.ast.fl, n, GP_TYPE);
-      rsPrPut(this.ast.d, n, this.identTok());
+      rsPrPut(this.ast.d, n, this.itemIdent()); // parse_ident
       if (this.is(T_COLON)) {
         rsPrPut(this.ast.x, n, this.p);
         this.bump();
@@ -1803,6 +1838,11 @@ export class RsParser {
   parseWhere(): i32 {
     const w = this.nd(N_WHERE, this.lo());
     this.bump(); // where
+    // WhereOnGenerics: `where<T>` is parsed as generics, and reported.
+    if (this.chooseGenerics()) {
+      this.fail();
+      return w;
+    }
     rsPrPut(this.ast.fl, w, WH_HAS_WHERE);
     const mark = this.sp;
     while (!this.failed) {
@@ -2055,7 +2095,8 @@ export class RsParser {
       if (this.eatKw(KW_UNSAFE)) {
         rsPrOr(this.ast.fl, f, FD_UNSAFE);
       }
-      if (this.tk() !== T_IDENT) {
+      // parse_field_ident: no reserved word (`fn: u8`).
+      if (!this.isIdent()) {
         this.failed = true;
         return;
       }
@@ -2162,6 +2203,10 @@ export class RsParser {
       const v = this.nd(N_VARIANT, vlo);
       const gv34 = this.parseVis();
       rsPrPut(this.ast.e, v, gv34);
+      // parse_field_ident("enum"): no reserved word but `_`.
+      if (!this.isIdent() && this.kw() !== KW_UNDERSCORE) {
+        return this.fail();
+      }
       rsPrPut(this.ast.d, v, this.identTok());
       const vd = this.nd(N_VDATA, this.lo());
       rsPrPut(this.ast.b, v, vd);
@@ -2222,7 +2267,7 @@ export class RsParser {
     return this.fin(n);
   }
 
-  /** Whether `impl <...` starts generics rather than a qualified path. */
+  /** choose_generics_over_qpath(0): whether `<...` here starts generics rather than a qualified path (impls, `where`). */
   chooseGenerics(): boolean {
     if (!this.isLt()) {
       return false;
@@ -2231,15 +2276,15 @@ export class RsParser {
       return false;
     }
     const k1 = this.la(1);
-    if (k1 === T_POUND || k1 === T_GT || k1 === T_LIFETIME) {
+    if (k1 === T_POUND || k1 === T_GT) {
       return true;
     }
     if (this.laKw(1) === KW_CONST) {
       return true;
     }
-    if (k1 === T_IDENT) {
+    if (k1 === T_IDENT || k1 === T_LIFETIME) {
       const k2 = this.la(2);
-      return k2 === T_GT || k2 === T_COMMA || k2 === T_COLON || k2 === T_EQ;
+      return k2 === T_GT || k2 === T_COMMA || k2 === T_COLON || k2 === T_EQ || k2 === T_QUESTION;
     }
     return false;
   }
@@ -2897,11 +2942,8 @@ export class RsParser {
       }
       return ty;
     }
-    if (k === T_DOTDOTDOT) {
-      ty = this.nd(N_TY_CVARARGS, lo);
-      this.bump();
-      return this.fin(ty);
-    }
+    // NestedCVariadicType: `...` is a type only as a whole parameter's type,
+    // which parseParam reads itself (AllowCVariadic::Yes).
     return this.fail();
   }
 
@@ -3349,7 +3391,8 @@ export class RsParser {
       f = BM_MUT;
     }
     rsPrPut(this.ast.fl, pat, f);
-    if (this.tk() !== T_IDENT) {
+    // parse_pat_ident: parse_ident.
+    if (!this.isIdent()) {
       return this.fail();
     }
     rsPrPut(this.ast.d, pat, this.identTok());
@@ -3875,6 +3918,16 @@ export class RsParser {
       rsPrPut(this.ast.a, a, e);
       return this.fin(a);
     }
+    // parse_dot_suffix: `.use` (ergonomic clones) and a postfix `.yield`,
+    // which rustfmt's chains treat as they treat `.await`.
+    if (k === T_IDENT && (this.kw() === KW_USE || this.kw() === KW_YIELD)) {
+      const which = this.kw() === KW_USE ? AW_USE : AW_YIELD;
+      this.bump();
+      const a = this.nd(N_EX_AWAIT, lo);
+      rsPrPut(this.ast.a, a, e);
+      rsPrPut(this.ast.x, a, which);
+      return this.fin(a);
+    }
     if (k === T_INT) {
       // mk_expr_tuple_field_access: a suffix on a tuple index is an error.
       const p = this.p;
@@ -3973,6 +4026,10 @@ export class RsParser {
     if (k === T_IDENT) {
       if (this.kw() === KW_MATCH) {
         // Postfix match (unstable).
+        return this.fail();
+      }
+      // parse_path_segment_ident: a path segment keyword, else parse_ident.
+      if (!this.isPathSegIdent()) {
         return this.fail();
       }
       const segLo = this.lo();
@@ -4099,7 +4156,7 @@ export class RsParser {
     }
     if (k === T_LIFETIME) {
       // A label: `'a: loop`, `'a: {`.
-      if (this.la(1) !== T_COLON) {
+      if (this.la(1) !== T_COLON || this.isKeywordLabel()) {
         return this.fail();
       }
       const label = this.p;
@@ -4176,6 +4233,9 @@ export class RsParser {
       this.bump();
       const c = this.nd(N_EX_CONTINUE, lo);
       if (this.is(T_LIFETIME)) {
+        if (this.isKeywordLabel()) {
+          return this.fail();
+        }
         rsPrPut(this.ast.d, c, this.p);
         this.bump();
       }
@@ -4184,7 +4244,15 @@ export class RsParser {
     if (kk === KW_BREAK) {
       this.bump();
       const b = this.nd(N_EX_BREAK, lo);
-      if (this.is(T_LIFETIME) && this.la(1) !== T_COLON) {
+      // parse_expr_break: a label followed by `:` is a labeled loop as the
+      // value, which needs parentheses (LabeledLoopInBreak).
+      if (this.is(T_LIFETIME) && this.la(1) === T_COLON) {
+        return this.fail();
+      }
+      if (this.is(T_LIFETIME)) {
+        if (this.isKeywordLabel()) {
+          return this.fail();
+        }
         rsPrPut(this.ast.d, b, this.p);
         this.bump();
       }
