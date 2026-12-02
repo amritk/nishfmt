@@ -1224,7 +1224,8 @@ export class RsParser {
         }
         return this.fin(cb);
       }
-      if (k1 === T_LBRACE || k1 === T_OR || k1 === T_OROR || this.laKw(1) === KW_MOVE) {
+      const w1 = this.laKw(1);
+      if (k1 === T_LBRACE || k1 === T_OR || k1 === T_OROR || w1 === KW_MOVE || w1 === KW_USE || w1 === KW_STATIC) {
         return -1; // a const block or const closure
       }
       // check_impl_frontmatter, then `const` and `unsafe` in that order.
@@ -1374,7 +1375,8 @@ export class RsParser {
     }
     if (kk === KW_CONST) {
       const k1 = this.la(1);
-      if (k1 === T_LBRACE || k1 === T_OR || k1 === T_OROR || this.laKw(1) === KW_MOVE) {
+      const w1 = this.laKw(1);
+      if (k1 === T_LBRACE || k1 === T_OR || k1 === T_OROR || w1 === KW_MOVE || w1 === KW_USE || w1 === KW_STATIC) {
         return this.fail(); // a const block or closure
       }
       const unsafeToo = this.laKw(1) === KW_UNSAFE && this.laKw(2) === KW_IMPL;
@@ -4469,6 +4471,10 @@ export class RsParser {
     const k = this.tk();
     if (k === T_IDENT && this.kw() === KW_AWAIT) {
       this.bump();
+      // recover_from_await_method_call: `x.await()` is IncorrectUseOfAwait.
+      if (this.is(T_LPAREN) && this.la(1) === T_RPAREN) {
+        return this.fail();
+      }
       const a = this.nd(N_EX_AWAIT, lo);
       rsPrPut(this.ast.a, a, e);
       return this.fin(a);
@@ -4478,6 +4484,10 @@ export class RsParser {
     if (k === T_IDENT && (this.kw() === KW_USE || this.kw() === KW_YIELD)) {
       const which = this.kw() === KW_USE ? AW_USE : AW_YIELD;
       this.bump();
+      // recover_from_use: `x.use()` is IncorrectUseOfUse.
+      if (which === AW_USE && this.is(T_LPAREN) && this.la(1) === T_RPAREN) {
+        return this.fail();
+      }
       const a = this.nd(N_EX_AWAIT, lo);
       rsPrPut(this.ast.a, a, e);
       rsPrPut(this.ast.x, a, which);
@@ -4770,7 +4780,13 @@ export class RsParser {
         rsPrPut(this.ast.a, cb, gv85);
         return this.fin(cb);
       }
-      return this.parseClosure(lo);
+      // check_const_closure: `const` before `move`, `use`, `static`, `|` or `||`.
+      const k1 = this.la(1);
+      const w1 = this.laKw(1);
+      if (k1 === T_OR || k1 === T_OROR || w1 === KW_MOVE || w1 === KW_USE || w1 === KW_STATIC) {
+        return this.parseClosure(lo);
+      }
+      return this.fail();
     }
     // is_try_block: `try {`, or `try bikeshed Ty {` (parse_try_block).
     if (kk === KW_TRY && (this.la(1) === T_LBRACE || this.laKw(1) === KW_BIKESHED)) {
@@ -5529,9 +5545,14 @@ export class RsParser {
         k1 === KW_IMPL || k1 === KW_TRAIT || k1 === KW_AUTO || k1 === KW_EXTERN || k1 === KW_MOD || k1 === KW_STATIC
       );
     }
+    if (k === KW_FINAL) {
+      return true; // parse_defaultness takes it before any item
+    }
     if (k === KW_CONST) {
+      // check_inline_const and check_const_closure.
       const k1 = this.la(1);
-      return !(k1 === T_LBRACE || k1 === T_OR || k1 === T_OROR || this.laKw(1) === KW_MOVE);
+      const w1 = this.laKw(1);
+      return !(k1 === T_LBRACE || k1 === T_OR || k1 === T_OROR || w1 === KW_MOVE || w1 === KW_USE || w1 === KW_STATIC);
     }
     if (k === KW_STATIC) {
       const k1 = this.la(1);

@@ -22,7 +22,21 @@ import {
   rsWriteList,
 } from "./lists";
 import { OC_META, rsRewriteWithParens } from "./overflow";
-import { T_COLONCOLON, T_COMMA, T_EQ, T_FLOAT, T_IDENT, T_INT, T_LPAREN, T_RCSTR, KW_FALSE, KW_TRUE } from "./lexer";
+import {
+  T_COLONCOLON,
+  T_COMMA,
+  T_EQ,
+  T_FLOAT,
+  T_IDENT,
+  T_INT,
+  T_LPAREN,
+  T_RCSTR,
+  KW_FALSE,
+  KW_GEN,
+  KW_TRUE,
+  rsIsReserved,
+  rsKeywordOf,
+} from "./lexer";
 import { RsShape, rsIndentStr, rsIndentStrNl } from "./shape";
 import { rsCountNewlines, rsHasByte, rsIndexOfByte, rsWsLenAt } from "./str";
 import { PC_TYPE, rsRewritePath } from "./types";
@@ -376,6 +390,24 @@ export const rsAttrMeta = (ctx: RsCtx, a: i32): i32 => {
   return n;
 };
 
+/**
+ * An identifier token as Ident's Display prints it: a raw identifier keeps
+ * `r#` only when its name is a reserved word (is_raw_guess), so
+ * `r#macros` prints `macros`.
+ */
+const identPrinted = (ctx: RsCtx, tok: i32): string => {
+  const s = ctx.tokStr(tok);
+  if (!s.startsWith("r#")) {
+    return s;
+  }
+  const t = ctx.f.t;
+  const k = rsKeywordOf(ctx.f.src, add32(atI32(t.lo, tok), 2), atI32(t.hi, tok));
+  // `gen` is reserved from edition 2024.
+  const reserved = rsIsReserved(k) || (k === KW_GEN && ctx.cfg.edition >= 2024);
+  return reserved ? s : s.substring(2);
+};
+
+/** pprust::path_to_string for an attribute's path. */
 const pathStr = (ctx: RsCtx, path: i32): string => {
   const ast = ctx.ast;
   let s = (atI32(ast.fl, path) & 1) !== 0 ? "::" : "";
@@ -383,7 +415,7 @@ const pathStr = (ctx: RsCtx, path: i32): string => {
     if (i > 0) {
       s = s + "::";
     }
-    s = s + ctx.tokStr(atI32(ast.d, ast.kid(path, i)));
+    s = s + identPrinted(ctx, atI32(ast.d, ast.kid(path, i)));
   }
   return s;
 };
@@ -457,12 +489,8 @@ const skipNames = (ctx: RsCtx, n: i32, path: string): string[] => {
       if (atI32(ast.ln, p) !== 1 || (atI32(ast.fl, p) & 1) !== 0) {
         continue;
       }
-      const name = ctx.tokStr(atI32(ast.d, ast.kid(p, 0)));
-      if (name.startsWith("r#")) {
-        // Ident's Display keeps `r#` only for a reserved word.
-        ctx.unsupported("raw identifier in rustfmt::skip::");
-      }
-      names.push(name);
+      // Ident's Display, as get_skip_names takes it.
+      names.push(identPrinted(ctx, atI32(ast.d, ast.kid(p, 0))));
     }
   }
   return names;

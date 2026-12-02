@@ -461,6 +461,22 @@ each is ported now except the one rustfmt hangs on.
   does not finish on it, and nishfmt runs out of memory, so the file is left
   as written.
 
+## Review fixes
+
+- Attribute paths and skip names are compared as Ident's Display prints
+  them (`identPrinted` in `attr.ts`): `r#` stays only on a reserved word, so
+  `#[rustfmt::skip::r#macros(m)]` and `#[r#rustfmt::skip]` count. Case
+  `rustfmt_skip_raw_idents`.
+- `check_const_closure`: `const` starts a closure only before `move`, `use`,
+  `static`, `|` or `||`, in an expression, at a statement's start and as an
+  item. `const gen ||` and `const async ||` are rejected
+  (`skip_const_gen_closure`, `skip_const_async_closure`, which the base
+  binary formatted), and `const use ||` at a statement's start is a closure.
+  A statement that starts with `final` is an item. Case `final_const_use_stmts`.
+- `recover_from_await_method_call` and `recover_from_use`: `x.await()` and
+  `x.use()` are rejected (`skip_await_method_call`, `skip_use_method_call`,
+  which the base binary formatted).
+
 ## Edition 2024
 
 Parsing (rustc_lexer, rustc_parse at 1.99.1): `gen` is reserved, guarded
