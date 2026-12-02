@@ -427,6 +427,40 @@ expression, a type and a pattern, so only the item parse is tried, and it
 fails. Guard case `macro_doc_comment_arg` (it passes on the base binary and
 failed on the intermediate head that read doc comments on expressions).
 
+## The last files nishfmt skipped in rust-lang/rust
+
+After the batches above, nishfmt still skipped ten files rustfmt formats;
+each is ported now except the one rustfmt hangs on.
+
+- `&1...2` and `box a...b`: `parse_pat_with_range_pat` parses a range after
+  `&` and `box` too, and `ban_pat_range_if_ambiguous` exempts the `...`
+  form. Case `ref_dotdotdot_range_pat`; guard case
+  `skip_ref_dotdoteq_range_pat` (the base binary skipped every range there;
+  it failed under a mutation that let `..=` through instead).
+- `safe fn()` and `safe extern "C" fn()` types (`parse_safety` in the fn
+  pointer front matter; rustc rejects them only in AST validation). Case
+  `safe_fn_ptr_types`.
+- `impl Trait for .. {}`: a `TyKind::Dummy` self type (`N_TY_DUMMY`),
+  written as its snippet. Case `impl_for_dotdot`.
+- `async gen`, `gen` and `static gen` closures (`parse_coroutine_kind`). Case
+  `async_gen_closures`.
+- `type const` items (`IT_TYPE_CONST`, prefix `type const`). Case
+  `type_const_items`.
+- An identifier with a multi-byte char made a span lookup fail:
+  `rsFindUncommentedIn` matched one byte of each char read through the
+  comment scanner, where `find_uncommented` compares whole chars. Case
+  `non_ascii_span_lookup`.
+- `#![rustfmt::skip]` on the crate: rustfmt echoes the input
+  (`echo_back_stdin`) with no `format_lines` pass, so trailing whitespace in
+  it is no error (`RsFormatted.echoed`). The output is the input either way,
+  so no case can pin it; only the skip message changes. At the start of a
+  macro body the same echo goes to rustfmt's own stdout, ahead of the file:
+  nishfmt skips such a file (`skip_macro_body_crate_skip`, which the base
+  binary formatted).
+- `tests/ui/closures/deeply-nested_closures.rs` (96 nested closures): rustfmt
+  does not finish on it, and nishfmt runs out of memory, so the file is left
+  as written.
+
 ## Edition 2024
 
 Parsing (rustc_lexer, rustc_parse at 1.99.1): `gen` is reserved, guarded

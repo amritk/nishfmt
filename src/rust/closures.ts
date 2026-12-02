@@ -7,6 +7,7 @@ import {
   AT_INNER,
   BLK_UNSAFE,
   CL_ASYNC,
+  CL_GEN,
   CL_CONST,
   CL_MOVE,
   CL_STATIC,
@@ -310,7 +311,8 @@ const rewriteClosureFnDecl = (ctx: RsCtx, e: i32, body: i32, shape: RsShape): Fn
   const f = atI32(ast.fl, e);
   const const_ = (f & CL_CONST) !== 0 ? "const " : "";
   const immovable = (f & CL_STATIC) !== 0 ? "static " : "";
-  const coro = (f & CL_ASYNC) !== 0 ? "async " : "";
+  const coro =
+    (f & CL_GEN) === 0 ? ((f & CL_ASYNC) !== 0 ? "async " : "") : (f & CL_ASYNC) !== 0 ? "async gen " : "gen ";
   // CaptureBy: `move `, `use ` (ergonomic clones), or none.
   const capture = (f & CL_MOVE) !== 0 ? "move " : (f & CL_USE) !== 0 ? "use " : "";
   const offset = add32(

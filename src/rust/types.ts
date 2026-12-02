@@ -10,6 +10,7 @@ import {
   AT_DOC,
   FN_EXTERN,
   FN_UNSAFE,
+  FN_SAFE,
   GP_CONST,
   GP_TYPE,
   MUT,
@@ -21,6 +22,7 @@ import {
   N_TRAIT_BOUND,
   N_TY_ARRAY,
   N_TY_CVARARGS,
+  N_TY_DUMMY,
   N_TY_DYN,
   N_TY_FN,
   N_TY_IMPL,
@@ -857,6 +859,9 @@ export const rsRewriteTy = (ctx: RsCtx, ty: i32, shape: RsShape): string | null 
     }
     return s.length === 0 ? "impl" : "impl " + s;
   }
+  if (k === N_TY_DUMMY) {
+    return ctx.snip(ty);
+  }
   if (k === N_TY_CVARARGS) {
     return "...";
   }
@@ -946,6 +951,8 @@ const rewriteFnPtr = (ctx: RsCtx, ty: i32, shape: RsShape): string | null => {
   const f = atI32(ast.fl, ty);
   if ((f & FN_UNSAFE) !== 0) {
     result = result + "unsafe ";
+  } else if ((f & FN_SAFE) !== 0) {
+    result = result + "safe ";
   }
   result = result + rsFormatExtern(ctx, (f & FN_EXTERN) !== 0, atI32(ast.x, ty));
   result = result + "fn";

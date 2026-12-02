@@ -76,6 +76,8 @@ export const N_TY_CVARARGS: i32 = 64;
 export const N_QSELF: i32 = 65; // a: ty, x: position (segments of the path that belong to the trait); b: `as` path or -1
 export const N_TY_PAT: i32 = 66;
 export const N_TY_UNSAFE_BINDER: i32 = 67; // a: N_GPARAMS, b: inner ty (`unsafe<'a> T`)
+// TyKind::Dummy: the `..` of the obsolete `impl Trait for .. {}`.
+export const N_TY_DUMMY: i32 = 68;
 
 // ---- Paths
 export const N_PATH: i32 = 70; // list: N_SEG; fl: PATH_GLOBAL
@@ -211,6 +213,8 @@ export const IT_REUSE: i32 = 1024;
 export const IT_RESTRICT_IN: i32 = 2048;
 // Defaultness::Final on an impl or a const item.
 export const IT_FINAL: i32 = 4096;
+// ConstItemKind::TypeConst: `type const X: T = v;`.
+export const IT_TYPE_CONST: i32 = 8192;
 
 export const UT_SIMPLE: i32 = 1;
 export const UT_NESTED: i32 = 2;

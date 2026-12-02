@@ -14,6 +14,7 @@ import {
   IT_CONST,
   IT_DEFAULT,
   IT_FINAL,
+  IT_TYPE_CONST,
   IT_MUT,
   IT_NEGATIVE,
   IT_RESTRICT_IN,
@@ -1766,7 +1767,7 @@ const rewriteStatic = (ctx: RsCtx, item: i32, bi: i32, al: i32): string | null =
   const defaultness = !isConst ? "" : (f & IT_DEFAULT) !== 0 ? "default " : (f & IT_FINAL) !== 0 ? "final " : "";
   const safety = !isConst && (f & IT_UNSAFE) !== 0 ? "unsafe " : !isConst && (f & IT_SAFE) !== 0 ? "safe " : "";
   const mutStr = !isConst && (f & IT_MUT) !== 0 ? "mut " : "";
-  let prefix = `${rsFormatVisibility(ctx, rsNE(ast, item))}${defaultness}${safety}${isConst ? "const" : "static"} ${mutStr}${rsIdentStr(ctx, rsND(ast, item))}${generics}: `;
+  let prefix = `${rsFormatVisibility(ctx, rsNE(ast, item))}${defaultness}${safety}${!isConst ? "static" : (f & IT_TYPE_CONST) !== 0 ? "type const" : "const"} ${mutStr}${rsIdentStr(ctx, rsND(ast, item))}${generics}: `;
   const ts0 = rsShapeIndented(bi, 0, cfg).offsetLeft(add32(rsLastLineWidth(prefix, cfg.tabSpaces), 2));
   if (ts0 === null) {
     return null;
