@@ -253,7 +253,7 @@ native.
 
 ## Rust: rust-lang/rust
 
-The rust-lang/rust repository (40,020 `.rs` files, 124 MB) is a corpus of
+The rust-lang/rust repository (40,020 `.rs` files, 130 MB) is a corpus of
 its own, built and compared as the others are; at nishfmt's style, not its
 own `rustfmt.toml`. rustfmt never finishes one file,
 `tests/ui/closures/deeply-nested_closures.rs`, so the reference is capped at
@@ -283,12 +283,21 @@ To time it, leave out the 11 files rustfmt hangs on (the one above, and the
 10 under `src/tools/rustfmt/tests/{source,target}/cfg_select/`, which hang
 only when rustfmt is given their paths) from a copy of `raw/` under another
 `$CORPUS`, and run `time.sh` on it. On a 4-core container (Intel Xeon, 2.3
-GHz, x86_64), 39,998 files, at 7926cf8:
+GHz, x86_64), 39,998 files (130 MB), at d1399dc:
 
-| | 4 cores | 1 core |
-| --- | ---: | ---: |
-| nishfmt, median of 5 | 2.75 s (2.64-2.85) | 9.76 s (9.17-10.45) |
-| rustfmt 1.10.0, 100 files a process, one run | 15.75 s | 64.42 s |
+```
+rust: 39998 files, 130 MB
+  machine  Intel(R) Xeon(R) Processor @ 2.30GHz, 4 cores, x86_64
+  tools    nishfmt 0.3.0, rustfmt 1.10.0-stable (58cf8f9c35 2026-10-13)
+
+                         4 cores                      1 core
+  nishfmt                2.78 s (2.71-2.94, n=5)      9.67 s (9.10-10.31, n=5)
+  rustfmt                15.00 s (n=1)                59.07 s (n=1)
+  nishfmt is faster by   5.4x                         6.1x
+```
+
+nishfmt's times are medians of five interleaved runs; rustfmt runs once on
+each side, 100 files a process.
 
 nishfmt goes past 3 GB of memory on the nested closures file before it
 gives up on it (its worker dies and the file is skipped), so leave that
