@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/amritk/nishfmt/compare/v0.3.0...v0.4.0) (2026-12-02)
+
+
+### Features
+
+* **rust:** match rustfmt 1.10.0 on every file of rust-lang/rust ([#86](https://github.com/amritk/nishfmt/issues/86)) ([f116c52](https://github.com/amritk/nishfmt/commit/f116c52542029ecb9105d85dfd34d5dbdd27ea8e))
+
 ## [0.3.0](https://github.com/amritk/nishfmt/compare/v0.2.1...v0.3.0) (2026-12-01)
 
 
