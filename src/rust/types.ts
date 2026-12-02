@@ -34,6 +34,7 @@ import {
   N_TY_REF,
   N_TY_SLICE,
   N_TY_TUP,
+  N_TY_UNSAFE_BINDER,
   N_USE_BOUND,
   N_WPRED_BOUND,
   N_WPRED_EQ,
@@ -816,6 +817,26 @@ export const rsRewriteTy = (ctx: RsCtx, ty: i32, shape: RsShape): string | null 
   }
   if (k === N_TY_NEVER) {
     return "!";
+  }
+  if (k === N_TY_UNSAFE_BINDER) {
+    // `unsafe<>` always (`unsafe<> T` and `T` differ); bound params that
+    // fail to rewrite leave the binder out altogether, as rustfmt 1.10 does.
+    const gp = atI32(ast.a, ty);
+    let result = "";
+    if (atI32(ast.ln, gp) === 0) {
+      result = "unsafe<> ";
+    } else {
+      const ls = rsRewriteBoundParams(ctx, shape, gp);
+      if (ls !== null) {
+        result = "unsafe<" + ls + "> ";
+      }
+    }
+    const inner = shape.offsetLeft(toI32(result.length));
+    if (inner === null) {
+      return null;
+    }
+    const r = rsRewriteTy(ctx, atI32(ast.b, ty), inner);
+    return r === null ? null : result + r;
   }
   if (k === N_TY_MAC) {
     return rsRewriteMacro(ctx, atI32(ast.a, ty), shape, rsMacroPosExpr());

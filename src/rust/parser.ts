@@ -155,6 +155,7 @@ import {
   FN_CONST,
   FN_DEFAULT,
   FN_EXTERN,
+  FN_GEN,
   FN_SAFE,
   FN_UNSAFE,
   FOR_AWAIT,
@@ -173,6 +174,7 @@ import {
   IT_SAFE,
   IT_SEMI,
   IT_UNSAFE,
+  MATCH_POSTFIX,
   MS_BRACES,
   MS_NOBRACES,
   MS_SEMI,
@@ -292,6 +294,7 @@ import {
   N_TY_REF,
   N_TY_SLICE,
   N_TY_TUP,
+  N_TY_UNSAFE_BINDER,
   N_UNION,
   N_USE,
   N_USE_BOUND,
@@ -1028,7 +1031,7 @@ export class RsParser {
       if (k === KW_FN) {
         return true;
       }
-      if (k === KW_CONST || k === KW_ASYNC || k === KW_UNSAFE || k === KW_SAFE) {
+      if (k === KW_CONST || k === KW_ASYNC || k === KW_GEN_2024 || k === KW_UNSAFE || k === KW_SAFE) {
         i++;
         continue;
       }
@@ -1546,6 +1549,11 @@ export class RsParser {
     }
     if (this.eatKw(KW_ASYNC)) {
       f = f | FN_ASYNC;
+    }
+    // parse_coroutine_kind: `gen` after `async`, or alone (`gen` is a
+    // keyword from edition 2024).
+    if (this.eatKw(KW_GEN_2024)) {
+      f = f | FN_GEN;
     }
     if (this.eatKw(KW_UNSAFE)) {
       f = f | FN_UNSAFE;
@@ -3174,6 +3182,15 @@ export class RsParser {
       }
       return ty;
     }
+    // parse_unsafe_binder_ty: `unsafe` `<` generic params `>` type.
+    if (kk === KW_UNSAFE && this.la(1) === T_LT) {
+      const ub = this.nd(N_TY_UNSAFE_BINDER, lo);
+      const gp = this.parseForBinder();
+      rsPrPut(this.ast.a, ub, gp);
+      const inner = this.parseTy();
+      rsPrPut(this.ast.b, ub, inner);
+      return this.fin(ub);
+    }
     // NestedCVariadicType: `...` is a type only as a whole parameter's type,
     // which parseParam reads itself (AllowCVariadic::Yes).
     return this.fail();
@@ -4257,8 +4274,13 @@ export class RsParser {
     }
     if (k === T_IDENT) {
       if (this.kw() === KW_MATCH) {
-        // Postfix match (unstable).
-        return this.fail();
+        // parse_dot_suffix: a postfix match (MatchKind::Postfix), whose
+        // scrutinee is the receiver.
+        const m = this.nd(N_EX_MATCH, lo);
+        this.bump(); // match
+        rsPrPut(this.ast.a, m, e);
+        rsPrPut(this.ast.fl, m, MATCH_POSTFIX);
+        return this.parseMatchBlock(m);
       }
       // parse_path_segment_ident: a path segment keyword, else parse_ident.
       if (!this.isPathSegIdent()) {
@@ -4944,6 +4966,11 @@ export class RsParser {
     this.bump(); // match
     const gv112 = this.parseExprRes(R_NO_STRUCT);
     rsPrPut(this.ast.a, n, gv112);
+    return this.parseMatchBlock(n);
+  }
+
+  /** parse_match_block: from the `{`, the arms of match `n` (prefix or postfix). */
+  parseMatchBlock(n: i32): i32 {
     if (!this.is(T_LBRACE)) {
       return this.fail();
     }

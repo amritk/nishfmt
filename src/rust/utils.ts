@@ -10,6 +10,7 @@ import {
   FN_CONST,
   FN_DEFAULT,
   FN_EXTERN,
+  FN_GEN,
   FN_SAFE,
   FN_UNSAFE,
   N_EX_ADDR_OF,
@@ -263,6 +264,10 @@ export const rsFnHeaderStr = (ctx: RsCtx, vis: i32, fl: i32, abi: i32): string =
   }
   if ((fl & FN_ASYNC) !== 0) {
     r = r + "async ";
+  }
+  // format_coro: `gen ` (after `async `: `async gen `).
+  if ((fl & FN_GEN) !== 0) {
+    r = r + "gen ";
   }
   if ((fl & FN_UNSAFE) !== 0) {
     r = r + "unsafe ";

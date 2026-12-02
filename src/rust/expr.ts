@@ -13,6 +13,7 @@ import {
   CL_GEN,
   CL_MOVE,
   FOR_AWAIT,
+  MATCH_POSTFIX,
   MUT,
   N_ATTR,
   N_BLOCK,
@@ -991,7 +992,9 @@ const toControlFlow = (ctx: RsCtx, e: i32, exprType: i32): ControlFlow | null =>
 /** rewrite_cond: the condition part of a control flow (or a match's scrutinee). */
 export const rsRewriteCond = (ctx: RsCtx, e: i32, shape: RsShape): string | null => {
   const ast = ctx.ast;
-  if (rsNKind(ast, e) === N_EX_MATCH) {
+  // ExprKind::Match(.., MatchKind::Prefix) only: a postfix match goes to
+  // to_control_flow, which takes no match.
+  if (rsNKind(ast, e) === N_EX_MATCH && (rsNFl(ast, e) & MATCH_POSTFIX) === 0) {
     const cs = shape.offsetLeft(8);
     if (cs === null) {
       return null;

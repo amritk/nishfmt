@@ -308,6 +308,20 @@ any other `impl(path)` (IncorrectImplRestriction), and a restriction or
 binary took no restriction; each failed under a one-line mutation that let
 the form through).
 
+## Postfix match and unsafe binders
+
+`expr.match { .. }` (MatchKind::Postfix) is an `N_EX_MATCH` with
+`MATCH_POSTFIX`, parsed in `parseDotSuffix` with the receiver as its
+scrutinee. `rewrite_match` writes `cond.match {`, but with no arms it writes
+the prefix `match cond {}`; `rewrite_cond` takes only the prefix kind
+(`postfix_match`).
+
+`unsafe<'a> T` (`parse_unsafe_binder_ty`, after every other type form) is
+`N_TY_UNSAFE_BINDER`, written `unsafe<params> inner`, or `unsafe<> inner`;
+params that fail to rewrite drop the binder, as rustfmt 1.10 does
+(`unsafe_binder_type`). `builtin # wrap_binder(..)` is not parsed (the
+file is skipped); rustfmt keeps every `builtin #` expression as written.
+
 ## Edition 2024
 
 Parsing (rustc_lexer, rustc_parse at 1.99.1): `gen` is reserved, guarded
@@ -323,8 +337,11 @@ Formatting: `pairs.rs` `rewrite_all_pairs` writes a `&&` chain holding a
 not an ident there: rustc gives it a `{{root}}` segment.
 
 `gen` blocks and `async gen` blocks (the unstable gen_blocks, which rustc
-parses at 2024) are ported (`gen_blocks`). Not ported (the file is
-skipped): `gen fn` and `async gen fn`.
+parses at 2024) are ported (`gen_blocks`), and so are `gen fn` and
+`async gen fn`: `parse_coroutine_kind` reads `gen` after `async` or alone,
+and `FnSig::to_str` writes `format_coro` after `const` (`gen_fn`; guard
+case `skip_gen_async_fn`, which the base binary skipped for its `gen`, and
+which failed under a mutation that read `async` after `gen`).
 
 ## Style edition 2024
 

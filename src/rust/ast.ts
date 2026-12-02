@@ -75,6 +75,7 @@ export const N_TY_MAC: i32 = 63; // a: N_MAC
 export const N_TY_CVARARGS: i32 = 64;
 export const N_QSELF: i32 = 65; // a: ty, x: position (segments of the path that belong to the trait); b: `as` path or -1
 export const N_TY_PAT: i32 = 66;
+export const N_TY_UNSAFE_BINDER: i32 = 67; // a: N_GPARAMS, b: inner ty (`unsafe<'a> T`)
 
 // ---- Paths
 export const N_PATH: i32 = 70; // list: N_SEG; fl: PATH_GLOBAL
