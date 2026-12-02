@@ -190,8 +190,7 @@ const rewriteMatchArm = (
   const pat = atI32(ast.a, arm);
   const body = atI32(ast.c, arm);
   if (body < 0) {
-    ctx.unsupported("arm without body");
-    return null;
+    return null; // `arm.body.unknown_error()?`: a never-pattern arm fails the match
   }
   let mlo = armLo(ast, arm);
   let mhi = mlo;

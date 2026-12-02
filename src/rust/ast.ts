@@ -172,6 +172,8 @@ export const N_MACRO_ARGS: i32 = 163; // list: parsed macro args; x: delimiter s
 export const N_DELEGATION: i32 = 164;
 // `const { .. }` as a module item (ItemKind::ConstBlock): a: block, x: `const` token, e: vis (dropped by rustfmt)
 export const N_CONST_BLOCK_ITEM: i32 = 165;
+// A guard pattern (`pat if cond`, PatKind::Guard): a: pat, b: cond.
+export const N_PAT_GUARD: i32 = 166;
 
 // ---- Flags
 export const AT_INNER: i32 = 1;
@@ -191,6 +193,7 @@ export const FN_EXTERN: i32 = 8;
 export const FN_DEFAULT: i32 = 16;
 export const FN_SAFE: i32 = 32;
 export const FN_GEN: i32 = 64;
+export const FN_FINAL: i32 = 128; // Defaultness::Final
 
 export const IT_UNSAFE: i32 = 1;
 export const IT_AUTO: i32 = 2;
@@ -206,6 +209,8 @@ export const IT_SEMI: i32 = 512;
 export const IT_REUSE: i32 = 1024;
 // A trait's impl restriction written `impl(in path)`, not the `impl(crate)` shorthand.
 export const IT_RESTRICT_IN: i32 = 2048;
+// Defaultness::Final on an impl or a const item.
+export const IT_FINAL: i32 = 4096;
 
 export const UT_SIMPLE: i32 = 1;
 export const UT_NESTED: i32 = 2;
@@ -469,5 +474,5 @@ export class RsAst {
 
 export const rsIsExprKind = (k: i32): boolean => (k >= 100 && k < 140) || k === N_EX_MOVE;
 export const rsIsTyKind = (k: i32): boolean => k >= 50 && k < 70;
-export const rsIsPatKind = (k: i32): boolean => k >= 80 && k < 97;
+export const rsIsPatKind = (k: i32): boolean => (k >= 80 && k < 97) || k === N_PAT_GUARD;
 export const rsIsItemKind = (k: i32): boolean => (k >= 10 && k <= 25) || k === N_DELEGATION || k === N_CONST_BLOCK_ITEM;

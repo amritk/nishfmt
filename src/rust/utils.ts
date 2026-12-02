@@ -9,6 +9,7 @@ import {
   FN_ASYNC,
   FN_CONST,
   FN_DEFAULT,
+  FN_FINAL,
   FN_EXTERN,
   FN_GEN,
   FN_SAFE,
@@ -258,6 +259,8 @@ export const rsFnHeaderStr = (ctx: RsCtx, vis: i32, fl: i32, abi: i32): string =
   let r = rsFormatVisibility(ctx, vis);
   if ((fl & FN_DEFAULT) !== 0) {
     r = r + "default ";
+  } else if ((fl & FN_FINAL) !== 0) {
+    r = r + "final ";
   }
   if ((fl & FN_CONST) !== 0) {
     r = r + "const ";

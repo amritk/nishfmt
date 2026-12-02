@@ -13,6 +13,7 @@ import {
   IT_AUTO,
   IT_CONST,
   IT_DEFAULT,
+  IT_FINAL,
   IT_MUT,
   IT_NEGATIVE,
   IT_RESTRICT_IN,
@@ -1762,7 +1763,7 @@ const rewriteStatic = (ctx: RsCtx, item: i32, bi: i32, al: i32): string | null =
     }
   }
   const f = rsNFl(ast, item);
-  const defaultness = isConst && (f & IT_DEFAULT) !== 0 ? "default " : "";
+  const defaultness = !isConst ? "" : (f & IT_DEFAULT) !== 0 ? "default " : (f & IT_FINAL) !== 0 ? "final " : "";
   const safety = !isConst && (f & IT_UNSAFE) !== 0 ? "unsafe " : !isConst && (f & IT_SAFE) !== 0 ? "safe " : "";
   const mutStr = !isConst && (f & IT_MUT) !== 0 ? "mut " : "";
   let prefix = `${rsFormatVisibility(ctx, rsNE(ast, item))}${defaultness}${safety}${isConst ? "const" : "static"} ${mutStr}${rsIdentStr(ctx, rsND(ast, item))}${generics}: `;
@@ -1788,7 +1789,9 @@ const rewriteStatic = (ctx: RsCtx, item: i32, bi: i32, al: i32): string | null =
   const expr = rsNC(ast, item);
   if (expr >= 0) {
     const commentsLo = ctx.spanAfter(rsNLo(ast, item), rsNHi(ast, item), "=");
-    const exprLo = rsLoWithAttrs(ast, expr);
+    // expr.span.lo(): after the expression's attributes, which the
+    // comments span then holds.
+    const exprLo = rsNLo(ast, expr);
     const lhs = `${prefix}${tyStr} =`;
     const remaining = ctx.budget(add32(bi, 1));
     const r = rsRewriteAssignRhsWithComments(
@@ -2079,6 +2082,8 @@ const formatImplRefAndType = (ctx: RsCtx, item: i32, bi: i32, al: i32): string |
   if (ofTrait >= 0) {
     if ((f & IT_DEFAULT) !== 0) {
       result = result + "default ";
+    } else if ((f & IT_FINAL) !== 0) {
+      result = result + "final ";
     }
     if ((f & IT_CONST) !== 0) {
       result = result + "const ";

@@ -35,10 +35,6 @@ import {
   KW_STATIC,
   T_COLON,
   T_COMMA,
-  T_DOC_BLOCK_INNER,
-  T_DOC_BLOCK_OUTER,
-  T_DOC_LINE_INNER,
-  T_DOC_LINE_OUTER,
   T_EOF,
   T_EQ,
   T_FATARROW,
@@ -143,9 +139,6 @@ const rewriteItemAsArg = (ctx: RsCtx, item: i32, shape: RsShape): string | null 
 const rsItemSpanLo = (ast: RsAst, item: i32): i32 =>
   atI32(ast.atn, item) > 0 ? atI32(ast.lo, ast.attr(item, 0)) : atI32(ast.lo, item);
 
-const isDocTok = (k: i32): boolean =>
-  k === T_DOC_LINE_OUTER || k === T_DOC_LINE_INNER || k === T_DOC_BLOCK_OUTER || k === T_DOC_BLOCK_INNER;
-
 /** parse_macro_args over the tokens of N_TTS `tts`: an N_MACRO_ARGS node (cached on the mac's `c`). */
 const parseMacroArgs = (ctx: RsCtx, mac: i32, style: i32, forcedBracket: boolean): i32 => {
   const ast = ctx.ast;
@@ -232,9 +225,10 @@ const parseOneArg = (ctx: RsCtx, p: RsParser): i32 => {
       return n;
     }
   }
-  const isDoc = isDocTok(p.tk());
+  // nonterminal_may_begin_with: a doc comment begins no expression, type or
+  // pattern, so only the item parse is tried.
   // Expr.
-  if ((p.canBeginExpr() && p.kw() !== KW_LET) || isDoc) {
+  if (p.canBeginExpr() && p.kw() !== KW_LET) {
     const s = p.save();
     const e = p.parseExpr();
     if (!p.failed && e >= 0) {
@@ -243,7 +237,7 @@ const parseOneArg = (ctx: RsCtx, p: RsParser): i32 => {
     p.restore(s);
   }
   // Type.
-  if (p.canBeginType() || isDoc) {
+  if (p.canBeginType()) {
     const s = p.save();
     const ty = p.parseTy();
     if (!p.failed && ty >= 0) {
@@ -252,7 +246,7 @@ const parseOneArg = (ctx: RsCtx, p: RsParser): i32 => {
     p.restore(s);
   }
   // Pattern.
-  if (p.canBeginPat() || isDoc) {
+  if (p.canBeginPat()) {
     const s = p.save();
     const pat = p.parsePatNoTopAlt();
     if (!p.failed && pat >= 0) {

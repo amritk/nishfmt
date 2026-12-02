@@ -382,6 +382,51 @@ now reads identifiers up to 17 bytes. Cases: `fn_contracts`; guard case
 `skip_contract_inner_attr` (the base binary took no contract; it failed
 under a one-line mutation that let the inner attribute through).
 
+## `final`, guard patterns, never-pattern arms and other parser gaps
+
+`final` is a reserved word that `parse_defaultness` eats before any item
+(`parseFinalItem`). A fn (`FN_FINAL`), a const item and a trait impl
+(`IT_FINAL`) keep it through `format_defaultness`; `rewrite_type_alias`
+prints only `default`, so a type alias's `final` is dropped, and rustc drops
+an inherent impl's. Any other item is InappropriateFinal (a delegation would
+take it, but is skipped). Cases: `final_defaultness`; guard case
+`skip_final_struct` (the base binary took no `final`; it failed under a
+mutation that parsed any item after it).
+
+Guard patterns (`N_PAT_GUARD`, `parse_pat_allow_top_guard`) are read in
+parenthesized, tuple, slice and tuple-struct patterns, after a struct
+field's `:` and in a `for` head, and written as their snippet;
+`($pat if $cond) =>` is ParenthesesInMatchPat. Cases: `guard_patterns`;
+guard case `skip_paren_guard_arm` (the base binary took no guard pattern;
+it failed under a mutation that dropped the check).
+
+`parse_arm` takes an arm with no body after a pattern that
+`could_be_never_pattern` (`couldBeNeverPat`, the walk's last verdict), or
+before `,` or `}`; `rewrite_match_arm` then fails, so the match is kept as
+written. A `,` right after an arm's alternative that could not be a never
+pattern stays an error (`maybe_recover_unexpected_comma`). Case:
+`never_pattern_arms`; guard case `skip_arm_pattern_comma` (it passes on the
+base binary and failed on the intermediate head without that check).
+
+Also ported: a unary operator's or a borrow's operand may be a prefix
+range (`parse_expr_prefix_common`, `&..0`); closure params end at `|` or the
+first half of `||` (`|_||x| x`); doc comments are expression attributes;
+`impl <T as Tr>::A {}` is a qualified path unless `choose_generics_over_qpath`
+says generics (the parser read generics either way). `rewrite_static`'s
+comments span now ends at `expr.span.lo()`, after the expression's
+attributes, as rustfmt's does. `mk_range` and `parse_pat_range_begin_with`
+reject `..=` with no end (`skip_inclusive_range_no_end`,
+`skip_inclusive_range_no_end_prefix`, `skip_inclusive_range_pat_no_end`,
+which the base binary formatted). Cases: `prefix_range_operands`,
+`closure_params_oror`, `expr_doc_attrs`, `impl_qpath_self_ty`.
+
+With doc comments read as expression attributes, a macro argument that
+starts with one parsed as an expression. rustfmt's `parse_macro_arg` first
+asks `nonterminal_may_begin_with`, which a doc comment fails for an
+expression, a type and a pattern, so only the item parse is tried, and it
+fails. Guard case `macro_doc_comment_arg` (it passes on the base binary and
+failed on the intermediate head that read doc comments on expressions).
+
 ## Edition 2024
 
 Parsing (rustc_lexer, rustc_parse at 1.99.1): `gen` is reserved, guarded
@@ -537,13 +582,12 @@ byte.
 None of these occur in the two corpora.
 
 - The rest of rust-analyzer's parser tests at aa198229 that rustfmt formats
-  (`final` assoc fns, `type const` items): unstable syntax the parser does
-  not take. (`impl` restrictions, `try bikeshed`, `do yeet` and `gen fn` are
-  ported now.)
+  (`type const` items): unstable syntax the parser does not take. (`final`,
+  `impl` restrictions, `try bikeshed`, `do yeet` and `gen fn` are ported
+  now.)
 
 - Foreign items other than fns, statics, type aliases and macro calls.
-- Match arms without a body (never-pattern arms), where-clause equality
-  predicates.
+- Where-clause equality predicates (rustc rejects them too).
 - Expression, pattern and type kinds the dispatchers do not know
   (`rewrite of node kind`, `expr kind`, `pattern kind`, `type kind`).
 

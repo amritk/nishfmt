@@ -17,6 +17,7 @@ import {
   N_PAT_LIT,
   N_PAT_MAC,
   N_PAT_NEVER,
+  N_PAT_GUARD,
   N_PAT_OR,
   N_PAT_PAREN,
   N_PAT_PATH,
@@ -141,6 +142,9 @@ export const rsRewritePat = (ctx: RsCtx, p: i32, shape: RsShape): string | null 
   }
   if (k === N_PAT_NEVER) {
     return null;
+  }
+  if (k === N_PAT_GUARD) {
+    return ctx.snip(p);
   }
   if (k === N_PAT_RANGE) {
     const f = atI32(ast.fl, p);
