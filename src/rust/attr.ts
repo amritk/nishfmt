@@ -395,11 +395,6 @@ const isSkipMeta = (ctx: RsCtx, m: i32): boolean => {
   }
   const k = atI32(ast.x, m);
   const ps = pathStr(ctx, atI32(ast.a, m));
-  if (ps.startsWith("rustfmt::skip::")) {
-    // #[rustfmt::skip::macros(..)] / ::attributes(..): the skip context is not ported.
-    ctx.unsupported("rustfmt::skip:: attribute");
-    return false;
-  }
   if (k === MK_WORD) {
     return ps === "rustfmt::skip" || ps === "rustfmt_skip";
   }
@@ -438,6 +433,90 @@ export const rsAttrListContainsSkip = (ctx: RsCtx, attrs: i32[]): boolean => {
     }
   }
   return false;
+};
+
+/**
+ * get_skip_names: the names listed by node `n`'s attributes whose path is
+ * `path` (`rustfmt::skip::macros` or `rustfmt::skip::attributes`), each a
+ * list item with a one-segment path (MetaItemInner::ident).
+ */
+const skipNames = (ctx: RsCtx, n: i32, path: string): string[] => {
+  const ast = ctx.ast;
+  const names: string[] = [];
+  for (let i = 0; i < atI32(ast.atn, n); i++) {
+    const m = rsAttrMeta(ctx, ast.attr(n, i));
+    if (m < 0 || atI32(ast.x, m) !== MK_LIST || pathStr(ctx, atI32(ast.a, m)) !== path) {
+      continue;
+    }
+    for (let j = 0; j < atI32(ast.ln, m); j++) {
+      const k = ast.kid(m, j);
+      if (atI32(ast.kind, k) !== N_META) {
+        continue;
+      }
+      const p = atI32(ast.a, k);
+      if (atI32(ast.ln, p) !== 1 || (atI32(ast.fl, p) & 1) !== 0) {
+        continue;
+      }
+      const name = ctx.tokStr(atI32(ast.d, ast.kid(p, 0)));
+      if (name.startsWith("r#")) {
+        // Ident's Display keeps `r#` only for a reserved word.
+        ctx.unsupported("raw identifier in rustfmt::skip::");
+      }
+      names.push(name);
+    }
+  }
+  return names;
+};
+
+const concatNames = (a: string[], b: string[]): string[] => {
+  if (b.length === 0) {
+    return a;
+  }
+  const r: string[] = [];
+  for (const x of a) {
+    r.push(x);
+  }
+  for (const x of b) {
+    r.push(x);
+  }
+  return r;
+};
+
+/**
+ * SkipContext::update_with_attrs over node `n`'s attributes (and, for a fn,
+ * its body's inner attributes, which rustc keeps on the item). The caller
+ * saves `ctx.f.skipMacros` and `ctx.f.skipAttrs` first and puts them back
+ * after the item, as visit_item does.
+ */
+export const rsSkipContextUpdate = (ctx: RsCtx, n: i32, body: i32): void => {
+  const f = ctx.f;
+  f.skipMacros = concatNames(f.skipMacros, skipNames(ctx, n, "rustfmt::skip::macros"));
+  f.skipAttrs = concatNames(f.skipAttrs, skipNames(ctx, n, "rustfmt::skip::attributes"));
+  if (body >= 0) {
+    f.skipMacros = concatNames(f.skipMacros, skipNames(ctx, body, "rustfmt::skip::macros"));
+    f.skipAttrs = concatNames(f.skipAttrs, skipNames(ctx, body, "rustfmt::skip::attributes"));
+  }
+};
+
+/** SkipNameContext::skip. */
+export const rsSkipNamed = (names: string[], name: string): boolean => {
+  for (const x of names) {
+    if (x === name) {
+      return true;
+    }
+  }
+  return false;
+};
+
+/** Attribute::name: the symbol of a one-segment path (without `r#`). */
+const attrName = (ctx: RsCtx, a: i32): string | null => {
+  const ast = ctx.ast;
+  const p = atI32(ast.a, a);
+  if (atI32(ast.ln, p) !== 1 || (atI32(ast.fl, p) & 1) !== 0) {
+    return null;
+  }
+  const s = ctx.tokStr(atI32(ast.d, ast.kid(p, 0)));
+  return s.startsWith("r#") ? s.substring(2) : s;
 };
 
 export const rsIsSkipAttrPath = (ctx: RsCtx, path: i32): boolean => {
@@ -633,7 +712,11 @@ export const rsRewriteAttr = (ctx: RsCtx, a: i32, shape: RsShape): string | null
     return rsRewriteDocComment(snippet, shape.comment(ctx.cfg), ctx.cfg);
   }
   const prefix = attrPrefix(ast, a);
-  if (rsContainsComment(snippet)) {
+  let name: string | null = null;
+  if (ctx.f.skipAttrs.length > 0) {
+    name = attrName(ctx, a);
+  }
+  if ((name !== null && rsSkipNamed(ctx.f.skipAttrs, name)) || rsContainsComment(snippet)) {
     return snippet;
   }
   const m = rsAttrMeta(ctx, a);
@@ -697,7 +780,8 @@ export const rsRewriteAttrs = (ctx: RsCtx, attrs: i32[], shape: RsShape): string
       i = end;
       continue;
     }
-    if (isDerive(ctx, atI32(attrs, i))) {
+    // `#[rustfmt::skip::attributes(derive)]`: derives are not merged.
+    if (!rsSkipNamed(ctx.f.skipAttrs, "derive") && isDerive(ctx, atI32(attrs, i))) {
       const dl = takeWhileWithPred(ctx, attrs, i, 1);
       const derives: i32[] = [];
       for (let k = 0; k < dl; k++) {

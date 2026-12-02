@@ -159,6 +159,9 @@ export const KW_YEET: i32 = 71;
 export const KW_BIKESHED: i32 = 72;
 // `pin` before `mut` or `const` (parse_pin_and_mut), contextual.
 export const KW_PIN: i32 = 73;
+// `contract_requires` and `contract_ensures` after a fn's decl (parse_contract).
+export const KW_CONTRACT_REQUIRES: i32 = 74;
+export const KW_CONTRACT_ENSURES: i32 = 75;
 
 /** Whether keyword id `k` is a strict or reserved keyword (never a plain identifier). */
 export const rsIsReserved = (k: i32): boolean => k > 0 && k < 60;
@@ -361,7 +364,7 @@ export const rsKeywordOf = (src: u8[], a: i32, b: i32): i32 => {
     return 0; // empty, at the end
   }
   const n = toI32(toU32(b) - toU32(a)); // exact: b >= a >= 0
-  if (n < 2 || n > 12) {
+  if (n < 2 || n > 17) {
     if (n === 1 && toI32(src[a]) === 95) {
       return KW_UNDERSCORE;
     }
@@ -394,6 +397,8 @@ export const rsKeywordOf = (src: u8[], a: i32, b: i32): i32 => {
   if (c0 === 99) {
     if (rsEq(src, a, b, "const")) return KW_CONST;
     if (rsEq(src, a, b, "continue")) return KW_CONTINUE;
+    if (rsEq(src, a, b, "contract_requires")) return KW_CONTRACT_REQUIRES;
+    if (rsEq(src, a, b, "contract_ensures")) return KW_CONTRACT_ENSURES;
     if (rsEq(src, a, b, "crate")) return KW_CRATE;
     return 0;
   }

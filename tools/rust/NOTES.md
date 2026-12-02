@@ -51,9 +51,9 @@ harness). It is full of rare syntax and comment placements; the 53 skipped
 files use syntax the parser does not take (unstable features such as
 `mut ref`, pin sugar, postfix match, guard patterns, unsafe binders,
 `final`/`impl` restrictions), or `rustfmt::skip::macros`/`attributes`.
-(`super let`, unsafe fields and macros 2.0 were among them when this was
-measured; they are ported now, see "Unstable syntax from rust-analyzer's
-parser tests".)
+(`super let`, unsafe fields, macros 2.0, `mut ref`, pin sugar, postfix
+match, unsafe binders, `impl` restrictions and the skip context were among
+them when this was measured; they are ported now, see the sections below.)
 
 ## The reference source
 
@@ -355,6 +355,33 @@ lost. Rejected as rustc does: an inner attribute in the block, and `pub const
 `skip_const_block_item_stmt_vis` (the base binary took no const block item;
 each failed under a one-line mutation that dropped the rejection).
 
+## Where-predicate attributes, the skip context and contracts
+
+`parse_where_clause_common` reads outer attributes before each predicate;
+the predicate's span starts after them, and `Spanned` (`span_with_attrs`)
+brings them back for the list. `Rewrite for WherePredicate` was already
+ported: each attribute goes on its own line, since `inline_attribute_width`
+is 0, unless a comment sits between the last one and the predicate.
+Attributes with no predicate after them are rejected
+(AttrWithoutWherePredicates). Case: `where_predicate_attrs`.
+
+`SkipContext` (`skip.rs`) lives on the file (`RsFile.skipMacros`,
+`skipAttrs`): the crate's inner attributes start it, and `visitItem` adds
+an item's `rustfmt::skip::macros(..)`/`rustfmt::skip::attributes(..)`
+names (with a fn body's inner attributes, which rustc keeps on the item)
+for the item and puts the old lists back after it, as `visit_item` does;
+assoc and foreign items add nothing. A named macro is left as written
+(`SkipFormatting`, not a macro rewrite failure), a named attribute too, and
+`derive` stops derives from being merged. Case: `rustfmt_skip_names`.
+
+`contract_requires { .. }` and `contract_ensures expr` after a fn's decl
+(`parse_contract`) leave no node rustfmt reads: their text is the gap
+between the return type and the body, which `rewrite_fn_base` keeps after a
+return type and drops without one or with a where clause. The keyword table
+now reads identifiers up to 17 bytes. Cases: `fn_contracts`; guard case
+`skip_contract_inner_attr` (the base binary took no contract; it failed
+under a one-line mutation that let the inner attribute through).
+
 ## Edition 2024
 
 Parsing (rustc_lexer, rustc_parse at 1.99.1): `gen` is reserved, guarded
@@ -519,9 +546,6 @@ None of these occur in the two corpora.
   predicates.
 - Expression, pattern and type kinds the dispatchers do not know
   (`rewrite of node kind`, `expr kind`, `pattern kind`, `type kind`).
-- `#[rustfmt::skip::macros(...)]` / `#[rustfmt::skip::attributes(...)]`
-  (the skip context); `#[rustfmt::skip]` is handled, including as an inner
-  attribute of a block or a fn body.
 
 ## Known differences
 

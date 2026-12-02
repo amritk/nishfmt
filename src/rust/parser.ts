@@ -24,6 +24,8 @@ import {
   KW_DO,
   KW_DYN,
   KW_PIN,
+  KW_CONTRACT_REQUIRES,
+  KW_CONTRACT_ENSURES,
   KW_RESERVED_LT,
   KW_REUSE,
   KW_STATIC_LT,
@@ -1601,6 +1603,7 @@ export class RsParser {
     rsPrPut(this.ast.a, n, g);
     const gv7 = this.parseFnDecl(true);
     rsPrPut(this.ast.b, n, gv7);
+    this.parseContract();
     this.parseWhereInto(g);
     if (this.failed) {
       return -1;
@@ -1614,6 +1617,31 @@ export class RsParser {
     const gv8 = this.parseBlock(this.lo(), 0);
     rsPrPut(this.ast.c, n, gv8);
     return this.fin(n);
+  }
+
+  /**
+   * parse_contract: `contract_requires { .. }` (a block) then `contract_ensures
+   * expr`. rustfmt keeps no node for it: the text is what lies between the
+   * fn's decl and its body.
+   */
+  parseContract(): void {
+    if (this.isKw(KW_CONTRACT_REQUIRES)) {
+      this.bump();
+      if (!this.is(T_LBRACE)) {
+        this.fail();
+        return;
+      }
+      this.parseBlock(this.lo(), 0);
+      // parse_block: an inner attribute is not permitted in this context.
+      if (!this.failed && this.lastBlockInner > 0) {
+        this.fail();
+        return;
+      }
+    }
+    if (!this.failed && this.isKw(KW_CONTRACT_ENSURES)) {
+      this.bump();
+      this.parseExpr();
+    }
   }
 
   parseFnDecl(items: boolean): i32 {
@@ -1911,6 +1939,17 @@ export class RsParser {
       if (k === T_LBRACE || k === T_SEMI || k === T_EOF || k === T_EQ) {
         break;
       }
+      // parse_outer_attributes before each predicate; the predicate's span
+      // starts after them. Attributes with no predicate after them are an
+      // error (AttrWithoutWherePredicates, DocCommentDoesNotDocumentAnything).
+      const am = this.sp;
+      const na = this.outerAttrs();
+      if (na > 0) {
+        const ka = this.tk();
+        if (ka === T_LBRACE || ka === T_SEMI || ka === T_EOF || ka === T_EQ) {
+          return this.fail();
+        }
+      }
       const lo = this.lo();
       if (this.is(T_LIFETIME)) {
         const pr = this.nd(N_WPRED_REGION, lo);
@@ -1919,7 +1958,9 @@ export class RsParser {
         this.expect(T_COLON);
         const gv21 = this.parseLtBounds();
         rsPrPut(this.ast.b, pr, gv21);
-        this.push(this.fin(pr));
+        this.fin(pr);
+        this.setAttrs(pr, am, na);
+        this.push(pr);
       } else {
         let binder = -1;
         if (this.isKw(KW_FOR) && this.la(1) === T_LT) {
@@ -1936,14 +1977,18 @@ export class RsParser {
           rsPrPut(this.ast.c, pr, binder);
           const gv22 = this.parseBounds(true);
           rsPrPut(this.ast.b, pr, gv22);
-          this.push(this.fin(pr));
+          this.fin(pr);
+          this.setAttrs(pr, am, na);
+          this.push(pr);
         } else if (this.is(T_EQ) || this.is(T_EQEQ)) {
           this.bump();
           const pr = this.nd(N_WPRED_EQ, lo);
           rsPrPut(this.ast.a, pr, ty);
           const gv23 = this.parseTy();
           rsPrPut(this.ast.b, pr, gv23);
-          this.push(this.fin(pr));
+          this.fin(pr);
+          this.setAttrs(pr, am, na);
+          this.push(pr);
         } else {
           return this.fail();
         }

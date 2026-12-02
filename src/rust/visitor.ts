@@ -51,7 +51,13 @@ import {
   N_USE,
   RsAst,
 } from "./ast";
-import { rsAttrsContainSkip, rsExprAttrsContainSkip, rsIsSkipAttrPath, rsRewriteAttrs } from "./attr";
+import {
+  rsAttrsContainSkip,
+  rsExprAttrsContainSkip,
+  rsIsSkipAttrPath,
+  rsRewriteAttrs,
+  rsSkipContextUpdate,
+} from "./attr";
 import {
   CK_COMMENT,
   CK_NORMAL,
@@ -526,7 +532,19 @@ export class RsVisitor {
     return rsNLo(ast, n);
   }
 
+  /** visit_item: the item's skip names apply inside it, then are dropped. */
   visitItem(item: i32): void {
+    const f = this.f;
+    const savedMacros = f.skipMacros;
+    const savedAttrs = f.skipAttrs;
+    const ast = this.ast;
+    rsSkipContextUpdate(this.ctx(), item, rsNKind(ast, item) === N_FN ? rsNC(ast, item) : -1);
+    this.visitItemInner(item);
+    f.skipMacros = savedMacros;
+    f.skipAttrs = savedAttrs;
+  }
+
+  visitItemInner(item: i32): void {
     const ast = this.ast;
     const k = rsNKind(ast, item);
     if (k === N_USE || k === N_EXTERN_CRATE) {

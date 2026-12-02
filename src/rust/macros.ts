@@ -7,6 +7,7 @@
 // Developers): macros.rs, header.rs, parse/macros/mod.rs,
 // parse/macros/lazy_static.rs.
 
+import { rsSkipNamed } from "./attr";
 import {
   IT_MACRO_RULES,
   N_MACRO_ARGS,
@@ -297,6 +298,11 @@ const parseFailureFallback = (ctx: RsCtx, shape: RsShape, pos: i32, lo: i32, hi:
 
 /** rewrite_macro. */
 export const rsRewriteMacro = (ctx: RsCtx, mac: i32, shape: RsShape, pos: i32): string | null => {
+  // A macro the skip context names is left as written (SkipFormatting, which
+  // is not a macro rewrite failure).
+  if (ctx.f.skipMacros.length > 0 && rsSkipNamed(ctx.f.skipMacros, ctx.snip(atI32(ctx.ast.a, mac)))) {
+    return null;
+  }
   const nested = ctx.insideMacro;
   ctx.insideMacro = true;
   const wasBroken = ctx.f.broken;

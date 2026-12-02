@@ -5,7 +5,7 @@
 // Developers): formatting.rs, lib.rs.
 
 import { RsAst } from "./ast";
-import { rsAttrsContainSkip } from "./attr";
+import { rsAttrsContainSkip, rsSkipContextUpdate } from "./attr";
 import { rsCharClasses, rsIndentNextLine, rsKindIsComment, rsKindIsString, rsLineClasses, rsSliceStr } from "./comment";
 import { RsCtx, RsFile, RsRanges } from "./context";
 import { RsTokens, rsLex, rsZeroU8s } from "./lexer";
@@ -58,6 +58,7 @@ export const rsFormatSource = (src: u8[], n: i32, text: string, cfg: RsConfig, i
     r.text = text;
     return r;
   }
+  rsSkipContextUpdate(new RsCtx(f), root, -1);
   const v = new RsVisitor(f);
   v.isMacroDef = isMacroDef;
   v.lastPos = 0;
