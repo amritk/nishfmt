@@ -115,7 +115,8 @@ case $lang in
   cs) refname=csharpier refver="csharpier $(first "$CSHARPIER" --version)" ;;
 esac
 files=$(find "$src" -type f | wc -l)
-mb=$(du -sm "$src" | cut -f1)
+# The files' own size (du counts whole disk blocks), in MB of 10^6 bytes.
+mb=$(find "$src" -type f -print0 | xargs -0 cat | wc -c | awk '{printf "%.0f", $1 / 1000000}')
 n4=$(stats < "$w/n4") n1=$(stats < "$w/n1")
 printf '\n%s: %s files, %s MB\n' "$corpus" "$files" "$mb"
 printf '  machine  %s, %s cores, %s\n' "$cpu" "$nproc_" "$(uname -m)"
