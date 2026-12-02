@@ -6,10 +6,12 @@
 #   pass     rustfmt leaves the file as it is
 #   change   rustfmt would change it: in skipped.txt when nishfmt left the file
 #            as found (raw/), in formatted.txt when nishfmt formatted it
-#   reject   rustfmt rejects the file: in formatted-rejected.txt when rustfmt
-#            also rejects the source as found (failed.txt) and nishfmt
-#            changed it anyway, which is a nishfmt bug
+#   reject   rustfmt rejects the file
 #   timeout  rustfmt ran past 60 seconds
+#
+# and lists in formatted-rejected.txt every file whose source rustfmt rejects
+# (failed.txt) that nishfmt changed anyway, whatever rustfmt makes of the
+# result: nishfmt must leave those as they are.
 #
 #   verify-rust.sh
 #
@@ -36,11 +38,13 @@ mkdir -p "$v"
 same_as_raw() { cmp -s "$w/out/$1" "$d/raw/$1"; }
 : > "$v/skipped.txt"; : > "$v/formatted.txt"; : > "$v/formatted-rejected.txt"
 while read -r kind f; do
-  case $kind in
-    change) if same_as_raw "$f"; then echo "$f" >> "$v/skipped.txt"; else echo "$f" >> "$v/formatted.txt"; fi ;;
-    reject) if ! same_as_raw "$f" && grep -qxF "$f" "$d/failed.txt"; then echo "$f" >> "$v/formatted-rejected.txt"; fi ;;
-  esac
+  if [ "$kind" = change ]; then
+    if same_as_raw "$f"; then echo "$f" >> "$v/skipped.txt"; else echo "$f" >> "$v/formatted.txt"; fi
+  fi
 done < "$v/results.txt"
+while read -r f; do
+  [ -f "$w/out/$f" ] && ! same_as_raw "$f" && echo "$f" >> "$v/formatted-rejected.txt"
+done < "$d/failed.txt"
 for k in pass change reject timeout; do
   printf '%-8s %d\n' "$k" "$(grep -c "^$k " "$v/results.txt")"
 done

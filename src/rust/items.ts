@@ -15,6 +15,7 @@ import {
   IT_DEFAULT,
   IT_MUT,
   IT_NEGATIVE,
+  IT_REUSE,
   IT_SAFE,
   IT_UNSAFE,
   LOCAL_SUPER,
@@ -1941,7 +1942,10 @@ export const rsFormatImpl = (ctx: RsCtx, item: i32, bi: i32, al: i32): string | 
   const g = rsNA(ast, item);
   const w = rsNA(ast, g);
   const selfTy = rsNC(ast, item);
-  const ni = rsNLn(ast, item);
+  // `reuse impl Trait for S ...`: rustc gives the impl one item, a glob
+  // delegation whose span starts at `reuse`, before the impl's `{`.
+  const reuse = (rsNFl(ast, item) & IT_REUSE) !== 0;
+  const ni = reuse ? 1 : rsNLn(ast, item);
   const lo = rsNLo(ast, item);
   const hi = rsNHi(ast, item);
   const refAndType = formatImplRefAndType(ctx, item, bi, al);
@@ -2028,6 +2032,14 @@ export const rsFormatImpl = (ctx: RsCtx, item: i32, bi: i32, al: i32): string | 
     return null;
   }
   const openPos2 = add32(op2, 1);
+  if (reuse) {
+    // visit_impl_items reaches that item, and format_missing_indent panics
+    // on the inverted span from the `{` back to `reuse`: a rustfmt panic,
+    // which format_snippet catches (a macro body) and a file does not.
+    ctx.f.broken = true;
+    ctx.f.why = "reuse impl with a block";
+    return null;
+  }
   if (ni > 0 || rsContainsComment(rsCut(sn2, openPos2, toI32(sn2.length)))) {
     const sub = new RsVisitor(ctx.f);
     sub.bi = add32(bi, cfg.tabSpaces);

@@ -17,6 +17,7 @@ import {
   N_ATTR,
   N_BLOCK,
   N_CONST,
+  N_DELEGATION,
   N_ENUM,
   N_EXTERN_CRATE,
   N_EX_BREAK,
@@ -581,6 +582,9 @@ export class RsVisitor {
     } else if (k === N_MACRO_DEF) {
       const rw = rsRewriteMacroDef(this.ctx(), this.shape(), this.bi, this.al, item);
       this.pushRewrite(lo, hi, rw);
+    } else if (k === N_DELEGATION) {
+      // rustfmt 1.10 leaves delegation items as written (a TODO in visit_item).
+      this.pushRewrite(lo, hi, null);
     } else {
       this.f.unsupported = true;
     }
@@ -626,6 +630,9 @@ export class RsVisitor {
       rsVisitTypeAlias(this, item, this.assocKind);
     } else if (k === N_MAC_ITEM) {
       this.visitMac(rsNA(ast, item), true, item);
+    } else if (k === N_DELEGATION) {
+      // As in visit_item: kept as written.
+      this.pushRewrite(rsNLo(ast, item), rsNHi(ast, item), null);
     } else {
       this.f.unsupported = true;
     }

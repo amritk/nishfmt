@@ -104,7 +104,12 @@ Behaviors of rustfmt 1.10.0 that look like bugs, which the port keeps
   body's inner attributes in its `attrs`: they are printed before the fn,
   and with no outer attribute the item is pushed from the inner one, so the
   fn's header goes out twice (`binary_quirks_foreign_fn_body`; the output
-  does not parse, so the case's `.expected` is skipped, not reformatted).
+  does not parse, so the case's `.expected` is skipped, not reformatted);
+- a closure body that `rewrite_closure_with_block` wraps (a loop, say) is
+  visited with `body.attrs` as the synthetic block's inner attributes, and
+  in rustc a block-like expression's attrs hold its block's inner ones: the
+  attribute is pushed, and the loop then asks for an inverted span, a panic
+  (#6209; `closures.ts`, `skip_closure_loop_inner_attr*`).
 
 ## rustfmt 1.10.0
 
@@ -138,8 +143,8 @@ Not ported, and why:
 - The long-return-type fix (#6835) is style edition 2027 only. (#6840, a
   commented single fn parameter, is in the style edition 2024 path of
   `rewrite_fn_base`, ported below.)
-- Unstable syntax: field representing types, `impl` restrictions, fn
-  delegation, pattern types, direct const args,
+- Unstable syntax: field representing types, `impl` restrictions,
+  pattern types, direct const args,
   `cfg_select!` (formatted on nightly only). Such files stay skipped. Try
   blocks are formatted: the `expr.rs` try-block arms are the same in 1.9.0
   and 1.10.0, so the forms the parser takes need no change.
@@ -252,6 +257,41 @@ holds the forms beside the new rejections that rustc takes. It failed on two
 intermediate heads: one that read a variant name with `parse_ident` (a `_`
 variant, which corpus2's rust-analyzer files have, was skipped) and one that
 rejected every reserved word after `.` (`.use`, `.yield`).
+
+## Fn delegation
+
+rustfmt 1.10.0 does not format `reuse` items: `visit_item` and
+`visit_assoc_item` push their span as written (a TODO). The parser takes
+them as rustc 1.99.1 does (`is_reuse_item`, `parse_path_like_delegation`,
+`parse_impl_delegation`: `parser.ts` `isReuseItem`, `parseDelegation`,
+`parseImpl`), with its rejections: `reuse impl` of an inherent impl, or in
+a trait, impl or extern block; any delegation in an extern block; an inner
+attribute in a delegation body (`parse_block`); a reserved word as a
+rename; three qualifiers before `impl` (check_impl_frontmatter looks two
+tokens ahead). `reuse` is a contextual keyword (`KW_REUSE`), and `parse_qpath`
+stops before `::{` and `::*`.
+
+`reuse impl Trait for S ...` is an impl with one item, a glob delegation
+whose span starts at `reuse`. `format_impl` fails when the item's text has
+no `{` (`reuse impl Trait for S;` is kept as written); with one it visits
+that item and panics on the inverted span back to `reuse` (`broken`, which
+`format_snippet` and `rewrite_macro` catch).
+
+Cases: `delegation`; skip cases for the rejections and the panic. The skip
+cases pass on the base binary, which took no `reuse`: they guard the new
+acceptance, each failing under a one-line mutation that was run: dropping
+the inherent-impl check (`skip_delegation_inherent_impl`), the body's
+inner attribute check (`skip_delegation_inner_attr`), looking three tokens
+ahead (`skip_delegation_impl_three_quals`), taking any identifier as a
+rename (`skip_delegation_rename_reserved`), and not flagging the impl as a
+reuse impl in `rsFormatImpl`, which then wrote `impl Trait for S {}`
+(`skip_delegation_impl_block`). The delegation forms in an extern block and
+an impl were left without cases: a second check (the formatter takes no
+such item there) rejects them too, so no one-line change shows them.
+
+Trait aliases now take rustc's rejections: `auto`, `unsafe`, and any `:`
+before the `=`, with bounds or none (`skip_trait_alias_*`; the base binary
+formatted them, dropping `auto` and `unsafe`).
 
 ## Edition 2024
 
@@ -381,6 +421,12 @@ byte.
 - **is_macro_def** reaches only the top-level visitor of a macro body and the
   contexts it makes; visitors made for nested blocks start with it off, so
   `return` gets its `;` there (rustfmt does the same).
+- **Panics.** Where rustfmt panics the port sets `broken`. A file that
+  breaks is skipped, but `format_snippet` (macro_rules bodies) and
+  `rewrite_macro` run under `catch_unwind`: there a panic fails only the
+  snippet or the macro call, which is kept as written (`macros.ts`
+  `rsRewriteMacro`; guard case `closure_panic_in_macro`, which a file skip
+  fails, as it did under a mutation that dropped the catch).
 - **skipped_range** is kept per visitor (source line of the start, *output*
   line count of the visitor's buffer for the end, as rustfmt computes it),
   merged from block visitors only, and is consulted by macro-body indentation

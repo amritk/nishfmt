@@ -23,6 +23,7 @@ import {
   KW_DO,
   KW_DYN,
   KW_RESERVED_LT,
+  KW_REUSE,
   KW_STATIC_LT,
   KW_TYPEOF,
   KW_ELSE,
@@ -167,6 +168,7 @@ import {
   IT_MACRO_RULES,
   IT_MUT,
   IT_NEGATIVE,
+  IT_REUSE,
   IT_SAFE,
   IT_SEMI,
   IT_UNSAFE,
@@ -181,6 +183,7 @@ import {
   N_CONST,
   N_CONSTRAINT,
   N_CRATE,
+  N_DELEGATION,
   N_ENUM,
   N_EXFIELD,
   N_EXTERN_CRATE,
@@ -1158,6 +1161,10 @@ export class RsParser {
         this.bump();
         const tr = this.parseTrait(lo);
         if (tr >= 0) {
+          // TraitAliasCannotBeUnsafe
+          if (atI32(this.ast.kind, tr) === N_TRAIT_ALIAS) {
+            return this.fail();
+          }
           rsPrOr(this.ast.fl, tr, IT_UNSAFE);
         }
         return tr;
@@ -1222,6 +1229,26 @@ export class RsParser {
     }
     if (kk === KW_TRAIT || (kk === KW_AUTO && this.laKw(1) === KW_TRAIT)) {
       return this.parseTrait(lo);
+    }
+    // is_reuse_item, before `mod` as in parse_item_kind.
+    const reuse = this.isReuseItem();
+    if (reuse === 1) {
+      return this.parseDelegation(lo);
+    }
+    if (reuse === 2) {
+      this.bump(); // reuse
+      // parse_item_impl: `const`, then `unsafe`, then `impl`.
+      let q = IT_REUSE | (def ? IT_DEFAULT : 0);
+      if (this.eatKw(KW_CONST)) {
+        q = q | IT_CONST;
+      }
+      if (this.eatKw(KW_UNSAFE)) {
+        q = q | IT_UNSAFE;
+      }
+      if (!this.isKw(KW_IMPL)) {
+        return this.fail();
+      }
+      return this.parseImpl(lo, q);
     }
     if (kk === KW_MOD) {
       return this.parseMod(lo);
@@ -1462,6 +1489,15 @@ export class RsParser {
           this.failed = true;
           return;
         }
+        this.failed = true;
+        return;
+      }
+      // An extern block takes no delegation (error_bad_item_kind), and a
+      // trait or impl no `reuse impl` (ImplReuseInherentImpl's sibling:
+      // "implementation is not supported in `trait`s or `impl`s").
+      const ik = atI32(this.ast.kind, it);
+      const reuseImpl = ik === N_IMPL && (atI32(this.ast.fl, it) & IT_REUSE) !== 0;
+      if ((mode === 2 && (ik === N_DELEGATION || reuseImpl)) || (mode === 1 && reuseImpl)) {
         this.failed = true;
         return;
       }
@@ -2244,12 +2280,18 @@ export class RsParser {
     rsPrPut(this.ast.d, n, this.itemIdent());
     const g = this.parseGenerics();
     rsPrPut(this.ast.a, n, g);
-    if (this.eat(T_COLON)) {
+    const hadColon = this.eat(T_COLON);
+    if (hadColon) {
       const gv36 = this.parseBounds(true);
       rsPrPut(this.ast.b, n, gv36);
     }
     if (this.eat(T_EQ)) {
-      // A trait alias.
+      // A trait alias: no `:` before the `=`, bounds or not
+      // (BoundsNotAllowedOnTraitAliases), and no `auto` (TraitAliasCannotBeAuto);
+      // the caller rejects `unsafe` (TraitAliasCannotBeUnsafe).
+      if (hadColon || (atI32(this.ast.fl, n) & IT_AUTO) !== 0) {
+        return this.fail();
+      }
       rsPrPut(this.ast.kind, n, N_TRAIT_ALIAS);
       const gv37 = this.parseBounds(true);
       rsPrPut(this.ast.b, n, gv37);
@@ -2332,12 +2374,121 @@ export class RsParser {
       rsPrPut(this.ast.c, n, ty1);
     }
     this.parseWhereInto(g);
+    if ((quals & IT_REUSE) !== 0) {
+      // parse_impl_delegation: only a trait impl (ImplReuseInherentImpl),
+      // then parse_delegation_body: a block or `;`.
+      if (atI32(this.ast.b, n) < 0) {
+        return this.fail();
+      }
+      if (this.is(T_LBRACE)) {
+        const body = this.parseBlock(this.lo(), 0);
+        rsPrPut(this.ast.d, n, body);
+        // parse_block: an inner attribute is not permitted in this context.
+        if (!this.failed && this.lastBlockInner > 0) {
+          return this.fail();
+        }
+      } else if (!this.expect(T_SEMI)) {
+        return -1;
+      }
+      return this.fin(n);
+    }
     if (!this.is(T_LBRACE)) {
       return this.fail();
     }
     rsPrPut(this.ast.x, n, this.p);
     this.bump();
     this.parseItemListBody(n, 1);
+    return this.fin(n);
+  }
+
+  /**
+   * is_reuse_item: 1 for `reuse` before a path (not `::path`, which stays a
+   * macro-call path), 2 for `reuse` before check_impl_frontmatter(1) (at most
+   * two `const`/`unsafe`, then `impl`), else 0.
+   */
+  isReuseItem(): i32 {
+    if (this.kw() !== KW_REUSE) {
+      return 0;
+    }
+    const k1 = this.la(1);
+    const w1 = this.laKw(1);
+    if (
+      k1 === T_LT ||
+      k1 === T_SHL ||
+      (k1 === T_IDENT &&
+        (!rsIsReserved(w1) || w1 === KW_SELF || w1 === KW_SELF_TY || w1 === KW_SUPER || w1 === KW_CRATE))
+    ) {
+      return 1;
+    }
+    for (let i = 1; i <= 2; i++) {
+      const w = this.laKw(i);
+      if (w === KW_IMPL) {
+        return 2;
+      }
+      if (w !== KW_CONST && w !== KW_UNSAFE) {
+        return 0;
+      }
+    }
+    return 0;
+  }
+
+  /** parse_path_like_delegation, at `reuse`. */
+  parseDelegation(lo: i32): i32 {
+    const n = this.nd(N_DELEGATION, lo);
+    this.bump(); // reuse
+    if (this.isLt()) {
+      const q = this.parseQPath(PS_EXPR);
+      rsPrPut(this.ast.a, n, q);
+      rsPrPut(this.ast.b, n, this.qpPath);
+    } else {
+      const pa = this.parsePath(PS_EXPR);
+      rsPrPut(this.ast.b, n, pa);
+    }
+    if (this.failed) {
+      return -1;
+    }
+    if (this.eat(T_COLONCOLON)) {
+      // `::*`, or `::{suffix [as name], ..}` (parse_path_segment_ident, parse_ident).
+      if (!this.eat(T_STAR)) {
+        if (!this.expect(T_LBRACE)) {
+          return -1;
+        }
+        while (!this.failed && !this.is(T_RBRACE)) {
+          if (!this.isPathSegIdent()) {
+            return this.fail();
+          }
+          this.bump();
+          if (this.eatKw(KW_AS)) {
+            if (!this.isIdent()) {
+              return this.fail();
+            }
+            this.bump();
+          }
+          if (!this.eat(T_COMMA)) {
+            break;
+          }
+        }
+        if (!this.expect(T_RBRACE)) {
+          return -1;
+        }
+      }
+    } else if (this.eatKw(KW_AS)) {
+      if (!this.isIdent()) {
+        return this.fail();
+      }
+      this.bump();
+    }
+    // parse_delegation_body
+    if (this.is(T_LBRACE)) {
+      const body = this.parseBlock(this.lo(), 0);
+      rsPrPut(this.ast.c, n, body);
+      // parse_block: an inner attribute is not permitted in this context.
+      if (!this.failed && this.lastBlockInner > 0) {
+        return this.fail();
+      }
+    } else if (!this.expect(T_SEMI)) {
+      return -1;
+    }
     return this.fin(n);
   }
 
@@ -2720,6 +2871,14 @@ export class RsParser {
     }
     rsPrPut(this.ast.x, q, pos);
     this.fin(q);
+    // parse_qpath: before an import coupler (`::{` or `::*`, delegation's
+    // list and glob) neither the `::` nor a segment is read.
+    if (this.is(T_COLONCOLON) && (this.la(1) === T_LBRACE || this.la(1) === T_STAR)) {
+      this.endList(pa, mark);
+      this.fin(pa);
+      this.qpPath = pa;
+      return q;
+    }
     if (!this.expect(T_COLONCOLON)) {
       return -1;
     }
@@ -4818,6 +4977,9 @@ export class RsParser {
   isItemStartForStmt(): boolean {
     const k = this.kw();
     if (k === KW_PUB) {
+      return true;
+    }
+    if (this.isReuseItem() !== 0) {
       return true;
     }
     if (k === KW_USE) {

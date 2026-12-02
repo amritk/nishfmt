@@ -299,8 +299,16 @@ const parseFailureFallback = (ctx: RsCtx, shape: RsShape, pos: i32, lo: i32, hi:
 export const rsRewriteMacro = (ctx: RsCtx, mac: i32, shape: RsShape, pos: i32): string | null => {
   const nested = ctx.insideMacro;
   ctx.insideMacro = true;
-  const r = rewriteMacroInner(ctx, mac, shape, pos, nested);
+  const wasBroken = ctx.f.broken;
+  let r = rewriteMacroInner(ctx, mac, shape, pos, nested);
   ctx.insideMacro = nested;
+  // rewrite_macro runs under catch_unwind: a rustfmt panic inside the call
+  // (`broken`) is a macro failure, not the file's.
+  if (!wasBroken && ctx.f.broken) {
+    ctx.f.broken = false;
+    ctx.f.why = "";
+    r = null;
+  }
   if (r === null) {
     ctx.macroRewriteFailure = true;
   }

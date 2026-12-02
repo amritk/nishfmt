@@ -152,6 +152,8 @@ export const KW_GEN: i32 = 68;
 // A lifetime named by a reserved word other than `_` and `static` ('fn):
 // expect_lifetime rejects it, and eat_label rejects it and the two others.
 export const KW_RESERVED_LT: i32 = 69;
+// `reuse`, a contextual keyword (fn delegation).
+export const KW_REUSE: i32 = 70;
 
 /** Whether keyword id `k` is a strict or reserved keyword (never a plain identifier). */
 export const rsIsReserved = (k: i32): boolean => k > 0 && k < 60;
@@ -433,6 +435,7 @@ export const rsKeywordOf = (src: u8[], a: i32, b: i32): i32 => {
     if (rsEq(src, a, b, "ref")) return KW_REF;
     if (rsEq(src, a, b, "return")) return KW_RETURN;
     if (rsEq(src, a, b, "raw")) return KW_RAW;
+    if (rsEq(src, a, b, "reuse")) return KW_REUSE;
     return 0;
   }
   if (c0 === 115) {

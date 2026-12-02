@@ -165,6 +165,9 @@ export const N_META: i32 = 160; // a: path, b: list args node or -1 (list: inner
 export const N_META_LIT: i32 = 161; // d: literal token
 export const N_MACRO_KW: i32 = 162; // d: keyword token (a macro argument)
 export const N_MACRO_ARGS: i32 = 163; // list: parsed macro args; x: delimiter style; fl: MA_*
+// `reuse path;`, `reuse path::{a, b} {..}`, `reuse path::*;` (fn delegation, kept as written):
+// a: N_QSELF or -1, b: N_PATH, c: body block or -1, e: vis
+export const N_DELEGATION: i32 = 164;
 
 // ---- Flags
 export const AT_INNER: i32 = 1;
@@ -195,6 +198,8 @@ export const IT_MUT: i32 = 64;
 export const IT_SAFE: i32 = 128;
 export const IT_MACRO_RULES: i32 = 256;
 export const IT_SEMI: i32 = 512;
+// `reuse impl Trait for S ...`: an N_IMPL with no items and d: its body block or -1.
+export const IT_REUSE: i32 = 1024;
 
 export const UT_SIMPLE: i32 = 1;
 export const UT_NESTED: i32 = 2;
@@ -453,4 +458,4 @@ export class RsAst {
 export const rsIsExprKind = (k: i32): boolean => k >= 100 && k < 140;
 export const rsIsTyKind = (k: i32): boolean => k >= 50 && k < 70;
 export const rsIsPatKind = (k: i32): boolean => k >= 80 && k < 97;
-export const rsIsItemKind = (k: i32): boolean => k >= 10 && k <= 25;
+export const rsIsItemKind = (k: i32): boolean => (k >= 10 && k <= 25) || k === N_DELEGATION;
