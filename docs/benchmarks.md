@@ -272,21 +272,23 @@ bash bench/corpus/verify-rust.sh
 file through stdin: what passes, what rustfmt would still change (split into
 files nishfmt skipped and files it formatted), and any file rustfmt rejects
 that nishfmt changed although rustfmt rejects its source too, which must be
-none. On 2026-12-02, at 81619cd: 37,879 pass; 189 that nishfmt skips and
-rustfmt formats (unstable syntax the parser does not take yet); 37 that
-nishfmt formatted, 36 of them identical to rustfmt's own output, which
-rustfmt then changes again (it is not idempotent on them); none rejected.
+none. On 2026-12-02, at 7926cf8, nishfmt's output is identical to rustfmt's
+on all 38,126 files rustfmt formats, and nishfmt skips none of them but
+the nested closures file (rustfmt does not finish it either). Of those,
+38,065 pass; 36 rustfmt would change again (it is not idempotent on them);
+and on 25 rustfmt rejects its own output (its formatting breaks them, as in
+`tests/pretty/where-clauses.rs`), which nishfmt reproduces byte for byte. No file rustfmt rejects was changed.
 
 To time it, leave out the 11 files rustfmt hangs on (the one above, and the
 10 under `src/tools/rustfmt/tests/{source,target}/cfg_select/`, which hang
 only when rustfmt is given their paths) from a copy of `raw/` under another
-`$CORPUS`, and run `time.sh` on it. On a 4-core container (Intel Xeon, 2.1
-GHz), 39,998 files:
+`$CORPUS`, and run `time.sh` on it. On a 4-core container (Intel Xeon, 2.3
+GHz, x86_64), 39,998 files, at 7926cf8:
 
 | | 4 cores | 1 core |
 | --- | ---: | ---: |
-| nishfmt, median of 5 | 3.44 s (3.31-3.62) | 12.14 s (11.25-12.43) |
-| rustfmt 1.10.0, 100 files a process, one run | 19.77 s | 85.40 s |
+| nishfmt, median of 5 | 2.75 s (2.64-2.85) | 9.76 s (9.17-10.45) |
+| rustfmt 1.10.0, 100 files a process, one run | 15.75 s | 64.42 s |
 
 nishfmt goes past 3 GB of memory on the nested closures file before it
 gives up on it (its worker dies and the file is skipped), so leave that
