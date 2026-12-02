@@ -170,6 +170,8 @@ export const N_MACRO_ARGS: i32 = 163; // list: parsed macro args; x: delimiter s
 // `reuse path;`, `reuse path::{a, b} {..}`, `reuse path::*;` (fn delegation, kept as written):
 // a: N_QSELF or -1, b: N_PATH, c: body block or -1, e: vis
 export const N_DELEGATION: i32 = 164;
+// `const { .. }` as a module item (ItemKind::ConstBlock): a: block, x: `const` token, e: vis (dropped by rustfmt)
+export const N_CONST_BLOCK_ITEM: i32 = 165;
 
 // ---- Flags
 export const AT_INNER: i32 = 1;
@@ -237,14 +239,18 @@ export const PA_SELF_REF: i32 = 2; // &self / &mut self / &'a self
 export const PA_SELF_EXPLICIT: i32 = 4; // self: Ty
 export const PA_MUT: i32 = 8; // the self is `mut`
 export const PA_REF_MUT: i32 = 16; // &mut self
+export const PA_SELF_PIN: i32 = 32; // &pin const self / &pin mut self (with PA_REF_MUT)
 
 export const MUT: i32 = 1;
 export const ADDR_RAW: i32 = 2;
+// `&pin const` / `&pin mut` (BorrowKind::Pin, PatKind::Ref with Pinnedness::Pinned).
+export const ADDR_PIN: i32 = 4;
 export const PTR_CONST: i32 = 4;
 
 export const BM_REF: i32 = 1;
 export const BM_MUT: i32 = 2;
 export const BM_REF_MUT: i32 = 4; // ref mut
+export const BM_PIN: i32 = 8; // ref pin const / ref pin mut (with BM_REF_MUT)
 
 export const PS_REST: i32 = 1;
 export const SHORTHAND: i32 = 1;
@@ -277,6 +283,8 @@ export const MS_BRACES: i32 = 2;
 export const MS_NOBRACES: i32 = 4;
 
 export const TY_DYN: i32 = 1;
+// `&pin const T` / `&pin mut T` (TyKind::PinnedRef), on N_TY_REF beside MUT.
+export const TY_PIN: i32 = 2;
 // N_LOCAL fl: `super let`.
 export const LOCAL_SUPER: i32 = 1;
 export const PATH_GLOBAL: i32 = 1;
@@ -462,4 +470,4 @@ export class RsAst {
 export const rsIsExprKind = (k: i32): boolean => (k >= 100 && k < 140) || k === N_EX_MOVE;
 export const rsIsTyKind = (k: i32): boolean => k >= 50 && k < 70;
 export const rsIsPatKind = (k: i32): boolean => k >= 80 && k < 97;
-export const rsIsItemKind = (k: i32): boolean => (k >= 10 && k <= 25) || k === N_DELEGATION;
+export const rsIsItemKind = (k: i32): boolean => (k >= 10 && k <= 25) || k === N_DELEGATION || k === N_CONST_BLOCK_ITEM;

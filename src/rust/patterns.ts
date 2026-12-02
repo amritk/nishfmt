@@ -4,7 +4,9 @@
 // Developers): patterns.rs.
 
 import {
+  ADDR_PIN,
   BM_MUT,
+  BM_PIN,
   BM_REF,
   BM_REF_MUT,
   MUT,
@@ -147,7 +149,10 @@ export const rsRewritePat = (ctx: RsCtx, p: i32, shape: RsShape): string | null 
     return rsRewriteRange(ctx, shape, atI32(ast.a, p), atI32(ast.b, p), delim);
   }
   if (k === N_PAT_REF) {
-    const prefix = (atI32(ast.fl, p) & MUT) !== 0 ? "&mut " : "&";
+    // format_pinnedness_and_mutability: `&pin mut `, `&pin const `, `&mut `, `&`.
+    const pf = atI32(ast.fl, p);
+    const prefix =
+      (pf & ADDR_PIN) !== 0 ? ((pf & MUT) !== 0 ? "&pin mut " : "&pin const ") : (pf & MUT) !== 0 ? "&mut " : "&";
     return rsRewriteUnaryPrefix(ctx, prefix, atI32(ast.a, p), shape);
   }
   if (k === N_PAT_BOX) {
@@ -207,26 +212,29 @@ export const rsRewritePat = (ctx: RsCtx, p: i32, shape: RsShape): string | null 
   return null;
 };
 
+/** PatKind::Ident: `mut`, `ref`, `pin`, `mut`/`const`, the ident, `@ pat`, each joined with the comments between. */
 const rewriteIdentPat = (ctx: RsCtx, p: i32, shape: RsShape): string | null => {
   const ast = ctx.ast;
   const lo = atI32(ast.lo, p);
   const hi = atI32(ast.hi, p);
   const f = atI32(ast.fl, p);
+  const isRef = (f & (BM_REF | BM_REF_MUT)) !== 0;
+  const pinned = isRef && (f & BM_PIN) !== 0;
   const mutPrefix = (f & BM_MUT) !== 0 ? "mut" : "";
-  const refKw = (f & (BM_REF | BM_REF_MUT)) !== 0 ? "ref" : "";
-  const mutInfix = (f & BM_REF_MUT) !== 0 ? "mut" : "";
+  const refKw = isRef ? "ref" : "";
+  // format_pinnedness_and_mutability, trimmed.
+  const pinInfix = pinned ? "pin" : "";
+  const mutInfix = !isRef ? "" : (f & BM_REF_MUT) !== 0 ? "mut" : pinned ? "const" : "";
   const ident = atI32(ast.d, p);
   const idStr = rsIdentStr(ctx, ident);
   const sub = atI32(ast.a, p);
   let subPat = "";
   if (sub >= 0) {
-    const width = sub32(
-      shape.width,
-      add32(
-        add32(add32(add32(toI32(mutPrefix.length), toI32(refKw.length)), toI32(mutInfix.length)), toI32(idStr.length)),
-        2,
-      ),
+    const used = add32(
+      add32(add32(add32(toI32(mutPrefix.length), toI32(refKw.length)), toI32(pinInfix.length)), toI32(mutInfix.length)),
+      add32(toI32(idStr.length), 2),
     );
+    const width = sub32(shape.width, used);
     if (width < 0) {
       return null;
     }
@@ -241,11 +249,18 @@ const rewriteIdentPat = (ctx: RsCtx, p: i32, shape: RsShape): string | null => {
     }
     subPat = r;
   }
+  // combine prefix and ref
   let firstLo = lo;
   let first = "";
   if (mutPrefix.length !== 0 && refKw.length !== 0) {
-    ctx.unsupported("mut ref binding");
-    return null;
+    const l = ctx.spanAfter(lo, hi, "mut");
+    const h = ctx.spanBefore(lo, hi, "ref");
+    firstLo = ctx.spanAfter(lo, hi, "ref");
+    const r = rsCombineStrsWithMissingComments(ctx, mutPrefix, refKw, l, h, shape, true);
+    if (r === null) {
+      return null;
+    }
+    first = r;
   } else if (mutPrefix.length !== 0) {
     firstLo = ctx.spanAfter(lo, hi, "mut");
     first = mutPrefix;
@@ -253,12 +268,27 @@ const rewriteIdentPat = (ctx: RsCtx, p: i32, shape: RsShape): string | null => {
     firstLo = ctx.spanAfter(lo, hi, "ref");
     first = refKw;
   }
-  const second = first;
-  const secondLo = first.length !== 0 ? firstLo : lo;
+  // combine that and pin
+  let secondLo = lo;
+  let second = "";
+  if (first.length !== 0 && pinInfix.length !== 0) {
+    const l = ctx.spanAfter(lo, hi, "ref");
+    const h = ctx.spanBefore(lo, hi, "pin");
+    secondLo = ctx.spanAfter(lo, hi, "pin");
+    const r = rsCombineStrsWithMissingComments(ctx, first, pinInfix, l, h, shape, true);
+    if (r === null) {
+      return null;
+    }
+    second = r;
+  } else if (first.length !== 0) {
+    secondLo = firstLo;
+    second = first;
+  }
+  // combine that and const|mut
   let thirdLo = lo;
   let third = "";
   if (second.length !== 0 && mutInfix.length !== 0) {
-    const l = ctx.spanAfter(lo, hi, "ref");
+    const l = ctx.spanAfter(lo, hi, pinInfix.length === 0 ? "ref" : "pin");
     const h = ctx.spanBefore(secondLo, hi, mutInfix);
     thirdLo = ctx.spanAfter(secondLo, hi, mutInfix);
     const r = rsCombineStrsWithMissingComments(ctx, second, mutInfix, l, h, shape, true);

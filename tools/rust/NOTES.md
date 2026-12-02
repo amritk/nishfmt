@@ -334,6 +334,27 @@ params that fail to rewrite drop the binder, as rustfmt 1.10 does
 (`unsafe_binder_type`). `builtin # wrap_binder(..)` is not parsed (the
 file is skipped); rustfmt keeps every `builtin #` expression as written.
 
+## Pin ergonomics and const blocks
+
+`pin` is a contextual keyword (`KW_PIN`) read only where
+`parse_pin_and_mut` reads it: `pin` then `mut` or `const` after `&` in a
+reference type, a borrow, a `&` pattern, a self param (`&'a pin mut self`)
+and after `ref` in a binding. `parse_pat_ident_mut` and `parse_byref` are
+ported whole (`parseBindingMode`), so `mut ref` and `mut ref mut` bindings
+parse, and `rewrite_ident_pat` (`patterns.ts`) writes the binding mode's
+three parts with the comments between them. `&pin` alone is a borrow of
+`pin`.
+
+A const block is a generic arg (`check_const_arg`: `const {` is a
+`ConstBlock` arg, written as the expression) and, where `AllowConstBlockItems`
+is Yes (a module's items), an item, `N_CONST_BLOCK_ITEM`. rustfmt pushes it
+over the item's span as `const ` plus the block, so a `pub` before it is
+lost. Rejected as rustc does: an inner attribute in the block, and `pub const
+{}` where items do not allow it (a statement). Cases: `pin_ergonomics`,
+`const_block_args_items`; guard cases `skip_const_block_item_inner_attr` and
+`skip_const_block_item_stmt_vis` (the base binary took no const block item;
+each failed under a one-line mutation that dropped the rejection).
+
 ## Edition 2024
 
 Parsing (rustc_lexer, rustc_parse at 1.99.1): `gen` is reserved, guarded
@@ -494,8 +515,8 @@ None of these occur in the two corpora.
   ported now.)
 
 - Foreign items other than fns, statics, type aliases and macro calls.
-- Match arms without a body (never-pattern arms), `mut ref` bindings,
-  where-clause equality predicates.
+- Match arms without a body (never-pattern arms), where-clause equality
+  predicates.
 - Expression, pattern and type kinds the dispatchers do not know
   (`rewrite of node kind`, `expr kind`, `pattern kind`, `type kind`).
 - `#[rustfmt::skip::macros(...)]` / `#[rustfmt::skip::attributes(...)]`

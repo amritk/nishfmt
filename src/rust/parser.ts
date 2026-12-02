@@ -23,6 +23,7 @@ import {
   KW_DEFAULT,
   KW_DO,
   KW_DYN,
+  KW_PIN,
   KW_RESERVED_LT,
   KW_REUSE,
   KW_STATIC_LT,
@@ -134,6 +135,7 @@ import {
   rsIsReserved,
 } from "./lexer";
 import {
+  ADDR_PIN,
   ADDR_RAW,
   AT_DOC,
   AT_DOC_BLOCK,
@@ -143,6 +145,7 @@ import {
   AW_YIELD,
   BLK_UNSAFE,
   BM_MUT,
+  BM_PIN,
   BM_REF,
   BM_REF_MUT,
   CL_ASYNC,
@@ -187,6 +190,7 @@ import {
   N_BOUNDS,
   N_CONST,
   N_CONSTRAINT,
+  N_CONST_BLOCK_ITEM,
   N_CRATE,
   N_DELEGATION,
   N_ENUM,
@@ -314,6 +318,7 @@ import {
   PA_MUT,
   PA_REF_MUT,
   PA_SELF_EXPLICIT,
+  PA_SELF_PIN,
   PA_SELF_REF,
   PA_SELF_VALUE,
   PS_REST,
@@ -332,6 +337,7 @@ import {
   TB_NEGATIVE,
   TB_PAREN,
   TY_DYN,
+  TY_PIN,
   UN_DEREF,
   UN_NEG,
   UN_NOT,
@@ -1188,6 +1194,24 @@ export class RsParser {
     }
     if (kk === KW_CONST) {
       const k1 = this.la(1);
+      // check_inline_const: a const block item where AllowConstBlockItems is
+      // Yes (a module's items, which allow macro items too) or DoesNotMatter
+      // (a trait, impl or extern block, which then rejects it).
+      if (k1 === T_LBRACE && (macAllowed || assoc)) {
+        if (assoc) {
+          return this.fail();
+        }
+        const cb = this.nd(N_CONST_BLOCK_ITEM, lo);
+        rsPrPut(this.ast.x, cb, this.p);
+        this.bump(); // const
+        const gvc = this.parseBlock(this.lo(), 0);
+        rsPrPut(this.ast.a, cb, gvc);
+        // parse_block: an inner attribute is not permitted in this context.
+        if (!this.failed && this.lastBlockInner > 0) {
+          return this.fail();
+        }
+        return this.fin(cb);
+      }
       if (k1 === T_LBRACE || k1 === T_OR || k1 === T_OROR || this.laKw(1) === KW_MOVE) {
         return -1; // a const block or const closure
       }
@@ -1692,10 +1716,15 @@ export class RsParser {
         s = 1;
       }
       let f = 0;
+      const w1 = this.laKwAt(s + 1);
+      const w2 = this.laKwAt(s + 2);
       if (this.isSelfAt(s + 1)) {
         f = PA_SELF_REF;
-      } else if (this.laKwAt(s + 1) === KW_MUT && this.isSelfAt(s + 2)) {
+      } else if (w1 === KW_MUT && this.isSelfAt(s + 2)) {
         f = PA_SELF_REF | PA_REF_MUT;
+      } else if (w1 === KW_PIN && (w2 === KW_MUT || w2 === KW_CONST) && this.isSelfAt(s + 3)) {
+        // is_isolated_pin_mut_self, is_isolated_pin_const_self
+        f = PA_SELF_REF | PA_SELF_PIN | (w2 === KW_MUT ? PA_REF_MUT : 0);
       } else {
         return -1;
       }
@@ -1705,7 +1734,10 @@ export class RsParser {
         rsPrPut(this.ast.d, n, this.p);
         this.bump();
       }
-      if ((f & PA_REF_MUT) !== 0) {
+      if ((f & PA_SELF_PIN) !== 0) {
+        this.bump(); // pin
+        this.bump(); // const or mut
+      } else if ((f & PA_REF_MUT) !== 0) {
         this.bump();
       }
       this.bump(); // self
@@ -2829,10 +2861,23 @@ export class RsParser {
       return true;
     }
     const kk = this.kw();
+    // check_const_arg's is_mgca_arg: `const {`.
+    if (kk === KW_CONST && this.la(1) === T_LBRACE) {
+      return true;
+    }
     return kk === KW_TRUE || kk === KW_FALSE;
   }
 
   parseConstArg(): i32 {
+    // An unbraced const arg that is a const block (expr_is_valid_const_arg).
+    if (this.isKw(KW_CONST) && this.la(1) === T_LBRACE) {
+      const clo = this.lo();
+      const cb = this.nd(N_EX_CONST_BLOCK, clo);
+      this.bump(); // const
+      const gvb = this.parseBlock(this.lo(), 0);
+      rsPrPut(this.ast.a, cb, gvb);
+      return this.fin(cb);
+    }
     if (this.is(T_LBRACE)) {
       const lo = this.lo();
       const e = this.nd(N_EX_BLOCK, lo);
@@ -3096,7 +3141,14 @@ export class RsParser {
         rsPrPut(this.ast.d, ty, this.p);
         this.bump();
       }
-      if (this.eatKw(KW_MUT)) {
+      // parse_pin_and_mut: `&pin const T`, `&pin mut T` (TyKind::PinnedRef).
+      if (this.isPinAndMut()) {
+        this.bump(); // pin
+        rsPrPut(this.ast.fl, ty, TY_PIN | (this.eatKw(KW_MUT) ? MUT : 0));
+        if ((atI32(this.ast.fl, ty) & MUT) === 0) {
+          this.bump(); // const
+        }
+      } else if (this.eatKw(KW_MUT)) {
         rsPrPut(this.ast.fl, ty, MUT);
       }
       const gv61 = this.parseTyNoPlus();
@@ -3450,7 +3502,14 @@ export class RsParser {
     if (k === T_AND || k === T_ANDAND) {
       pat = this.nd(N_PAT_REF, lo);
       this.eatAnd();
-      if (this.eatKw(KW_MUT)) {
+      // parse_pin_and_mut
+      if (this.isPinAndMut()) {
+        this.bump(); // pin
+        rsPrPut(this.ast.fl, pat, ADDR_PIN | (this.eatKw(KW_MUT) ? MUT : 0));
+        if ((atI32(this.ast.fl, pat) & MUT) === 0) {
+          this.bump(); // const
+        }
+      } else if (this.eatKw(KW_MUT)) {
         rsPrPut(this.ast.fl, pat, MUT);
       }
       const gv73 = this.parsePatRange(false);
@@ -3642,17 +3701,44 @@ export class RsParser {
     );
   }
 
-  parsePatIdent(lo: i32): i32 {
-    const pat = this.nd(N_PAT_IDENT, lo);
+  /** parse_pin_and_mut's test: `pin` before `mut` or `const`. */
+  isPinAndMut(): boolean {
+    const w = this.laKw(1);
+    return this.isKw(KW_PIN) && (w === KW_MUT || w === KW_CONST);
+  }
+
+  /**
+   * A binding's mode: `mut`? then parse_byref (`ref`, then parse_pin_and_mut:
+   * `pin mut`, `pin const`, `mut` or nothing), as parse_pat_ident_mut and a
+   * struct pattern's shorthand field read it.
+   */
+  parseBindingMode(): i32 {
     let f = 0;
-    if (this.eatKw(KW_REF)) {
-      f = BM_REF;
-      if (this.eatKw(KW_MUT)) {
-        f = BM_REF_MUT;
-      }
-    } else if (this.eatKw(KW_MUT)) {
+    if (this.eatKw(KW_MUT)) {
       f = BM_MUT;
     }
+    if (this.eatKw(KW_REF)) {
+      if (this.isPinAndMut()) {
+        this.bump(); // pin
+        f = f | BM_PIN;
+        if (this.eatKw(KW_MUT)) {
+          f = f | BM_REF_MUT;
+        } else {
+          this.bump(); // const
+          f = f | BM_REF;
+        }
+      } else if (this.eatKw(KW_MUT)) {
+        f = f | BM_REF_MUT;
+      } else {
+        f = f | BM_REF;
+      }
+    }
+    return f;
+  }
+
+  parsePatIdent(lo: i32): i32 {
+    const pat = this.nd(N_PAT_IDENT, lo);
+    const f = this.parseBindingMode();
     rsPrPut(this.ast.fl, pat, f);
     // parse_pat_ident: parse_ident.
     if (!this.isIdent()) {
@@ -3701,15 +3787,7 @@ export class RsParser {
         }
         const plo = this.lo();
         const ip = this.nd(N_PAT_IDENT, plo);
-        let bf = 0;
-        if (this.eatKw(KW_REF)) {
-          bf = BM_REF;
-          if (this.eatKw(KW_MUT)) {
-            bf = BM_REF_MUT;
-          }
-        } else if (this.eatKw(KW_MUT)) {
-          bf = BM_MUT;
-        }
+        const bf = this.parseBindingMode();
         rsPrPut(this.ast.fl, ip, bf);
         const id = this.itemIdent();
         rsPrPut(this.ast.d, ip, id);
@@ -4035,6 +4113,15 @@ export class RsParser {
       if (this.isKw(KW_RAW) && (this.laKw(1) === KW_CONST || this.laKw(1) === KW_MUT)) {
         this.bump();
         f = ADDR_RAW;
+        if (this.eatKw(KW_MUT)) {
+          f = f | MUT;
+        } else {
+          this.bump();
+        }
+      } else if (this.isPinAndMut()) {
+        // parse_borrow_modifiers: `pin const` / `pin mut` (BorrowKind::Pin).
+        this.bump();
+        f = ADDR_PIN;
         if (this.eatKw(KW_MUT)) {
           f = f | MUT;
         } else {

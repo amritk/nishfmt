@@ -6,6 +6,7 @@
 import { rsRewriteTraitAliasBounds } from "./items";
 import { rsRewriteBounds } from "./types";
 import {
+  ADDR_PIN,
   ADDR_RAW,
   AT_INNER,
   BLK_UNSAFE,
@@ -348,6 +349,8 @@ export const rsFormatExpr = (ctx: RsCtx, e: i32, exprType: i32, shape0: RsShape)
     let op = "&";
     if ((f & ADDR_RAW) !== 0) {
       op = (f & MUT) !== 0 ? "&raw mut " : "&raw const ";
+    } else if ((f & ADDR_PIN) !== 0) {
+      op = (f & MUT) !== 0 ? "&pin mut " : "&pin const ";
     } else if ((f & MUT) !== 0) {
       op = "&mut ";
     }

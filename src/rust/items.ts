@@ -33,6 +33,7 @@ import {
   PA_MUT,
   PA_REF_MUT,
   PA_SELF_EXPLICIT,
+  PA_SELF_PIN,
   PA_SELF_REF,
   PA_SELF_VALUE,
   RsAst,
@@ -848,7 +849,12 @@ export const rsRewriteParam = (ctx: RsCtx, p: i32, shape: RsShape): string | nul
     let selfStr = "";
     if ((f & PA_SELF_REF) !== 0) {
       const lt = rsND(ast, p) >= 0 ? rsRewriteLifetimeTok(ctx, rsND(ast, p)) + " " : "";
-      selfStr = "&" + lt + ((f & PA_REF_MUT) !== 0 ? "mut " : "") + "self";
+      if ((f & PA_SELF_PIN) !== 0) {
+        // SelfKind::Pinned: `&{lt}pin {mut|const} self`.
+        selfStr = "&" + lt + "pin " + ((f & PA_REF_MUT) !== 0 ? "mut" : "const") + " self";
+      } else {
+        selfStr = "&" + lt + ((f & PA_REF_MUT) !== 0 ? "mut " : "") + "self";
+      }
     } else if ((f & PA_SELF_EXPLICIT) !== 0) {
       const ts = rsRewriteTy(ctx, rsNB(ast, p), rsShapeLegacy(cfg.maxWidth, 0, 0));
       if (ts === null) {

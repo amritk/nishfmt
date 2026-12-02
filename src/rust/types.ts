@@ -47,6 +47,7 @@ import {
   TB_MAYBE_CONST,
   TB_NEGATIVE,
   TY_DYN,
+  TY_PIN,
   rsIsExprKind,
 } from "./ast";
 import { rsRewriteNodeAttrs } from "./attr";
@@ -893,6 +894,13 @@ const rewriteRefTy = (ctx: RsCtx, ty: i32, shape: RsShape): string | null => {
     }
     result = result + " ";
     cmntLo = atI32(ctx.f.t.hi, lt);
+  }
+  // TyKind::PinnedRef: `pin `, and `const ` when not `mut`.
+  if ((atI32(ast.fl, ty) & TY_PIN) !== 0) {
+    result = result + "pin ";
+    if (!isMut) {
+      result = result + "const ";
+    }
   }
   if (isMut) {
     const mutHi = ctx.spanAfter(atI32(ast.lo, ty), atI32(ast.hi, ty), "mut");

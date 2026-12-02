@@ -157,6 +157,8 @@ export const KW_REUSE: i32 = 70;
 // `yeet` (in `do yeet`) and `bikeshed` (in `try bikeshed Ty {}`), contextual.
 export const KW_YEET: i32 = 71;
 export const KW_BIKESHED: i32 = 72;
+// `pin` before `mut` or `const` (parse_pin_and_mut), contextual.
+export const KW_PIN: i32 = 73;
 
 /** Whether keyword id `k` is a strict or reserved keyword (never a plain identifier). */
 export const rsIsReserved = (k: i32): boolean => k > 0 && k < 60;
@@ -433,6 +435,7 @@ export const rsKeywordOf = (src: u8[], a: i32, b: i32): i32 => {
   if (c0 === 112) {
     if (rsEq(src, a, b, "pub")) return KW_PUB;
     if (rsEq(src, a, b, "priv")) return KW_PRIV;
+    if (rsEq(src, a, b, "pin")) return KW_PIN;
     return 0;
   }
   if (c0 === 114) {
