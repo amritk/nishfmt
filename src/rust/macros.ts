@@ -11,6 +11,7 @@ import {
   IT_MACRO_RULES,
   N_MACRO_ARGS,
   N_MACRO_KW,
+  PATH_GLOBAL,
   RsAst,
   rsAstPut,
   rsIsExprKind,
@@ -97,7 +98,9 @@ export const rsMacroStyleIsBraces = (ctx: RsCtx, mac: i32): boolean => macroStyl
 const macroName = (ctx: RsCtx, path: i32): string => {
   const ast = ctx.ast;
   let s = "";
-  if ((atI32(ast.fl, path) & 1) !== 0 && atI32(ast.ln, path) > 1) {
+  // A global path's `{{root}}` segment makes even `::m` two segments, so
+  // rewrite_macro_name prints it with pprust, which writes the `::`.
+  if ((atI32(ast.fl, path) & PATH_GLOBAL) !== 0) {
     s = "::";
   }
   for (let i = 0; i < atI32(ast.ln, path); i++) {

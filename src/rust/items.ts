@@ -39,6 +39,7 @@ import {
   VD_UNIT,
   VIS_CRATE,
   VIS_RESTRICTED,
+  WH_HAS_WHERE,
 } from "./ast";
 import { rsAttrsContainSkip, rsRewriteNodeAttrs, rsRewriteAttrs } from "./attr";
 import {
@@ -124,7 +125,7 @@ import {
 } from "./utils";
 import { RsVisitor } from "./visitor";
 import { rsNA, rsNAtn, rsNB, rsNC, rsND, rsNE, rsNFl, rsNHi, rsNKind, rsNLn, rsNLo, rsNX, rsTokAt } from "./nodes";
-import { add32, sub32 } from "../core/arr";
+import { add32, atI32, sub32 } from "../core/arr";
 
 // ---------------------------------------------------------------- Local (let)
 
@@ -308,11 +309,36 @@ export const rsFormatForeignMod = (v: RsVisitor, item: i32): void => {
   v.lastPos = hi;
 };
 
+/**
+ * A foreign item's `attrs` as rustc has them: the outer attributes, then, for
+ * a fn with a body (which rustc parses and rejects later), the body's inner
+ * attributes.
+ */
+const foreignItemAttrs = (ast: RsAst, item: i32): i32[] => {
+  const attrs: i32[] = [];
+  for (let i = 0; i < rsNAtn(ast, item); i++) {
+    attrs.push(ast.attr(item, i));
+  }
+  const body = rsNKind(ast, item) === N_FN ? rsNC(ast, item) : -1;
+  if (body >= 0) {
+    for (let i = 0; i < rsNAtn(ast, body); i++) {
+      attrs.push(ast.attr(body, i));
+    }
+  }
+  return attrs;
+};
+
+/**
+ * visit_foreign_item: the rewrite is pushed from the first attribute's lo.
+ * When that is a body's inner attribute, the missing span before it is the
+ * fn's own header, which format_missing_with_indent writes out first.
+ */
 const formatForeignItem = (v: RsVisitor, item: i32): void => {
   const ast = v.ast;
   const rw = rsRewriteForeignItem(v.ctx(), item, v.shape());
   const hi = rsNHi(ast, item);
-  const lo = rsNAtn(ast, item) === 0 ? rsNLo(ast, item) : rsNLo(ast, ast.attr(item, 0));
+  const attrs = foreignItemAttrs(ast, item);
+  const lo = attrs.length === 0 ? rsNLo(ast, item) : rsNLo(ast, atI32(attrs, 0));
   v.pushRewrite(lo, hi, rw);
   v.lastPos = hi;
 };
@@ -320,7 +346,8 @@ const formatForeignItem = (v: RsVisitor, item: i32): void => {
 /** Rewrite for ast::ForeignItem. */
 const rsRewriteForeignItem = (ctx: RsCtx, item: i32, shape: RsShape): string | null => {
   const ast = ctx.ast;
-  const attrsStr = rsRewriteNodeAttrs(ctx, item, shape);
+  const attrs = foreignItemAttrs(ast, item);
+  const attrsStr = rsRewriteAttrs(ctx, attrs, shape);
   if (attrsStr === null) {
     return null;
   }
@@ -364,7 +391,13 @@ const rsRewriteForeignItem = (ctx: RsCtx, item: i32, shape: RsShape): string | n
   if (itemStr === null) {
     return null;
   }
-  const mlo = rsNAtn(ast, item) === 0 ? lo : rsNHi(ast, ast.attr(item, sub32(rsNAtn(ast, item), 1)));
+  const na = toI32(attrs.length);
+  const mlo = na === 0 ? lo : rsNHi(ast, atI32(attrs, sub32(na, 1)));
+  // mk_sp(last attr hi, item lo): a body's inner attribute ends after the
+  // item starts, and Span::new swaps the two.
+  if (mlo > lo) {
+    return rsCombineStrsWithMissingComments(ctx, attrsStr, itemStr, lo, mlo, shape, false);
+  }
   return rsCombineStrsWithMissingComments(ctx, attrsStr, itemStr, mlo, lo, shape, false);
 };
 
@@ -1562,20 +1595,20 @@ export const rsVisitEnum = (v: RsVisitor, item: i32): void => {
     v.f.broken = true;
     return;
   }
+  // visit_item's format_missing_with_indent(item.lo) runs before the variant
+  // list raises the block indent, so the header keeps the item's indent even
+  // when the list fails.
+  v.formatMissingWithIndent(lo);
+  v.pushStr(header + gs);
+  v.lastPos = bodyStart;
   const s = formatVariantList(v, item, bodyStart, hi);
   if (s !== null && nv === 0) {
-    v.pushRewrite(lo, hi, header + gs + s);
-    return;
-  }
-  if (s !== null) {
-    const indent = v.indentStr();
+    v.pushStr(s);
+  } else {
+    v.pushRewrite(bodyStart, hi, s);
     v.blockUnindent();
-    v.pushRewrite(lo, hi, `${header}${gs}\n${indent}${s}`);
-    return;
   }
-  v.pushRewrite(lo, bodyStart, header + gs);
-  v.pushRewrite(bodyStart, hi, null);
-  v.blockUnindent();
+  v.lastPos = hi;
 };
 
 const formatVariantList = (v: RsVisitor, item: i32, bodyLo: i32, bodyHi: i32): string | null => {
@@ -1705,7 +1738,11 @@ const rewriteStatic = (ctx: RsCtx, item: i32, bi: i32, al: i32): string | null =
   const isConst = rsNKind(ast, item) === N_CONST;
   const g = isConst ? rsNA(ast, item) : -1;
   // rustfmt 1.10 does not format generic const items (generic_const_items): kept as written.
-  if (g >= 0 && (rsNLn(ast, rsNA(ast, g)) > 0 || rsNLn(ast, g) > 0)) {
+  // A bare `where` counts: rustc's WhereClause::is_empty needs no `where` token too.
+  if (
+    g >= 0 &&
+    (rsNLn(ast, rsNA(ast, g)) > 0 || (rsNFl(ast, rsNA(ast, g)) & WH_HAS_WHERE) !== 0 || rsNLn(ast, g) > 0)
+  ) {
     return null;
   }
   const ty = rsNB(ast, item);

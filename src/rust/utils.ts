@@ -46,7 +46,7 @@ import {
   VIS_IN,
   VIS_RESTRICTED,
 } from "./ast";
-import { add32, atI32, sub32 } from "../core/arr";
+import { add32, atI32, bytesText, sub32 } from "../core/arr";
 import { fault } from "../core/fault";
 import { rsTrimmedLastLineWidth } from "./comment";
 import { RsCtx } from "./context";
@@ -106,7 +106,114 @@ export const rsIsSameVisibility = (ctx: RsCtx, a: i32, b: i32): boolean => {
   return !ra && !rb;
 };
 
-/** The unescaped text of an ABI string literal token. */
+/** The value of hex digit byte `c`, or -1. */
+const hexVal = (c: i32): i32 => {
+  if (c >= 48 && c <= 57) {
+    return c - 48;
+  }
+  if (c >= 97 && c <= 102) {
+    return c - 87;
+  }
+  if (c >= 65 && c <= 70) {
+    return c - 55;
+  }
+  return -1;
+};
+
+/** Pushes code point `cp` (at most 0x10FFFF) to `out` as UTF-8. */
+const pushUtf8 = (out: u8[], cp: i32): void => {
+  if (cp < 128) {
+    out.push(toU8(cp & 127));
+  } else if (cp < 2048) {
+    out.push(toU8(192 | ((cp >> 6) & 31)));
+    out.push(toU8(128 | (cp & 63)));
+  } else if (cp < 65536) {
+    out.push(toU8(224 | ((cp >> 12) & 15)));
+    out.push(toU8(128 | ((cp >> 6) & 63)));
+    out.push(toU8(128 | (cp & 63)));
+  } else {
+    out.push(toU8(240 | ((cp >> 18) & 7)));
+    out.push(toU8(128 | ((cp >> 12) & 63)));
+    out.push(toU8(128 | ((cp >> 6) & 63)));
+    out.push(toU8(128 | (cp & 63)));
+  }
+};
+
+/**
+ * rustc_literal_escaper's unescape_str over the body of a cooked string
+ * literal (the lexer has checked every escape): `\n`, `\r`, `\t`, `\\`, `\0`,
+ * `\'`, `\"`, `\xNN`, `\u{...}`, and `\` before a newline, which drops the
+ * newline and the whitespace after it.
+ */
+const unescapeStr = (s: string, a: i32, e: i32): string => {
+  if (a < 0 || e > s.length || a > e) {
+    fault();
+    return "";
+  }
+  const out: u8[] = [];
+  let i = a;
+  while (i < e) {
+    const c = s.charCodeAt(i) & 255;
+    if (c !== 92 || i + 1 >= e) {
+      out.push(toU8(c));
+      i++;
+      continue;
+    }
+    const d = s.charCodeAt(i + 1) & 255;
+    i = i + 2;
+    if (d === 110) {
+      out.push(10);
+    } else if (d === 114) {
+      out.push(13);
+    } else if (d === 116) {
+      out.push(9);
+    } else if (d === 48) {
+      out.push(0);
+    } else if (d === 120) {
+      // At most two hex digits: v stays below 256.
+      let v: u32 = 0;
+      for (let k = 0; k < 2 && i < e; k++) {
+        const h = hexVal(s.charCodeAt(i) & 255);
+        if (h < 0) {
+          break;
+        }
+        v = v * 16 + toU32(h);
+        i++;
+      }
+      out.push(toU8(v & 255));
+    } else if (d === 117) {
+      // v grows only while below 0x110000, so it stays below 2^25.
+      let v: u32 = 0;
+      if (i < e && (s.charCodeAt(i) & 255) === 123) {
+        i++;
+      }
+      while (i < e && (s.charCodeAt(i) & 255) !== 125) {
+        const h = hexVal(s.charCodeAt(i) & 255);
+        if (h >= 0 && v < 1114112) {
+          v = v * 16 + toU32(h);
+        }
+        i++;
+      }
+      if (i < e) {
+        i++; // }
+      }
+      pushUtf8(out, v < 1114112 ? toI32(v) : 65533);
+    } else if (d === 10) {
+      while (i < e) {
+        const w = s.charCodeAt(i) & 255;
+        if (w !== 32 && w !== 9 && w !== 10 && w !== 13) {
+          break;
+        }
+        i++;
+      }
+    } else {
+      out.push(toU8(d)); // \\, \', \"
+    }
+  }
+  return bytesText(out, 0, toI32(out.length));
+};
+
+/** Abi::symbol_unescaped: the value of an ABI string literal token. */
 export const rsAbiStr = (ctx: RsCtx, tok: i32): string => {
   const s = ctx.tokStr(tok);
   const n = toI32(s.length);
@@ -122,7 +229,7 @@ export const rsAbiStr = (ctx: RsCtx, tok: i32): string => {
     }
     return rsStrCut(s, i + 1, n - i);
   }
-  return rsStrCut(s, 1, n - 1);
+  return n >= 2 ? unescapeStr(s, 1, n - 1) : rsStrCut(s, 1, n - 1);
 };
 
 /** `s.slice(a, e)`, or "" after a fault where the slice would have panicked. */

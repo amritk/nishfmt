@@ -96,7 +96,15 @@ Behaviors of rustfmt 1.10.0 that look like bugs, which the port keeps
   of a raw string without `#`s is normal code;
 - an enum whose variant list fails is pushed as header, then the body's
   snippet on a new line at the (still raised) variant indent; generics that
-  fail there panic (the file is skipped).
+  fail there panic (the file is skipped). The header keeps the item's own
+  indent: visit_item writes it before the list raises the block indent
+  (`enum_default_field_values`; a variant field with a default value is one
+  way to fail the list);
+- a foreign fn with a body (which rustc parses and rejects later) has its
+  body's inner attributes in its `attrs`: they are printed before the fn,
+  and with no outer attribute the item is pushed from the inner one, so the
+  fn's header goes out twice (`binary_quirks_foreign_fn_body`; the output
+  does not parse, so the case's `.expected` is skipped, not reformatted).
 
 ## rustfmt 1.10.0
 
@@ -186,6 +194,26 @@ change (written back unchanged, not reported skipped):
 `const_param_default_path.rs` (`struct A<const N: i32 = i32::MAX>;`, an
 unbraced path as a const param default) and `0038_endless_inclusive_range.rs`
 (`0..=;`).
+
+## rust-lang/rust
+
+Formatting every `.rs` of rust-lang/rust (82fc181, 40,020 files, 38,126 of
+which rustfmt formats) at nishfmt's style found these, each now ported:
+
+| What differed | rustfmt / rustc | Case |
+| --- | --- | --- |
+| `::m!()` lost its `::` | rustc gives `::m` a `{{root}}` segment, so `rewrite_macro_name` prints it with pprust | `global_macro_path` |
+| `const _: () = () where;` lost `where` | `WhereClause::is_empty` needs no `where` token either, so `rewrite_static` keeps the item | `const_bare_where` |
+| `pub m!();` and `pub macro_rules!` lost `pub` | `complain_if_pub_macro` (an error rustc recovers from) | `skip_pub_macro_item`, `skip_pub_macro_rules`, `skip_pub_macro_assoc`, `macro_rules_pub_macro_call` |
+| `#[cfg(x)] const { 5 }` joined | the ConstBlock arm passes `expr.attrs` to `rewrite_block` | `const_block_attrs` |
+| `#![a = 5z]` respaced | a literal `LitKind::from_token_lit` rejects makes `Attribute::meta` None | `attr_invalid_literal` |
+| `#[r#derive(..)]`, `extern "\x43"` kept | `has_name` compares symbols; `format_extern` writes `symbol_unescaped` | `raw_derive_abi_escapes` |
+| `return { a }// c ()` kept | `parse_expr_opt` clears the statement restriction for `return`, `break`, `yield`, `become` | `jump_operand_restrictions` |
+| `type F = fn(self);` faulted | a `self` param has no type node | `fn_ptr_self_param` |
+
+The rest is unstable syntax the parser does not take (fn delegation, `impl`
+restrictions, `gen fn`, postfix match, unsafe binders, …), almost all in
+`tests/ui` and rustfmt's own tests, which rust-lang/rust's `x fmt` ignores.
 
 ## Edition 2024
 

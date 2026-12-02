@@ -5,7 +5,7 @@
 // Developers): types.rs.
 
 import { add32, atI32, sub32 } from "../core/arr";
-import { rsParamSpannedLo, rsRewriteParam } from "./items";
+import { rsParamSpanHi, rsParamSpannedLo, rsRewriteParam } from "./items";
 import {
   AT_DOC,
   FN_EXTERN,
@@ -307,7 +307,8 @@ const formatFunctionType = (
       ")",
       ",",
       (i: i32): i32 => rsParamSpannedLo(ast, ast.kid(decl, i)),
-      (i: i32): i32 => atI32(ast.hi, atI32(ast.b, ast.kid(decl, i))),
+      // arg.ty.span.hi(): a `self` param's type (Param::from_self) ends with `self`.
+      (i: i32): i32 => rsParamSpanHi(ast, ast.kid(decl, i)),
       (i: i32): string | null => rsRewriteParam(ctx, ast.kid(decl, i), listShape),
       listLo,
       spanHi,
@@ -925,7 +926,9 @@ const rewriteFnPtr = (ctx: RsCtx, ty: i32, shape: RsShape): string | null => {
   }
   const decl = atI32(ast.b, ty);
   const n = atI32(ast.ln, decl);
-  const variadic = n > 0 && atI32(ast.kind, atI32(ast.b, ast.kid(decl, n - 1))) === N_TY_CVARARGS;
+  // A `self` param has no type node: it is never the C variadic.
+  const lastTy = n > 0 ? atI32(ast.b, ast.kid(decl, n - 1)) : -1;
+  const variadic = lastTy >= 0 && atI32(ast.kind, lastTy) === N_TY_CVARARGS;
   // rustfmt 1.10 looks for the parameter list from the start of the whole type.
   const rw = formatFunctionType(ctx, decl, atI32(ast.a, decl), variadic, atI32(ast.lo, ty), atI32(ast.hi, ty), fs);
   if (rw === null) {

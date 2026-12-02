@@ -1074,6 +1074,14 @@ export class RsParser {
       }
       return -1;
     }
+    // complain_if_pub_macro: an item macro call or a `macro_rules!` definition
+    // takes no visibility (an error rustc recovers from; rustfmt fails on it).
+    if (vis >= 0) {
+      const ik = atI32(this.ast.kind, it);
+      if (ik === N_MAC_ITEM || (ik === N_MACRO_DEF && (atI32(this.ast.fl, it) & IT_MACRO_RULES) !== 0)) {
+        return this.fail();
+      }
+    }
     rsPrPut(this.ast.e, it, vis);
     rsPrPut(this.ast.lo, it, lo);
     return it;
@@ -4157,8 +4165,9 @@ export class RsParser {
     if (kk === KW_RETURN) {
       this.bump();
       const r = this.nd(N_EX_RET, lo);
+      // parse_expr_opt: the operand is a whole expression, restrictions cleared.
       if (this.canBeginExpr()) {
-        const gv87 = this.parseExprAssoc(0);
+        const gv87 = this.parseExpr();
         rsPrPut(this.ast.a, r, gv87);
       }
       return this.fin(r);
@@ -4180,7 +4189,7 @@ export class RsParser {
         this.bump();
       }
       if (this.canBeginExpr() && !(this.is(T_LBRACE) && (this.res & R_NO_STRUCT) !== 0)) {
-        const gv88 = this.parseExprAssoc(0);
+        const gv88 = this.parseExpr();
         rsPrPut(this.ast.a, b, gv88);
       }
       return this.fin(b);
@@ -4189,7 +4198,7 @@ export class RsParser {
       this.bump();
       const y = this.nd(N_EX_YIELD, lo);
       if (this.canBeginExpr()) {
-        const gv89 = this.parseExprAssoc(0);
+        const gv89 = this.parseExpr();
         rsPrPut(this.ast.a, y, gv89);
       }
       return this.fin(y);
@@ -4197,7 +4206,7 @@ export class RsParser {
     if (kk === KW_BECOME) {
       this.bump();
       const y = this.nd(N_EX_BECOME, lo);
-      const gv90 = this.parseExprAssoc(0);
+      const gv90 = this.parseExpr();
       rsPrPut(this.ast.a, y, gv90);
       return this.fin(y);
     }

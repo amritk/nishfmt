@@ -284,7 +284,9 @@ export const rsFormatExpr = (ctx: RsCtx, e: i32, exprType: i32, shape0: RsShape)
     const cf = toControlFlow(ctx, e, exprType);
     rw = cf === null ? null : cf.rewrite(ctx, sh);
   } else if (k === N_EX_CONST_BLOCK) {
-    const r = rsRewriteBlock(ctx, rsNA(ast, e), true, -1, sh);
+    // rewrite_block(block, Some(&expr.attrs)): is_simple_block also needs the
+    // expression's outer attributes empty.
+    const r = rewriteBlockInner(ctx, rsNA(ast, e), true, -1, rsNAtn(ast, e) === 0, sh);
     rw = r === null ? null : "const " + r;
   } else if (k === N_EX_BLOCK) {
     const block = rsNA(ast, e);
