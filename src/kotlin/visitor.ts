@@ -523,7 +523,6 @@ export class KVisitor {
         this.sync(n);
         const id = this.child(n, T_IDENTIFIER);
         this.declareOne(
-          false,
           this.child(n, N_MODIFIER_LIST),
           this.valOrVar(n),
           -1,
@@ -895,7 +894,6 @@ export class KVisitor {
     this.open(this.ZERO);
     const valVar = this.valOrVar(n);
     this.declareOne(
-      true,
       this.child(n, N_MODIFIER_LIST),
       valVar,
       this.child(n, N_TYPE_PARAMETER_LIST),
@@ -917,7 +915,6 @@ export class KVisitor {
 
   /** declareOne; `owner` is the property whose accessors and backing field follow, or -1. */
   declareOne(
-    isField: boolean,
     modifiers: i32,
     valOrVarKeyword: i32,
     typeParameters: i32,
@@ -929,10 +926,9 @@ export class KVisitor {
     delegate: i32,
     owner: i32,
   ): void {
-    const verticalAnnotationBreak = this.g.genSym();
-    if (isField) {
-      this.g.blankLineWantedIf(verticalAnnotationBreak);
-    }
+    // 0.64's declareOne wished, for a field, a blank line conditional on a
+    // tag no break carries, which kept the input's blank line before and
+    // after the property; 0.65's emitPropertyDeclaration wishes none.
     this.visit(modifiers);
     this.open(this.ZERO);
     this.open(this.ZERO);
@@ -1031,9 +1027,6 @@ export class KVisitor {
       }
     }
     this.g.guessToken(";");
-    if (isField) {
-      this.g.blankLineWantedIf(verticalAnnotationBreak);
-    }
   }
 
   /** The `= initializer` tail shared by properties and backing fields (after the `=`). */
@@ -1334,7 +1327,6 @@ export class KVisitor {
       this.close();
     } else {
       this.declareOne(
-        false,
         this.child(n, N_MODIFIER_LIST),
         this.valOrVar(n),
         -1,
