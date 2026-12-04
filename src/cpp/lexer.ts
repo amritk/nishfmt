@@ -793,6 +793,7 @@ export const lex = (d: Doc): boolean => {
   let t = 0;
   let cap = toI32(d.kind.length);
   let highByte = false; // the token holds a byte >= 128
+  let gtHalf = -1; // where the second `>` of a `>>` split in two stands
   // (The columns of token `t` are written once it is lexed, in one place
   // that checks they hold it.)
   let tNl = 0;
@@ -1261,8 +1262,12 @@ export const lex = (d: Doc): boolean => {
           }
           break;
         case 62:
-          // `>>` is two `>`; only `>=` and `>>=` fuse.
-          if (c1 === 61) {
+          // `>>` is two `>`; only `>=` and `>>=` fuse. clang's lexer reads
+          // `>>>=` as `>>` and `>=`: the second half of a split `>>` stays
+          // one `>`.
+          if (a === gtHalf) {
+            k = P_GREATER;
+          } else if (c1 === 61) {
             i = a + 2;
             k = P_GREATEREQUAL;
           } else if (c1 === 62 && c2 === 61) {
@@ -1270,6 +1275,9 @@ export const lex = (d: Doc): boolean => {
             k = P_GREATERGREATEREQUAL;
           } else {
             k = P_GREATER;
+            if (c1 === 62) {
+              gtHalf = a + 1;
+            }
           }
           break;
         case 61:
