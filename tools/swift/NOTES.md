@@ -132,6 +132,19 @@ depth); past it the port skips files SwiftFormat formats, all of them rejected b
 - Guard `nesting_256` (256 nested parentheses, SwiftFormat 0.64.7's output): passes on the
   base binary and this one; fails with the limit lowered to 255 (both `256`s in the tokenizer).
 
+## Byte order mark
+
+SwiftFormat reads a file into a String, which drops a leading UTF-8 byte order mark, and
+writes the file back only when its output differs from that text. So a file it leaves
+unchanged keeps its mark, and a file it changes loses it. `formatSwift` formats the text after
+the mark and answers the original bytes when nothing changed. (Through stdin SwiftFormat keeps
+the mark and tokenizes it as an identifier character; nishfmt follows file mode.)
+
+- `bom_changed` (a mark and a line SwiftFormat changes; the expected output has no mark):
+  fails on the base binary, which skips the file.
+- `bom_unchanged` (a mark and a formatted file): fails on the base binary, which formats the
+  mark as an identifier and inserts a space before the comment.
+
 ## Known differences
 
 - Other ASCII `hasPrefix`/`hasSuffix` checks are byte-wise; SwiftFormat's are Character-wise,
