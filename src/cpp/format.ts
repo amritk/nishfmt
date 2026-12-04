@@ -449,12 +449,14 @@ export class Formatter {
   fileStem: string = "";
   isMainFile: boolean = false;
   cpMax: i32 = 0; // commentPenalty's widest piece
+  cpEnd: i32 = 0; // commentPenalty's column after its last line
   // commentPenalty's memory, per token: valid while cpcGen holds cpGen.
   cpGen: i32 = 1;
   cpcGen: i32[];
   cpcCol: i32[];
   cpcLine: i32[];
   cpcMax: i32[];
+  cpcEnd: i32[];
   cpcVal: i64[];
   // sortIncludesText's current block: line and header name ranges, categories.
   incA: i32[];
@@ -478,6 +480,7 @@ export class Formatter {
     this.cpcCol = new Array<i32>(0);
     this.cpcLine = new Array<i32>(0);
     this.cpcMax = new Array<i32>(0);
+    this.cpcEnd = new Array<i32>(0);
     this.cpcVal = new Array<i64>(0);
     this.bcShift = new Out(256);
     this.incA = new Array<i32>(0);
@@ -7481,6 +7484,7 @@ export class Formatter {
       this.cpcCol = newI32s(n);
       this.cpcLine = newI32s(n);
       this.cpcMax = newI32s(n);
+      this.cpcEnd = newI32s(n);
       this.cpcVal = newI64s(n);
       // (What was remembered went with the old array.)
       this.cpGen = add32(this.cpGen, 1);
@@ -7490,13 +7494,15 @@ export class Formatter {
     const ccol = this.cpcCol;
     const cline = this.cpcLine;
     const cmax = this.cpcMax;
+    const cend = this.cpcEnd;
     const cval = this.cpcVal;
-    if (t < 0 || t >= gen.length || t >= ccol.length || t >= cline.length || t >= cmax.length || t >= cval.length) {
+    if (t < 0 || t >= gen.length || t >= ccol.length || t >= cline.length || t >= cmax.length || t >= cend.length || t >= cval.length) {
       fault();
       return 0;
     }
     if (gen[t] === this.cpGen && ccol[t] === col && cline[t] === ln) {
       this.cpMax = cmax[t];
+      this.cpEnd = cend[t];
       return cval[t];
     }
     const v = this.commentPenaltyAt(t, col);
@@ -7504,6 +7510,7 @@ export class Formatter {
     cppfSet(this.cpcCol, t, col);
     cppfSet(this.cpcLine, t, ln);
     cppfSet(this.cpcMax, t, this.cpMax);
+    cppfSet(this.cpcEnd, t, this.cpEnd);
     const vals = this.cpcVal;
     if (t >= vals.length) {
       fault();
@@ -7517,7 +7524,8 @@ export class Formatter {
     const d = this.d;
     const lim = d.opts.columnLimit;
     if (!d.opts.reflowComments || this.isPragma(t) || this.switchesFormatting(t) || fwAt0(d.multi, t) === 1) {
-      return excessPenalty(sub32(add32(col, fwAt0(d.width, t)), lim));
+      this.cpEnd = add32(col, fwAt0(d.width, t));
+      return excessPenalty(sub32(this.cpEnd, lim));
     }
     const a0 = fwAt0(d.start, t);
     const e0 = fwAt0(d.end, t);
@@ -7614,7 +7622,8 @@ export class Formatter {
       // before it: clang-format takes that break's penalty back.
       pen = cppfAddPen(pen, -300);
     }
-    return cppfAddPen(pen, excessPenalty(sub32(add32(csc, rem), lim)));
+    this.cpEnd = add32(csc, rem);
+    return cppfAddPen(pen, excessPenalty(sub32(this.cpEnd, lim)));
   }
 
   /** Whether commentPenalty prices line comment `t` with the rest of its section. */
@@ -7806,7 +7815,8 @@ export class Formatter {
       }
       cur = nx;
     }
-    return cppfAddPen(pen, excessPenalty(sub32(add32(csc, rem), lim)));
+    this.cpEnd = add32(csc, rem);
+    return cppfAddPen(pen, excessPenalty(sub32(this.cpEnd, lim)));
   }
 
   /**
