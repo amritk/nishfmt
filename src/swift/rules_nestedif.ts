@@ -6,10 +6,10 @@
 
 import { fault } from "../core/fault";
 import { swRefLo } from "./decl";
-import { swParsePropertyDeclaration } from "./expr";
 import { swCommentDirective } from "./imports";
 import { SwFormatter } from "./formatter";
 import { swEndOfScope, swSpaceEquivalentToTokens, swStartOfConditionalBranchBody } from "./parsing";
+import { swParseConditionalStatement } from "./rules_guard";
 import { swIsInResultBuilder } from "./rules_simple";
 import {
   SW_COMMENT,
@@ -174,18 +174,8 @@ const swFlattenElseIf = (f: SwFormatter, ifIndex: i32): boolean => {
 
 /** parseConditionalStatement(at:).first?.range.lowerBound, or -1. */
 const swFirstConditionStart = (f: SwFormatter, ifIndex: i32): i32 => {
-  const brace = f.indexOfAfter(SW_START, "{", 0, ifIndex);
-  if (brace < 0) {
-    return -1;
-  }
-  const cs = f.indexAfter(SW_T_NON_SPACE_OR_COMMENT_OR_LINEBREAK, ifIndex);
-  if (cs < 0 || cs >= brace) {
-    return -1;
-  }
-  if ((f.kw(cs, "let") || f.kw(cs, "var")) && swParsePropertyDeclaration(f, cs) === null) {
-    return -1;
-  }
-  return cs;
+  const starts = swParseConditionalStatement(f, ifIndex).starts;
+  return starts.length > 0 ? starts[0] : -1;
 };
 
 /** conditionsAreWrapped(after:before:). */
@@ -259,11 +249,21 @@ const swMergeNestedIf = (f: SwFormatter, ifIndex: i32): boolean => {
   if (an >= 0 && f.kw(an, "else")) {
     return false;
   }
+  // In SwiftFormat's order: each parse can trap, and runs only when the steps before it succeed.
   const oce = f.indexBefore(SW_T_NON_SPACE_OR_COMMENT_OR_LINEBREAK, obs);
+  if (oce < 0) {
+    return false;
+  }
   const ocs = swFirstConditionStart(f, ifIndex);
+  if (ocs < 0) {
+    return false;
+  }
   const ncs = swFirstConditionStart(f, nested);
+  if (ncs < 0) {
+    return false;
+  }
   const nce = f.indexBefore(SW_T_NON_SPACE_OR_COMMENT_OR_LINEBREAK, nbs);
-  if (oce < 0 || ocs < 0 || ncs < 0 || nce < 0) {
+  if (nce < 0) {
     return false;
   }
   const ccl = swNestedIfCommentLines(f, toI32(toU32(obs) + 1), nested);

@@ -1,0 +1,10 @@
+func f() {
+    if a {
+        if b, let {
+            g()
+        }
+    }
+    if c, d, let x = y {
+        g()
+    }
+}
