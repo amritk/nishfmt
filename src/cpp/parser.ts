@@ -1009,7 +1009,7 @@ export class Parser {
         return;
       case KW_EXPORT:
         // clang-format's kw_export: `export module ...;`, `export import ...;`.
-        if (this.peek(1) === CW_MODULE || this.peek(1) === CW_IMPORT) {
+        if ((this.peek(1) === CW_MODULE || this.peek(1) === CW_IMPORT) && this.moduleEndsPlain()) {
           this.push();
           while (this.cur() === K_COMMENT) {
             this.push();
@@ -1020,12 +1020,12 @@ export class Parser {
         }
         break;
       case CW_IMPORT:
-        if (this.parseImportDecl()) {
+        if (this.moduleEndsPlain() && this.parseImportDecl()) {
           return;
         }
         break;
       case CW_MODULE:
-        if (this.parseModuleDecl()) {
+        if (this.moduleEndsPlain() && this.parseModuleDecl()) {
           return;
         }
         break;
@@ -1121,15 +1121,37 @@ export class Parser {
     return true;
   }
 
+  /**
+   * Whether the tokens from the current one reach a `;` before a directive
+   * or the end of the file. Where they do not, clang-format's module or
+   * import line runs on across the directive or to the end, and a line it
+   * finds no layout for is left as written: not ported, so the declaration
+   * is read as any other statement, as before.
+   */
+  moduleEndsPlain(): boolean {
+    const d = this.d;
+    const nt = d.ntok;
+    for (let i = this.pos; i >= 0 && i < nt; i++) {
+      const k = psAt(d.kind, i);
+      if (k === P_SEMI) {
+        return true;
+      }
+      if (k === K_EOF || (k === P_HASH && psAt(d.ppKind, i) !== PP_NONE)) {
+        return false;
+      }
+    }
+    return false;
+  }
+
   /** The rest of a module or import declaration, through its `;`. */
   moduleRest(isImport: boolean): void {
     const d = this.d;
     while (this.cur() !== P_SEMI && this.cur() !== K_EOF) {
       const k = this.cur();
       // (A directive inside, or an import's `<header>`, which clang-format
-      // reads as an implicit string: not ported.)
+      // reads as an implicit string: not ported, so the file is left alone.)
       if ((k === P_HASH && psAt(d.ppKind, this.pos) !== PP_NONE) || (isImport && k === P_LESS)) {
-        fault();
+        d.failed = true;
         return;
       }
       if (!isImport && k === P_COLON) {

@@ -53,6 +53,16 @@ against clang-format's behaviour and source.
   clang-format keeps as an implicit string
   (`tests/cases/cpp/skip_import_header_unit.cpp`).
 
+A C++20 module or import declaration is one line that never breaks, its
+partition colons unspaced, as clang-format's parseModuleDecl and
+parseImportDecl read it, where it reaches its `;` before a directive or the
+end of the file. Past either, clang-format's line runs on, and a line it
+finds no layout for is left as written; that is not ported, and such a
+declaration is read as any other statement, as before.
+`tests/cases/module_declaration_past_directive.cpp` guards that: it passes
+on main 59bff4e too, and fails on an intermediate head (ef1d8f6) that took
+every such declaration for a module line.
+
 `--width` and `--indent` change the column limit (120) and indent width (2)
 for C++ only; every other language uses its reference tool's defaults.
 
