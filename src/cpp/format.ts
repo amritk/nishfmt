@@ -15,7 +15,7 @@ import { Indenter } from "./indenter";
 import { hasBom, lex, widthOf } from "./lexer";
 import { Out } from "../core/out";
 import { utf8Width } from "../core/uwidth";
-import { Parser, isOperatorAfterVar, isQtWord } from "./parser";
+import { Parser, isForEachMacro, isOperatorAfterVar, isQtWord } from "./parser";
 import {
   BK_BLOCK,
   K_COMMENT,
@@ -1881,6 +1881,31 @@ export class Formatter {
     return false;
   }
 
+  /**
+   * Whether clang-format keeps the empty block of a control statement split,
+   * for its line's first token `f` and first token past comments `fnc`.
+   */
+  splitsEmptyBlock(f: i32, fnc: i32): boolean {
+    const d = this.d;
+    const k = fwAt(d.kind, fnc);
+    if (k === KW_IF || k === KW_WHILE || k === KW_FOR || isForEachMacro(d, fnc)) {
+      return true;
+    }
+    const fk = fwAt(d.kind, f);
+    return (
+      fk === KW_IF ||
+      fk === KW_ELSE ||
+      fk === KW_WHILE ||
+      fk === KW_DO ||
+      fk === KW_FOR ||
+      isForEachMacro(d, f) ||
+      fk === KW_TRY ||
+      fk === KW_CATCH ||
+      fk === P_RBRACE ||
+      (fk === K_IDENT && (d.is(f, "__try") || d.is(f, "__finally") || d.is(f, "__except")))
+    );
+  }
+
   /** Joins `{` lines with their body and `}` where the result fits. */
   joinShortBlocks(head: i32, base: i32): void {
     const d = this.d;
@@ -1921,10 +1946,12 @@ export class Formatter {
         while (fnc !== last && fwAt(d.kind, fnc) === K_COMMENT) {
           fnc = fwAt(d.nxt, fnc);
         }
-        // (clang-format's IsCtrlStmt leaves `switch` out: its empty `{}`
-        // closes up like any other.)
-        const isControl =
-          (tt === TT_CONTROL_STATEMENT_LBRACE && fwAt(d.kind, fnc) !== KW_SWITCH) || tt === TT_ELSE_LBRACE;
+        // A control statement's empty `{}` stays split where clang-format's
+        // tryFitMultipleLinesInOne sees one: by the first token past
+        // comments (if, while, for, a foreach macro) or, in
+        // tryMergeSimpleBlock's IsCtrlStmt, by the line's first token. Not
+        // `switch`, nor a statement after an attribute: `[[x]] for (;;) {}`.
+        const isControl = (tt === TT_CONTROL_STATEMENT_LBRACE || tt === TT_ELSE_LBRACE) && this.splitsEmptyBlock(lineStart, fnc);
         const af = fwAt(d.lFirst, a);
         const emptyBody = fwAt(d.kind, af) === P_RBRACE && fwAt(d.lOpen, a) === l;
         const lineIsBlockOnly = lineStart === last;
@@ -1997,7 +2024,8 @@ export class Formatter {
           fk === KW_CASE ||
           fk === KW_DEFAULT ||
           fk === KW_EXTERN;
-        const blockLike = tt === TT_UNKNOWN || (tt === TT_CONTROL_STATEMENT_LBRACE && fk === KW_SWITCH);
+        const blockLike =
+          tt === TT_UNKNOWN || (tt === TT_CONTROL_STATEMENT_LBRACE && !this.splitsEmptyBlock(lineStart, fnc));
         // (Never a line starting with an Objective-C `@`, `-` or `+`.)
         const objcFirst =
           fwAt(d.kind, lineStart) === P_AT || fwAt(d.kind, lineStart) === P_MINUS || fwAt(d.kind, lineStart) === P_PLUS;
