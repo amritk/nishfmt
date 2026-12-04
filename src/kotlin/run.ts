@@ -779,6 +779,15 @@ const prettyPrint = (e: KotlinEngine, src: u8[], n: i32): boolean => {
   const t1 = e.prof ? monotonicNanos() : toI64(0);
   const g = e.g;
   g.reset();
+  // JavaOutput.getFormatReplacements: a text with no token and no comment
+  // (kN = 0, the unused imports of a file all removed) gives the empty token
+  // range, "the range contains only whitespace", so no replacement is made
+  // and the text comes back as it was. An empty text is widened to one
+  // character, which holds the EOF tok, and is laid out.
+  if (n > 0 && e.inp.kN === 0) {
+    g.out.range(src, 0, n);
+    return true;
+  }
   e.vis.reset(src);
   e.vis.visit(0);
   g.sync(n);
