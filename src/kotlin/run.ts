@@ -225,21 +225,69 @@ export const formatKotlin = (e: KotlinEngine, path: string, src0: u8[], n0: i32,
     fault();
     return false;
   }
-  // A byte order mark stays in front; the text after it is what is formatted.
-  if (n0 >= 3 && src0.length >= 3 && toI32(src0[0]) === 0xef && toI32(src0[1]) === 0xbb && toI32(src0[2]) === 0xbf) {
-    if (n0 > 2147482623) {
-      fault();
-      return false;
-    }
-    const rest = new Out(n0 + 1024);
-    if (!formatKotlin(e, path, sliceU8s(src0, 3, n0), n0 - 3, rest)) {
-      return false;
-    }
-    out.n = 0;
-    out.range(src0, 0, 3);
-    out.range(rest.buf, 0, rest.n);
-    return true;
+  // KotlinCode(file) reads the text with a leading byte order mark removed,
+  // and Main writes the file only when the result differs from that text
+  // (`code.toString()`: its lines joined by the guessed separator). So a
+  // file already formatted is left as it is, mark and separators included,
+  // and a changed one is written without the mark.
+  const bom =
+    n0 >= 3 && src0.length >= 3 && toI32(src0[0]) === 0xef && toI32(src0[1]) === 0xbb && toI32(src0[2]) === 0xbf;
+  const src = bom ? sliceU8s(src0, 3, n0) : src0;
+  const n = bom ? n0 - 3 : n0;
+  if (!formatKotlinTimed(e, path, src, n, out)) {
+    return false;
   }
+  if (!e.dump && ktSameAsCode(src, n, out.buf, out.n, guessSep(src, n))) {
+    out.n = 0;
+    out.range(src0, 0, n0);
+  }
+  return true;
+};
+
+/**
+ * Whether `res[0, rn)` is `src[0, n)` with every line break (`\r\n`, `\r`
+ * or `\n`) written as `sep`: KotlinCode's `toString()`, which Main compares
+ * the formatted code with.
+ */
+const ktSameAsCode = (src: u8[], n: i32, res: u8[], rn: i32, sep: string): boolean => {
+  if (n > src.length || rn > res.length) {
+    fault();
+    return false;
+  }
+  const sn = sep === "\r\n" ? 2 : 1;
+  const s0 = sep === "\n" ? 10 : 13;
+  let j = 0;
+  let lf = false; // whether this byte is the \n of a \r\n
+  for (let i = 0; i < n && i < src.length; i++) {
+    if (lf) {
+      lf = false;
+      continue;
+    }
+    const c = toI32(src[i]);
+    if (c === 13 || c === 10) {
+      if (j >= rn || j >= res.length || toI32(res[j]) !== s0) {
+        return false;
+      }
+      j++;
+      if (sn === 2) {
+        if (j >= rn || j >= res.length || toI32(res[j]) !== 10) {
+          return false;
+        }
+        j++;
+      }
+      const k = i + 1;
+      lf = c === 13 && k < n && k < src.length && toI32(src[k]) === 10;
+      continue;
+    }
+    if (j >= rn || j >= res.length || toI32(res[j]) !== c) {
+      return false;
+    }
+    j++;
+  }
+  return j === rn;
+};
+
+const formatKotlinTimed = (e: KotlinEngine, path: string, src0: u8[], n0: i32, out: Out): boolean => {
   if (!e.prof) {
     return formatKotlin0(e, path, src0, n0, out);
   }
