@@ -8,11 +8,23 @@
 //
 // Ported from google-java-format 2.0.0 (Apache License 2.0, Copyright 2015 Google Inc.).
 
-import { atI32, atU8, bytesText } from "../core/arr";
+import { atI32, atU8, newBools, sub32 } from "../core/arr";
 import { fault, faulted } from "../core/fault";
 import { Out } from "../core/out";
-import { GInput, TF_JAVADOC, TF_LINE_COMMENT, TF_NEWLINE, TF_SPACES, TF_TOKEN } from "../gdoc/input";
-import { JTree, N_CLASS, N_IDENTIFIER, N_IMPORT, N_MEMBER_SELECT, N_METHOD, N_VARIABLE, FL_STATIC } from "./ast";
+import { GInput, TF_BLOCK_COMMENT, TF_LINE_COMMENT, TF_NEWLINE, TF_SPACES, TF_TOKEN } from "../gdoc/input";
+import {
+  FL_IMPLICIT,
+  FL_STATIC,
+  JTree,
+  N_CLASS,
+  N_IDENTIFIER,
+  N_IMPORT,
+  N_MEMBER_SELECT,
+  N_METHOD,
+  N_NEW_CLASS,
+  N_VARIABLE,
+} from "./ast";
+import { JdDocRefs, jdCommentText } from "./docrefs";
 import { JK_IDENT } from "./lexer";
 
 class Imp {
@@ -331,16 +343,17 @@ export class ImportFixer {
 
   /**
    * RemoveUnusedImports over a parsed tree; writes the text without the
-   * unused imports into `out` and answers whether any went.
+   * unused imports into `out`. Answers 1 when any went, 0 when none did,
+   * and -1 when it cannot tell what javac's doc comment trees hold.
    */
-  removeUnused(inp: GInput, t: JTree, root: i32, out: Out): boolean {
+  removeUnused(inp: GInput, t: JTree, root: i32, out: Out): i32 {
     const used = new NameSet();
-    // Identifiers everywhere but in imports.
+    // UnusedImportScanner.visitIdentifier: identifiers everywhere but in imports.
     const kind = t.kind;
     for (let x = 0; x < t.n; x++) {
       if (x >= kind.length) {
         fault();
-        return false;
+        return -1;
       }
       if (kind[x] === N_IDENTIFIER) {
         const name = atI32(t.name, x);
@@ -354,52 +367,78 @@ export class ImportFixer {
     for (let i = 0; i < t.len(imports); i++) {
       this.unmark(inp, t, atI32(t.a, t.at(imports, i)), used);
     }
-    // Javadoc references on declarations.
-    for (let x = 0; x < t.n; x++) {
-      if (x >= kind.length) {
-        fault();
-        return false;
-      }
-      const k = kind[x];
-      if (k === N_CLASS || k === N_METHOD || k === N_VARIABLE) {
-        this.javadocRefs(inp, atI32(t.start, x), used);
-      }
-    }
     const pkgNode = atI32(t.b, root);
     const pkg = pkgNode >= 0 ? qualifiedName(inp, t, pkgNode) : "";
+    // isUnused: 1 unused, 0 used, 2 unused unless a doc comment uses it.
+    const fate: i32[] = [];
+    let open = false;
+    for (let i = 0; i < t.len(imports); i++) {
+      const imp = t.at(imports, i);
+      const q = atI32(t.a, imp);
+      let f = 0;
+      if (atI32(t.kind, q) === N_MEMBER_SELECT) {
+        const qualifier = qualifiedName(inp, t, atI32(t.a, q));
+        const simple = inp.text(atI32(t.name, q));
+        if (qualifier === "java.lang") {
+          f = 1;
+        } else if (pkgNode >= 0 && pkg === qualifier) {
+          f = 1;
+        } else if (simple === "*" || used.has(simple)) {
+          f = 0;
+        } else {
+          f = 2;
+          open = true;
+        }
+      }
+      fate.push(f);
+    }
+    if (open) {
+      // usedInJavadoc: the references in the doc comments javac attaches to
+      // the trees the scanner visits.
+      const docs = new JdDocRefs();
+      const docNames = new NameSet();
+      const comments = this.docComments(inp, t, root);
+      for (let i = 0; i < toI32(comments.length); i++) {
+        const c = comments[i];
+        const text = jdCommentText(inp.src, atI32(inp.tPos, c), atI32(inp.tEnd, c));
+        if (text === null) {
+          return -1;
+        }
+        docs.run(text);
+        if (docs.undecidable) {
+          return -1;
+        }
+        for (let j = 0; j < docs.nNames && j < docs.names.length; j++) {
+          docNames.addStr(docs.names[j]);
+        }
+      }
+      for (let i = 0; i < t.len(imports) && i < fate.length; i++) {
+        if (fate[i] === 2) {
+          const q = atI32(t.a, t.at(imports, i));
+          const v = docNames.has(inp.text(atI32(t.name, q))) ? 0 : 1;
+          if (i < fate.length) {
+            fate[i] = v;
+          }
+        }
+      }
+    }
     const src = inp.src;
     const n = inp.n;
     const sep = guessSeparator(src, n);
     out.n = 0;
     let at = 0;
     let any = false;
-    for (let i = 0; i < t.len(imports); i++) {
+    for (let i = 0; i < t.len(imports) && i < fate.length; i++) {
+      if (fate[i] !== 1) {
+        continue;
+      }
       const imp = t.at(imports, i);
-      const q = atI32(t.a, imp);
-      if (atI32(t.kind, q) !== N_MEMBER_SELECT) {
-        continue;
-      }
-      const qualifier = qualifiedName(inp, t, atI32(t.a, q));
-      const simple = inp.text(atI32(t.name, q));
-      let unused = false;
-      if (qualifier === "java.lang") {
-        unused = true;
-      } else if (pkgNode >= 0 && pkg === qualifier) {
-        unused = true;
-      } else if (simple === "*") {
-        unused = false;
-      } else {
-        unused = !used.has(simple);
-      }
-      if (!unused) {
-        continue;
-      }
       let end = atI32(t.end, imp);
       let e = end;
       while (e < n) {
         if (e < 0 || e >= src.length) {
           fault();
-          return false;
+          return -1;
         }
         if (toI32(src[e]) !== 32) {
           break;
@@ -420,10 +459,10 @@ export class ImportFixer {
       any = true;
     }
     if (!any) {
-      return false;
+      return 0;
     }
     out.range(src, at, n);
-    return true;
+    return 1;
   }
 
   private unmark(inp: GInput, t: JTree, q: i32, used: NameSet): void {
@@ -452,35 +491,132 @@ export class ImportFixer {
     }
   }
 
-  /** The references of the javadoc right before the token at `pos`. */
-  private javadocRefs(inp: GInput, pos: i32, used: NameSet): void {
-    const k = inp.tokenAt(pos);
-    if (k < 0 || atI32(inp.tPos, atI32(inp.kTok, k)) !== pos) {
-      return;
+  /**
+   * The toks of the doc comments javac's parser attaches to the trees the
+   * scanner visits (each scanned with its tree's first child): the package
+   * declaration's and the module's, the compilation unit's (no package, an
+   * import first), and each class's, method's, field's and enum constant's.
+   * Locals, parameters, record components and initializers get none. A
+   * tree's doc comment is the last comment that starts with `/**` among
+   * those between the token before the tree and its first token, which for
+   * the first type declaration (no package, no import) is the file's first
+   * token, and for a field or method of an implicitly declared class the
+   * token after its modifiers.
+   */
+  private docComments(inp: GInput, t: JTree, root: i32): i32[] {
+    const docs: i32[] = [];
+    const pkgNode = atI32(t.b, root);
+    const module = atI32(t.e, root);
+    const imports = atI32(t.c, root);
+    const decls = atI32(t.d, root);
+    const noImports = t.len(imports) === 0;
+    if (pkgNode >= 0 || (module < 0 && !noImports)) {
+      pushDoc(docs, docBeforeToken(inp, 0));
     }
-    // The last javadoc among the comments before the token.
-    let doc = -1;
-    const refs = inp.refs;
-    const tFlags = inp.tFlags;
-    const bn = atI32(inp.kBeforeN, k);
-    let r = atI32(inp.kBefore, k);
-    for (let j = 0; j < bn; j++) {
-      if (r < 0 || r >= refs.length) {
-        fault();
-        return;
+    if (module >= 0) {
+      pushDoc(docs, docBefore(inp, atI32(t.start, module)));
+    }
+    // Classes that are not declared by name: anonymous bodies.
+    const n = t.n;
+    const anon = newBools(n);
+    const kind = t.kind;
+    for (let x = 0; x < n && x < kind.length; x++) {
+      if (kind[x] === N_NEW_CLASS) {
+        const body = atI32(t.e, x);
+        if (body >= 0 && body < anon.length) {
+          anon[body] = true;
+        }
       }
-      const tk = refs[r];
-      if ((atI32(tFlags, tk) & TF_JAVADOC) !== 0) {
-        doc = tk;
+    }
+    for (let i = 0; i < t.len(decls); i++) {
+      const d = t.at(decls, i);
+      if (d >= 0 && d < anon.length) {
+        // Handled here, so not again below.
+        anon[d] = true;
       }
-      r = r + 1;
+      if (atI32(t.kind, d) !== N_CLASS || (atI32(t.flags, d) & FL_IMPLICIT) !== 0) {
+        continue;
+      }
+      pushDoc(docs, i === 0 && pkgNode < 0 && noImports ? docBeforeToken(inp, 0) : docBefore(inp, atI32(t.start, d)));
     }
-    if (doc < 0) {
-      return;
+    for (let x = 0; x < n && x < kind.length; x++) {
+      if (kind[x] !== N_CLASS) {
+        continue;
+      }
+      const implicit = (atI32(t.flags, x) & FL_IMPLICIT) !== 0;
+      if (!implicit && !(x < anon.length && anon[x])) {
+        pushDoc(docs, docBefore(inp, atI32(t.start, x)));
+      }
+      const members = atI32(t.f, x);
+      for (let i = 0; i < t.len(members); i++) {
+        const m = t.at(members, i);
+        const k = atI32(t.kind, m);
+        if (k !== N_METHOD && k !== N_VARIABLE) {
+          continue;
+        }
+        if (!implicit) {
+          pushDoc(docs, docBefore(inp, atI32(t.start, m)));
+          continue;
+        }
+        // topLevelMethodOrFieldDeclaration takes the comment after the modifiers.
+        const mods = atI32(t.a, m);
+        const modsEnd = mods >= 0 && atI32(t.start, mods) >= 0 ? atI32(t.end, mods) : -1;
+        if (modsEnd < 0) {
+          pushDoc(docs, docBefore(inp, atI32(t.start, m)));
+        } else {
+          const last = inp.tokenAt(modsEnd - 1);
+          if (last >= 0 && last < 2147483647) {
+            pushDoc(docs, docBeforeToken(inp, last + 1));
+          }
+        }
+      }
     }
-    scanJavadocRefs(inp.src, atI32(inp.tPos, doc), atI32(inp.tEnd, doc), used);
+    return docs;
   }
 }
+
+const pushDoc = (docs: i32[], doc: i32): void => {
+  if (doc >= 0) {
+    docs.push(doc);
+  }
+};
+
+/** The doc comment before the token that starts at byte `pos`, or -1. */
+const docBefore = (inp: GInput, pos: i32): i32 => {
+  const k = inp.tokenAt(pos);
+  if (k < 0 || atI32(inp.tPos, atI32(inp.kTok, k)) !== pos) {
+    return -1;
+  }
+  return docBeforeToken(inp, k);
+};
+
+/**
+ * The tok of the last comment starting with `/**` between token `k` and the
+ * token before it (javac's Token.comment(JAVADOC)), or -1.
+ */
+const docBeforeToken = (inp: GInput, k: i32): i32 => {
+  if (k < 0 || k >= inp.nTokens) {
+    return -1;
+  }
+  const tFlags = inp.tFlags;
+  const tPos = inp.tPos;
+  const src = inp.src;
+  let x = sub32(atI32(inp.kTok, k), 1);
+  while (x >= 0 && x < tFlags.length && x < tPos.length) {
+    const f = tFlags[x];
+    if ((f & TF_TOKEN) !== 0) {
+      return -1;
+    }
+    if ((f & TF_BLOCK_COMMENT) !== 0) {
+      const p = tPos[x];
+      if (p >= 0 && p < 2147483645 && p + 2 < src.length && toI32(src[p + 2]) === 42) {
+        return x;
+      }
+    }
+    x--;
+  }
+  return -1;
+};
 
 const matchesAt = (src: u8[], at: i32, s: string): boolean => {
   let p = at;
@@ -587,133 +723,6 @@ class NameSet {
     return false;
   }
 }
-
-const isIdStart = (c: i32): boolean =>
-  (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36 || c >= 128;
-const isIdPart = (c: i32): boolean => isIdStart(c) || (c >= 48 && c <= 57);
-
-/**
- * The identifiers javac's doc tree scanner finds in the references of a
- * javadoc: `{@link Ref}`, `{@linkplain Ref}`, `{@value Ref}`, `@see Ref`,
- * `@throws Ref`, `@exception Ref`. A reference `a.B#m(C, D[])` contributes
- * its qualifier's first name and each parameter type's first name.
- */
-const scanJavadocRefs = (src: u8[], a: i32, e: i32, used: NameSet): void => {
-  // The scan reads every byte of [a, e), so a range outside `src` faults
-  // here; inside, the length tests restate it after each call.
-  if (a >= e) {
-    return;
-  }
-  if (a < 0 || e > src.length) {
-    fault();
-    return;
-  }
-  let i = a;
-  while (i >= 0 && i < e && i < src.length) {
-    if (toI32(src[i]) !== 64) {
-      i++;
-      continue;
-    }
-    // A block tag is valid at a line start (after `*` and spaces); an inline tag after `{`.
-    const inline = i > a && i > 0 && toI32(src[i - 1]) === 123;
-    let j = i + 1;
-    while (j < e && j < src.length && isIdPart(toI32(src[j]))) {
-      j++;
-    }
-    const tag = bytesText(src, i + 1, j);
-    let isRef = false;
-    if (inline) {
-      isRef = tag === "link" || tag === "linkplain" || tag === "value";
-    } else if (atLineStart(src, a, i)) {
-      isRef = tag === "see" || tag === "throws" || tag === "exception";
-    }
-    i = j;
-    if (!isRef) {
-      continue;
-    }
-    while (
-      i < e &&
-      i < src.length &&
-      (toI32(src[i]) === 32 ||
-        toI32(src[i]) === 9 ||
-        toI32(src[i]) === 10 ||
-        toI32(src[i]) === 13 ||
-        toI32(src[i]) === 42)
-    ) {
-      if (
-        toI32(src[i]) === 42 &&
-        !(
-          i > a &&
-          i > 0 &&
-          (toI32(src[i - 1]) === 10 || toI32(src[i - 1]) === 13 || toI32(src[i - 1]) === 32 || toI32(src[i - 1]) === 9)
-        )
-      ) {
-        break;
-      }
-      i++;
-    }
-    // The qualifier: a dotted name before `#`.
-    if (i < e && i < src.length && isIdStart(toI32(src[i]))) {
-      let k = i;
-      while (k < e && k < src.length && isIdPart(toI32(src[k]))) {
-        k++;
-      }
-      used.addStr(bytesText(src, i, k));
-      while (k < e && k < src.length && (isIdPart(toI32(src[k])) || toI32(src[k]) === 46)) {
-        k++;
-      }
-      i = k;
-    }
-    if (i < e && i < src.length && toI32(src[i]) === 35) {
-      // #member(params)
-      i++;
-      while (i < e && i < src.length && isIdPart(toI32(src[i]))) {
-        i++;
-      }
-      if (i < e && i < src.length && toI32(src[i]) === 40) {
-        i++;
-        while (i >= 0 && i < e && i < src.length && toI32(src[i]) !== 41) {
-          while (i < e && i < src.length && (toI32(src[i]) === 32 || toI32(src[i]) === 44)) {
-            i++;
-          }
-          if (i < e && i < src.length && isIdStart(toI32(src[i]))) {
-            let k = i;
-            while (k < e && k < src.length && isIdPart(toI32(src[k]))) {
-              k++;
-            }
-            used.addStr(bytesText(src, i, k));
-            i = k;
-          } else if (i < e && i < src.length && toI32(src[i]) !== 41) {
-            i++;
-          }
-        }
-      }
-    }
-  }
-};
-
-/** Whether `src[i]` follows only spaces and `*` on its javadoc line. */
-const atLineStart = (src: u8[], a: i32, i: i32): boolean => {
-  let j = i - 1;
-  while (j >= a) {
-    if (j < 0 || j >= src.length) {
-      fault();
-      return false;
-    }
-    const c = toI32(src[j]);
-    if (c === 10 || c === 13) {
-      return true;
-    }
-    if (c !== 32 && c !== 9 && c !== 42) {
-      return false;
-    }
-    if (j > a && j > 0 && c === 42 && toI32(src[j - 1]) === 47) {
-      return true; // the opening /**
-    }
-    j--;
-  }
-  return true;
-};
 
 export const isStaticImport = (t: JTree, imp: i32): boolean =>
   atI32(t.kind, imp) === N_IMPORT && (atI32(t.flags, imp) & FL_STATIC) !== 0;

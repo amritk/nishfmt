@@ -6,6 +6,7 @@ nishfmt is MIT licensed ([LICENSE](LICENSE)). Its formatters for Java, Kotlin, R
 | --- | --- | --- | --- | --- |
 | C++ | clang-format 23.1.5 (LLVM) | Apache-2.0 WITH LLVM-exception | — | Not ported: nishfmt's C++ formatter is its own code, written to make clang-format's decisions. No LLVM code is included. |
 | Java | google-java-format 2.0.0 | Apache-2.0 | Copyright 2015, 2016, 2019, 2026 Google Inc. | `src/java/` |
+| Java | the Unicode Character Database, as JDK 21's java.lang.Character answers from it | Unicode-3.0 | Copyright © Unicode, Inc. | `src/java/jchar_table.ts` (generated tables) |
 | Kotlin, Java | google-java-format 1.28.0: the Doc engine ktfmt runs on, and the token input and comment re-indentation both languages share. ktfmt 0.65 runs on 1.23.0 and Java on 2.0.0; the ported parts give the same output in all three ([tools/kotlin/NOTES.md](tools/kotlin/NOTES.md#srcgdocs-version)) | Apache-2.0 | Copyright 2015, 2016 Google Inc. | `src/gdoc/` |
 | Kotlin | ktfmt 0.65 | Apache-2.0 | Copyright (c) Meta Platforms, Inc. and affiliates | `src/kotlin/` |
 | Kotlin | the Kotlin compiler 2.4.10 and the IntelliJ platform's PsiBuilderImpl | Apache-2.0 | Copyright JetBrains s.r.o. and Kotlin Programming Language contributors | `src/kotlin/` (lexer and parser) |
@@ -328,7 +329,7 @@ SUCH DAMAGE.
 
 ## Unicode License V3
 
-Applies to the Unicode Character Database tables generated into `src/swift/unicode_data.ts`, and to the Unicode data in unicode-ident, generated into `src/rust/uident_table.ts`.
+Applies to the Unicode Character Database tables generated into `src/swift/unicode_data.ts`, to the Unicode data in unicode-ident, generated into `src/rust/uident_table.ts`, and to the Unicode data in JDK 21's java.lang.Character, generated into `src/java/jchar_table.ts`.
 
 ```text
 UNICODE LICENSE V3

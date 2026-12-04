@@ -117,6 +117,54 @@ From the javadoc port (#17), in `src/java/javadoc.ts` and `src/java/comments.ts`
   reference moves to JDK 23 or later, it needs a CommonMark port, and the
   visitor must record the Markdown javadoc positions.
 
+## Unused imports and doc comments
+
+RemoveUnusedImports keeps an import a doc comment uses: `usedInJavadoc`
+takes the names in the `DCReference`s of the doc comment trees javac attaches
+to the trees its scanner visits. `src/java/docrefs.ts` decides which names
+those are. It is not a port: it is nishfmt's own code, written to make the
+decisions javac 21 makes (the comment text JavadocTokenizer gives,
+DocCommentParser's tree and ReferenceParser's signatures) without
+translating javac's code. It builds no tree. It walks the comment the way
+DocCommentParser does and keeps the qualifier's first name and the
+parameter types' names of each reference (`{@link}`, `{@linkplain}`,
+`{@value}`, `@see`, `@throws`, `@exception`, `@provides`, `@uses`,
+`@serialField`). It drops the names inside a part javac turns into an
+erroneous node: an unterminated `{@return ...`, a `@see` with a qualified
+parameter type that does not resolve, a malformed `{@value}` format.
+`src/java/imports.ts` finds the comments: the package's, the module's, the
+compilation unit's, and each class's, method's, field's and enum constant's.
+Locals, parameters, record components and initializers get none.
+
+javac reads a doc comment with a UnicodeReader of its own, so a unicode
+escape in it counts as the character it names (`{\u0040link Foo}` keeps
+`Foo`, and `{\\u0040link Foo}` is text). An escape's four digits are the
+ones Character.digit takes in base 16, which include other scripts' decimal
+digits and the fullwidth forms.
+
+A signature is parsed the way javac's parseType reads one:
+
+- A blank ends an identifier.
+- Selects after a primitive or array type parse (`X[].length` counts `X`).
+- In a qualifier, type annotations are part of the tree, so their names
+  count (`List<@A String>` counts `List`, `A` and `String`).
+- An annotation right after a name's identifier is illegal unless `[`
+  follows (`X@Y` is an error).
+- In parameter types, any annotation is an error
+  (`dc.ref.annotations.not.allowed`).
+
+`removeUnused` answers -1, and the file is skipped, for any of these:
+
+- an escape that is broken or names a surrogate;
+- a signature form the walker does not model (an annotation with
+  arguments, `.class`, a type annotation before an array's brackets);
+- a non-ASCII character whose java.lang.Character class matters.
+
+`src/java/jchar_table.ts` holds, for every UTF-16 unit, JDK 21's
+java.lang.Character answers: isWhitespace, the identifier start and part
+tests, and Character.digit in base 16. `tools/java/jchar/Mk.java`
+generates it.
+
 ## Where each class went
 
 | google-java-format 2.0.0 | nishfmt |
@@ -125,7 +173,7 @@ From the javadoc port (#17), in `src/java/javadoc.ts` and `src/java/comments.ts`
 | `JavaInputAstVisitor`, `DimensionHelpers`, `TypeNameClassifier` | `src/java/visitor.ts` |
 | `JavacTokens`, `JavaInput`, javac's parser | `src/java/lexer.ts`, `src/java/parser.ts`, `src/java/ast.ts`, `src/gdoc/input.ts` |
 | `Cleanups`, `CleanupPass`, `CleanupScanner`, `Edit`, `Formatter` | `src/java/cleanups.ts`, `src/java/run.ts` |
-| `ImportOrderer`, `RemoveUnusedImports` | `src/java/imports.ts` |
+| `ImportOrderer`, `RemoveUnusedImports` | `src/java/imports.ts`; the javadoc references `src/java/docrefs.ts`, `src/java/jchar_table.ts` |
 | `ModifierOrderer` | `src/java/modifiers.ts` |
 | `StringWrapper` | `src/java/strings.ts`, `src/java/partial.ts` |
 | `javadoc/*`, `JavaCommentsHelper` | `src/java/javadoc.ts`, `src/java/comments.ts`, `src/gdoc/comments.ts` |
@@ -214,3 +262,17 @@ for declarations. #43's first head, 9e7e7ad, made
 `javac_primitive_array_class_literal_statement` (`int[].class.foo(2);`)
 format and, by #42's record, formatted these too. Dropping `this.rejected =
 true;` from `checkExprStat` formats all three, which these cases catch.
+
+The `unused_import_*` cases pin the doc comment references:
+
+| Case | What it pins |
+| --- | --- |
+| `unused_import_module_doc` | the module's doc comment |
+| `unused_import_package_doc` | the package declaration's doc comment |
+| `unused_import_unit_doc` | the compilation unit's doc comment, before an import |
+| `unused_import_value_format` | `{@value}` with a format |
+| `unused_import_see_qualified_param` | a `@see` signature with a qualified parameter type |
+| `unused_import_unterminated_return` | an unterminated `{@return`, which turns erroneous |
+| `unused_import_doc_tree` | which trees get a doc comment, and block tags that are not references |
+| `unused_import_doc_unicode_escape` | unicode escapes read as javac's comment reader reads them |
+| `unused_import_doc_signature_forms` | a blank that ends a parameter type or name; a select after an array or primitive type; type annotations in a qualifier, counted or illegal |

@@ -74,7 +74,14 @@ export const formatJava = (e: JavaEngine, path: string, src0: u8[], n0: i32, out
   // Whether a pass after the last parse changed the text.
   let changed = false;
   // REMOVE_UNUSED_IMPORTS.
-  if (e.imports.removeUnused(e.inp, e.tree, e.root, e.buf1)) {
+  const removed = e.imports.removeUnused(e.inp, e.tree, e.root, e.buf1);
+  if (removed < 0) {
+    if (e.debug) {
+      console.error(`${path}: cannot tell what a doc comment references`);
+    }
+    return false;
+  }
+  if (removed > 0) {
     src = sliceU8s(e.buf1.buf, 0, e.buf1.n);
     n = e.buf1.n;
     if (!lexJava(e.inp, src, n) || !parseJava(e, path)) {
