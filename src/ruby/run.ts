@@ -9,6 +9,7 @@ import { add32 } from "../core/arr";
 import { fault } from "../core/fault";
 import { Out } from "../core/out";
 import { rbSplitComma } from "./ast";
+import { rbEncodingHandled } from "./encoding";
 import { RbSource } from "./source";
 import { RbTeam } from "./team";
 
@@ -133,7 +134,7 @@ const rbDumpOffenses = (e: RubyEngine, path: string, src: RbSource): void => {
 
 /** The outcome of one inspection loop. */
 class RbLoopResult {
-  ok: boolean = true; // false: a source does not parse
+  ok: boolean = true; // false: a source does not parse, or is read in an encoding this port does not match
   changed: boolean = false;
   text: string = "";
   pts: i32[];
@@ -215,7 +216,7 @@ const rbInspectionLoop = (e: RubyEngine, path: string, pts0: i32[]): RbLoopResul
     // A source that does not parse ends RuboCop's loop: the first one is
     // left as it is, and a corrected one is what RuboCop writes, broken.
     // Either way the file is left as it is.
-    if (!rs.valid) {
+    if (!rs.valid || !rbEncodingHandled(rs)) {
       res.ok = false;
       return res;
     }

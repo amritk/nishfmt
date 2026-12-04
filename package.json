@@ -497,6 +497,7 @@
       "src/ruby/cops/style_word_array.ts",
       "src/ruby/cops/style_yoda_condition.ts",
       "src/ruby/cops/style_zero_length_predicate.ts",
+      "src/ruby/encoding.ts",
       "src/ruby/env.ts",
       "src/ruby/help.ts",
       "src/ruby/lexer.ts",

@@ -59,3 +59,21 @@ rather than by reading alone:
 - `genexceptions.rb` and `nil.methods` depend on what the RuboCop process
   loads; compare them between the two versions in one environment before
   regenerating, since the committed tables come from another one.
+
+## Guard cases
+
+Cases in `tests/cases/ruby/` that pass on the binary before the change they
+came with, and hold the line it moved:
+
+- `encoding_binary_ascii.rb` and `encoding_windows_1252_ascii.rb` (with the
+  magic-comment encodings, `src/ruby/encoding.ts`): a file in an encoding
+  other than UTF-8 whose source is ASCII formats as RuboCop formats it; the
+  skips for non-ASCII sources in those encodings must not reach it. Both
+  fail on a mutation where `rbEncodingHandled` answers false for every
+  encoding but UTF-8.
+- `encoding_us_ascii_regexp_utf8_escape.rb` (same change): regexp escapes
+  past ASCII that spell UTF-8 characters, or sit in a binary (`n`) regexp,
+  are read by Prism, so RuboCop formats the file; only bytes that are not
+  UTF-8 make it skip (`skip_encoding_us_ascii_regexp_escape.rb`,
+  `skip_encoding_us_ascii_regexp_split_char.rb`). It fails on a mutation
+  where `rbEncRegexp` answers RB_RX_INVALID for every escape past ASCII.

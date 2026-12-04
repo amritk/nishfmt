@@ -11,6 +11,7 @@ import { fault } from "../../core/fault";
 import { sub32 } from "../../core/arr";
 import { NT_BEGIN, NT_CLASS, NT_DEF, NT_DEFS, NT_MODULE, NT_SCLASS, RbAst, V_NIL, vTag } from "../ast";
 import { RbRewriter } from "../rewriter";
+import { rbEncReparseUnequal } from "../encoding";
 import { RbSource } from "../source";
 
 /** UTF-8 bytes of a nish string to code points. */
@@ -164,6 +165,8 @@ export const scnVerifiedByReparse = (src: RbSource, rw: RbRewriter, s: i32, e: i
     }
     origA = os.a;
     origRoot = os.root;
+  } else if (rbEncReparseUnequal(src, scope)) {
+    return false;
   }
   const rs = new RbSource(frag, path);
   if (!rs.valid) {
