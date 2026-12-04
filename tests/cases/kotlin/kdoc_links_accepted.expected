@@ -1,0 +1,13 @@
+/**
+ * [A.B], [`top level`.c], [val.in], [A.](https://example.com), [A.][b], `[A.]`
+ *
+ * @param a the a
+ * @throws IllegalStateException when
+ *
+ * ```
+ * [A.]
+ * ```
+ *
+ * @see A.B
+ */
+class A
