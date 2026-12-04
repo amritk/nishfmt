@@ -1789,7 +1789,15 @@ export class Formatter {
           (fwAt(d.kind, lineStart) === KW_INLINE &&
             fwAt(d.nxt, lineStart) >= 0 &&
             fwAt(d.kind, fwAt(d.nxt, lineStart)) === KW_NAMESPACE);
-        const isControl = tt === TT_CONTROL_STATEMENT_LBRACE || tt === TT_ELSE_LBRACE;
+        // (The first token past leading comments: clang-format's FirstNonComment.)
+        let fnc = lineStart;
+        while (fnc !== last && fwAt(d.kind, fnc) === K_COMMENT) {
+          fnc = fwAt(d.nxt, fnc);
+        }
+        // (clang-format's IsCtrlStmt leaves `switch` out: its empty `{}`
+        // closes up like any other.)
+        const isControl =
+          (tt === TT_CONTROL_STATEMENT_LBRACE && fwAt(d.kind, fnc) !== KW_SWITCH) || tt === TT_ELSE_LBRACE;
         const af = fwAt(d.lFirst, a);
         const emptyBody = fwAt(d.kind, af) === P_RBRACE && fwAt(d.lOpen, a) === l;
         const lineIsBlockOnly = lineStart === last;
@@ -1828,11 +1836,6 @@ export class Formatter {
         }
         // clang-format's tryMergeSimpleBlock splits any block on a line that
         // starts with a control keyword, `try`, `catch` or `}`.
-        // (The first token past leading comments: clang-format's FirstNonComment.)
-        let fnc = lineStart;
-        while (fnc !== last && fwAt(d.kind, fnc) === K_COMMENT) {
-          fnc = fwAt(d.nxt, fnc);
-        }
         const fk0 = fwAt(d.kind, fnc);
         const ctrlFirst =
           fk0 === KW_IF ||
