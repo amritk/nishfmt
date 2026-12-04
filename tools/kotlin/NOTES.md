@@ -164,3 +164,35 @@ managed kind; commas kept or put back on lists that break; and KDoc and
 multiline strings under 4-space blocks. Each fails on the Meta port. The
 `unclosed_*.kts` cases keep their input as expected: ktfmt rejects them in
 every style.
+
+## JetBrains/kotlin
+
+Running nishfmt over JetBrains/kotlin (71,625 files, of which ktfmt rejects
+23,400) found the differences below, each fixed with a case in
+`tests/cases/kotlin/`:
+
+| Case | What ktfmt 0.65 does |
+| --- | --- |
+| `function_body_line_comment` | `emitFunctionDeclaration` formats an expression body through `formatInitializerExpression`, as a property's initializer, so a `//` after `=` leaves the body at the continuation indent (0.64's INDEPENDENT break inside the indented block did not) |
+| `bom_changed` | `KotlinCode(file)` drops a leading byte order mark, and `Main` writes a file only when the result differs from `code.toString()`: a changed file loses its mark |
+| `mixed_line_breaks_formatted` | the same test: a formatted file with mixed line breaks is left as it is, since `toString()` joins its lines with the guessed separator |
+| `unused_imports_only` | `JavaOutput.getFormatReplacements` makes no replacement in a text with no token and no comment, so what the removed imports leave comes back as it was |
+| `next_line_char` | on the JVM, `Char.isWhitespace` is `Character.isWhitespace` or `isSpaceChar`: U+0085 is neither, in KDoc and in multiline strings |
+| `property_blank_line` | 0.65's `emitPropertyDeclaration` wishes no blank line around a property (0.64's conditional wish kept the input's) |
+| `skip_kdoc_link_trailing_dot`, `skip_kdoc_see_trailing_dot`, `skip_kdoc_link_range` | `Parser.parse` collects every `PsiErrorElement`, which parses each KDoc's `MARKDOWN_LINK` with `KDocLinkParser`: `[A.]`, `@see A.` and `[A.B.C...]` are errors |
+| `skip_reparse_local_property_call`, `skip_reparse_interface_in_expression`, `skip_reparse_class_in_expression`, `skip_reparse_import_comment` | `addRedundantElements` parses the pretty printed code, so a layout that changes the parse (a break before a call's `(`, an import split over lines) is a `ParseError`; nishfmt now parses every changed layout rather than reading it through the input's tree |
+
+Guards, each passing on main at 59bff4e, and the one-line mutation of the
+fix each was run against:
+
+| Guard | What it holds | Fails on |
+| --- | --- | --- |
+| `bom_unchanged` | a formatted file keeps its byte order mark | `formatKotlin` never answering the file as it was (`false &&` before `ktSameAsCode`) |
+| `mixed_line_breaks_changed` | a changed file with mixed line breaks is written with the guessed separator | `ktSameAsCode` answering true |
+| `kdoc_links_accepted` | links KDocLinkParser accepts, and `[A.]` where the KDoc lexer makes no link (before `(` or `[`, in a code span or fence) | the KDoc lexer taking a `[A.]` before `(` or `[` as a link (`after >= 0` alone) |
+| `reparse_accepted` | layouts that parse again, and the trailing comma the tree of the reparsed layout adds to a call the layout broke | no trailing-comma pass after the reparse (`if (false)` for `if (e.parsed)`) |
+
+`binaryOpStackOverflow.kt` (a chain of about 2,500 `+`) is not a rejection:
+ktfmt throws `StackOverflowError` in `Parser.parse`'s recursive
+`collectDescendantsOfType` walk, a limit of the JVM's thread stack that
+nishfmt does not copy, so nishfmt formats the file.
