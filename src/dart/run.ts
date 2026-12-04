@@ -4,7 +4,7 @@
 // 3.14.1 pins (BSD-3-Clause, Copyright the Dart project authors).
 
 import { add32, atI32, mul32, newI32s, sub32 } from "../core/arr";
-import { fault } from "../core/fault";
+import { fault, faultReset } from "../core/fault";
 import { Out } from "../core/out";
 import { stableSort } from "../core/sort";
 import { DtFileConfig, dtConfigFor } from "./config";
@@ -85,6 +85,11 @@ export const formatDart = (e: DartEngine, path: string, src: u8[], n: i32, out: 
   p.patterns = patterns;
   p.primaryCtors = primaryCtors;
   let unit = p.parseUnit();
+  // A fault after the parse failed is the failure's: the file does not
+  // parse, and the plain scan below may yet parse it.
+  if (p.failed && !p.faultBefore) {
+    faultReset();
+  }
   if (toks.npred > 0 && (p.failed || !dtPredictionsHeld(toks))) {
     // The scanner split a `>>` the parser would not have: parse as it reads.
     if (e.debug) {
@@ -95,6 +100,9 @@ export const formatDart = (e: DartEngine, path: string, src: u8[], n: i32, out: 
     p.patterns = patterns;
     p.primaryCtors = primaryCtors;
     unit = p.parseUnit();
+    if (p.failed && !p.faultBefore) {
+      faultReset();
+    }
   }
   const t2 = monotonicNanos();
   if (p.failed) {

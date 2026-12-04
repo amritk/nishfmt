@@ -139,8 +139,9 @@ export const K_REQUIRED: i32 = 59;
 export const K_SET: i32 = 60;
 export const K_STATIC: i32 = 61;
 export const K_TYPEDEF: i32 = 62;
-export const K_AUGMENT: i32 = 63;
-export const K_LAST_BUILTIN: i32 = 63;
+// `augment` (63) is a keyword only with the augmentations experiment,
+// which 3.14 does not enable: the scanner makes it an identifier.
+export const K_LAST_BUILTIN: i32 = 62;
 // Contextual keywords.
 export const K_ASYNC: i32 = 70;
 export const K_AWAIT: i32 = 71;
@@ -182,7 +183,6 @@ export const dtKeyword = (src: u8[], a: i32, b: i32): i32 => {
       if (dtIs(src, a, n, "abstract")) return K_ABSTRACT;
       if (dtIs(src, a, n, "async")) return K_ASYNC;
       if (dtIs(src, a, n, "await")) return K_AWAIT;
-      if (dtIs(src, a, n, "augment")) return K_AUGMENT;
       return K_NONE;
     case 98: // b
       if (dtIs(src, a, n, "break")) return K_BREAK;
