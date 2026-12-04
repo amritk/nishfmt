@@ -3528,8 +3528,8 @@ const spaceBeforeCode = (d: Doc, l: i32, r: i32): boolean => {
   if (lk === P_COMMA && rt !== TT_OVERLOADED_OPERATOR_LPAREN) {
     return true;
   }
-  if (rk === P_COMMA || rk === P_SEMI) {
-    return lk === P_SEMI && rk === P_SEMI ? false : false;
+  if (rk === P_COMMA) {
+    return false;
   }
   if (
     rt === TT_CTOR_INITIALIZER_COLON ||
@@ -3617,6 +3617,11 @@ const spaceBeforeCode = (d: Doc, l: i32, r: i32): boolean => {
     ((lt === TT_BINARY_OPERATOR || lt === TT_ENUM_EQUAL || lt === TT_CONDITIONAL_EXPR) && rk !== P_RPAREN)
   ) {
     return true;
+  }
+  // (A `;` gets no space but after an operator: `int f = ;`, which
+  // clang-format's spaceRequiredBetween decides only after the rule above.)
+  if (rk === P_SEMI) {
+    return false;
   }
   if (rt === TT_TRAILING_UNARY_OPERATOR) {
     return false;
