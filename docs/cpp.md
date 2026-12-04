@@ -49,6 +49,9 @@ against clang-format's behaviour and source.
   (`fault_greater_pair_glued.cpp`).
 - Objective-C beyond declarations: a header with literals, `@implementation`
   or method bodies is left untouched.
+- whole files that import a header unit (`import <vector>;`), whose tokens
+  clang-format keeps as an implicit string
+  (`tests/cases/cpp/skip_import_header_unit.cpp`).
 
 `--width` and `--indent` change the column limit (120) and indent width (2)
 for C++ only; every other language uses its reference tool's defaults.
