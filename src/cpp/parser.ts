@@ -3785,8 +3785,8 @@ const P_EXCLAIM_SENTINEL: i32 = -1000;
 
 /**
  * The words clang-format's tryToParseLambda reads between a lambda's `]`
- * and its `{`: names, simple types and a few keywords. Any other keyword
- * (`public`, `__attribute__`) means no lambda.
+ * and its `{`: names, simple types, attributes (`__attribute__`) and a few
+ * keywords. Any other keyword (`public`) means no lambda.
  */
 const lambdaWord = (k: i32): boolean => {
   if (isIdentKind(k) || isSimpleTypeKind(k)) {
@@ -3795,8 +3795,11 @@ const lambdaWord = (k: i32): boolean => {
   switch (k) {
     case KW_AUTO:
     case KW_CLASS:
+    case KW_STRUCT:
+    case KW_UNION:
     case KW_TEMPLATE:
     case KW_TYPENAME:
+    case KW_ATTRIBUTE:
     case KW_CONST:
     case KW_CONSTEXPR:
     case KW_CONSTEVAL:
