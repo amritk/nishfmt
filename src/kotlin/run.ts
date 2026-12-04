@@ -3,13 +3,13 @@
 // Ported from ktfmt 0.65's Formatter and KotlinCode (Apache License 2.0,
 // Copyright (c) Meta Platforms, Inc. and affiliates).
 
-import { atI32, growI32, sliceU8s } from "../core/arr";
+import { atI32, sliceU8s } from "../core/arr";
 import { fault } from "../core/fault";
 import { guessSep } from "../core/files";
 import { Out } from "../core/out";
 import { GEngine } from "../gdoc/engine";
 import { GInput } from "../gdoc/input";
-import { KBuilder, isWsOrComment } from "./builder";
+import { KBuilder } from "./builder";
 import { rewriteKotlinComment } from "./comments";
 import { tokenizeKotlin } from "./input";
 import { kdocHasLinkError } from "./kdoclinks";
@@ -18,15 +18,15 @@ import { KMultilineStrings } from "./mlstring";
 import { K_MAX_WIDTH } from "./options";
 import { KParser } from "./parser";
 import { KPasses } from "./passes";
-import { T_DOC_COMMENT, T_WHITE_SPACE, ktTypeName } from "./types";
+import { T_DOC_COMMENT, ktTypeName } from "./types";
 import { KVisitor } from "./visitor";
 
 // FFKPROF: nanoseconds per phase, summed over a worker's files (module
 // storage outlives the per-file regions): 1 parse, 2 passes, 3 tokenize,
 // 4 visit, 5 layout, 6 the rest; 7 counts parses; 8-10 split parsing into
 // lexing, parsing and building the tree; 11 and 13 count reparses after the
-// passes and for the multi-line string pass; 12 times addCommasMapped; 14
-// and 15 count markers and nodes.
+// passes and for the multi-line string pass; 12 is unused; 14 and 15
+// count markers and nodes.
 const KPROF = new BigInt64Array(16);
 
 /** prof[i], or 0 for a slot it does not have. */
@@ -61,18 +61,13 @@ const kNanos = (t0: i64, t1: i64): i64 => toI64(toU64(t1) - toU64(t0));
 export const kprofPrint = (): void => {
   const m = toI64(1000000);
   console.error(
-    `kotlin: parse ${kprofAt(KPROF, 1) / m} (${kprofAt(KPROF, 7)} parses) passes ${kprofAt(KPROF, 2) / m} tokenize ${kprofAt(KPROF, 3) / m} visit ${kprofAt(KPROF, 4) / m} layout ${kprofAt(KPROF, 5) / m} after ${kprofAt(KPROF, 6) / m} ms; lex ${kprofAt(KPROF, 8) / m} parser ${kprofAt(KPROF, 9) / m} build ${kprofAt(KPROF, 10) / m}; reparses: steps ${kprofAt(KPROF, 11)} commas-mapped ${kprofAt(KPROF, 12) / m} ms; trim ${kprofAt(KPROF, 13)} markers ${kprofAt(KPROF, 14)} nodes ${kprofAt(KPROF, 15)}`,
+    `kotlin: parse ${kprofAt(KPROF, 1) / m} (${kprofAt(KPROF, 7)} parses) passes ${kprofAt(KPROF, 2) / m} tokenize ${kprofAt(KPROF, 3) / m} visit ${kprofAt(KPROF, 4) / m} layout ${kprofAt(KPROF, 5) / m} after ${kprofAt(KPROF, 6) / m} ms; lex ${kprofAt(KPROF, 8) / m} parser ${kprofAt(KPROF, 9) / m} build ${kprofAt(KPROF, 10) / m}; reparses: steps ${kprofAt(KPROF, 11)}; trim ${kprofAt(KPROF, 13)} markers ${kprofAt(KPROF, 14)} nodes ${kprofAt(KPROF, 15)}`,
   );
 };
 
 /** One worker's reusable Kotlin state. */
 export class KotlinEngine {
   lx: KLexemes;
-  // The code lexemes of the text before and after pretty printing.
-  mInStart: i32[];
-  mInEnd: i32[];
-  mOutStart: i32[];
-  mOutEnd: i32[];
   b: KBuilder;
   p: KParser;
   inp: GInput;
@@ -95,10 +90,6 @@ export class KotlinEngine {
   constructor() {
     this.profT = [toI64(0), toI64(0), toI64(0), toI64(0), toI64(0), toI64(0)];
     this.lx = new KLexemes();
-    this.mInStart = new Array<i32>(256);
-    this.mInEnd = new Array<i32>(256);
-    this.mOutStart = new Array<i32>(256);
-    this.mOutEnd = new Array<i32>(256);
     this.b = new KBuilder(this.lx);
     this.p = new KParser(this.b);
     this.inp = new GInput();
@@ -452,25 +443,17 @@ const formatKotlin0 = (e: KotlinEngine, path: string, src0: u8[], n0: i32, out: 
         pob[i] = toU8(32);
       }
     }
-    // addRedundantElements, read through the tree of the text before
-    // pretty printing (whose code tokens the output keeps), unless that fails.
-    let mapped = 0;
+    // addRedundantElements parses the pretty printed code, when it is not
+    // the text it was printed from, and Parser.parse throws on any error
+    // element: a layout that changes the parse (a break before a call's `(`,
+    // an import split over lines) is a ParseError, and the file is skipped.
     if (!sameText(po.buf, po.n, e.cur, e.curN)) {
-      const tm = e.prof ? monotonicNanos() : toI64(0);
-      mapped = addCommasMapped(e, po.buf, po.n);
-      if (e.prof) {
-        kprofAdd(KPROF, 12, kNanos(tm, monotonicNanos()));
-      }
-    }
-    if (mapped === 1) {
-      setCur(e, e.buf2.buf, e.buf2.n);
-      continue;
-    }
-    setCur(e, po.buf, po.n);
-    if (mapped === -1 || e.parsed) {
+      setCur(e, po.buf, po.n);
       if (!ensureParsed(e, path)) {
         return false;
       }
+    }
+    if (e.parsed) {
       e.passes.reset(e.cur, e.curN);
       if (e.passes.addTrailingCommas(0, e.buf2)) {
         setCur(e, e.buf2.buf, e.buf2.n);
@@ -529,194 +512,6 @@ const sameText = (a: u8[], an: i32, b: u8[], bn: i32): boolean => {
     }
   }
   return true;
-};
-
-/**
- * The trailing-comma pass over the pretty printer's output `buf[0, n)` with
- * the current tree: -1 when the output's code lexemes do not line up with
- * the input's, 1 when commas went into `e.buf2`, 0 when none were needed.
- */
-const addCommasMapped = (e: KotlinEngine, buf: u8[], n: i32): i32 => {
-  const a = e.lx;
-  const cnt = a.count;
-  if (cnt < 0 || cnt > 1073741822) {
-    fault();
-    return -1;
-  }
-  const need = cnt + 1;
-  if (toI32(e.mInStart.length) < need) {
-    e.mInStart = growI32(e.mInStart, need * 2);
-    e.mInEnd = growI32(e.mInEnd, need * 2);
-    e.mOutStart = growI32(e.mOutStart, need * 2);
-    e.mOutEnd = growI32(e.mOutEnd, need * 2);
-  }
-  const inStart = e.mInStart;
-  const inEnd = e.mInEnd;
-  const outStart = e.mOutStart;
-  const outEnd = e.mOutEnd;
-  const aType = a.type;
-  const aStart = a.start;
-  const aEnd = a.end;
-  const aSrc = a.src;
-  // The pretty printer writes the code lexemes in order, as they were, and
-  // changes only the whitespace and comments around them, so each one is
-  // found by skipping whitespace (and comments, where the input had some
-  // before it) from where the last one ended.
-  let m = 0;
-  let j = 0;
-  let gap = false; // whether a comment came before this lexeme in the input
-  for (let i = 0; i < cnt; i++) {
-    if (i >= aType.length || i >= aStart.length || i >= aEnd.length) {
-      fault();
-      return -1;
-    }
-    const ty = aType[i];
-    if (isWsOrComment(ty)) {
-      if (ty !== T_WHITE_SPACE) {
-        gap = true;
-      }
-      continue;
-    }
-    const st = aStart[i];
-    const en = aEnd[i];
-    const len64 = toI64(en) - toI64(st);
-    if (len64 < toI64(-2147483648) || len64 > toI64(2147483647)) {
-      fault();
-      return -1;
-    }
-    const len = toI32(len64);
-    // Lexemes that touched in the input touch in the output unless the
-    // printer put whitespace between them (a lexeme that starts with
-    // whitespace is a string part, which goes out as it was).
-    const adjacent = !gap && i > 0 && aEnd[i - 1] === st;
-    if (!adjacent || !kSameAt(aSrc, st, len, buf, n, j)) {
-      j = gap ? kSkipWsAndComments(buf, n, j) : kSkipWs(buf, n, j);
-    }
-    gap = false;
-    const jEnd = toI64(j) + toI64(len);
-    if (j < 0 || jEnd > toI64(n)) {
-      return -1;
-    }
-    // Soft keywords the parser remapped carry another type; compare text.
-    let x = st;
-    let y = j;
-    for (let k = 0; k < len; k++) {
-      if (x < 0 || x >= aSrc.length || y >= buf.length) {
-        fault();
-        return -1;
-      }
-      if (aSrc[x] !== buf[y]) {
-        return -1;
-      }
-      x++;
-      y++;
-    }
-    if (m >= inStart.length || m >= inEnd.length || m >= outStart.length || m >= outEnd.length) {
-      fault();
-      return -1;
-    }
-    // j + len is at most n, an i32.
-    const jn = toI32(jEnd);
-    inStart[m] = st;
-    inEnd[m] = en;
-    outStart[m] = j;
-    outEnd[m] = jn;
-    m++;
-    j = jn;
-  }
-  if (kSkipWsAndComments(buf, n, j) !== n) {
-    return -1;
-  }
-  e.passes.reset(e.cur, e.curN);
-  return e.passes.addTrailingCommasMapped(0, buf, n, inStart, inEnd, outStart, outEnd, m, e.buf2);
-};
-
-/** Whether `src[a, a + len)` occurs in `buf[0, n)` at `j`. */
-const kSameAt = (src: u8[], a: i32, len: i32, buf: u8[], n: i32, j: i32): boolean => {
-  if (j < 0 || toI64(j) + toI64(len) > toI64(n)) {
-    return false;
-  }
-  let x = a;
-  let y = j;
-  for (let k = 0; k < len; k++) {
-    if (x < 0 || x >= src.length || y >= buf.length) {
-      fault();
-      return false;
-    }
-    if (src[x] !== buf[y]) {
-      return false;
-    }
-    x++;
-    y++;
-  }
-  return true;
-};
-
-/** The first offset from `j` that is not a space, tab or newline. */
-const kSkipWs = (buf: u8[], n: i32, j0: i32): i32 => {
-  let j = j0;
-  while (j < n) {
-    if (j < 0 || j >= buf.length) {
-      fault();
-      return n;
-    }
-    const c = toI32(buf[j]);
-    if (c !== 32 && c !== 9 && c !== 10 && c !== 13 && c !== 12) {
-      break;
-    }
-    j++;
-  }
-  return j;
-};
-
-/** The first offset from `j` past whitespace and Kotlin comments (block comments nest). */
-const kSkipWsAndComments = (buf: u8[], n: i32, j0: i32): i32 => {
-  if (j0 < 0) {
-    return -1;
-  }
-  if (n < 0) {
-    return j0;
-  }
-  if (n > buf.length) {
-    // `buf` holds the `n` bytes of the printed text.
-    fault();
-    return -1;
-  }
-  let j = kSkipWs(buf, n, j0);
-  while (j >= 0 && j < n - 1 && j < buf.length - 1 && toI32(buf[j]) === 47) {
-    const c = toI32(buf[j + 1]);
-    if (c === 47) {
-      while (j >= 0 && j < n && j < buf.length && toI32(buf[j]) !== 10 && toI32(buf[j]) !== 13) {
-        j++;
-      }
-    } else if (c === 42) {
-      let depth = 1;
-      j += 2;
-      while (j >= 0 && j < n && j < buf.length && depth > 0) {
-        if (j < n - 1 && j < buf.length - 1 && toI32(buf[j]) === 47 && toI32(buf[j + 1]) === 42) {
-          // Each level takes two bytes, so the depth stays below the length.
-          if (depth >= buf.length) {
-            fault();
-            return -1;
-          }
-          depth++;
-          j += 2;
-        } else if (j < n - 1 && j < buf.length - 1 && toI32(buf[j]) === 42 && toI32(buf[j + 1]) === 47) {
-          depth--;
-          j += 2;
-        } else {
-          j++;
-        }
-      }
-      if (depth > 0) {
-        return -1;
-      }
-    } else {
-      break;
-    }
-    j = kSkipWs(buf, n, j);
-  }
-  return j;
 };
 
 /** Whether `.trimIndent()` or `.trimMargin()` occurs, so the multi-line string pass has work. */
