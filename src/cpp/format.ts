@@ -1824,9 +1824,9 @@ export class Formatter {
           while (after >= 0 && fwAt(d.kind, after) === K_COMMENT) {
             after = fwAt(d.nxt, after);
           }
-          // `};` may carry a trailing comment.
+          // `};` may carry a trailing comment, and the lines continuing its section.
           let afterSemi = after >= 0 ? fwAt(d.nxt, after) : -1;
-          while (afterSemi >= 0 && fwAt(d.kind, afterSemi) === K_COMMENT && fwAt(d.nl, afterSemi) === 0) {
+          while (afterSemi >= 0 && fwAt(d.kind, afterSemi) === K_COMMENT) {
             afterSemi = fwAt(d.nxt, afterSemi);
           }
           if (after < 0 || (fwAt(d.kind, after) === P_SEMI && afterSemi < 0)) {
