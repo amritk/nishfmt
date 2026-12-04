@@ -181,6 +181,10 @@ const isIdentChar = (c: i32): boolean =>
 
 const isDigit = (c: i32): boolean => c >= 48 && c <= 57;
 
+/** clang's isAsciiIdentifierContinue: a letter, digit or underscore. */
+const isAsciiIdentChar = (c: i32): boolean =>
+  (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c === 95;
+
 /**
  * clang's isRawStringDelimBody: a letter, digit, underscore, period or
  * punctuation byte (the double quote, dollar, at and backtick included) other
@@ -1142,23 +1146,34 @@ export const lex = (d: Doc): boolean => {
         }
       }
     } else if (isDigit(c) || (c === 46 && isDigit(d.at(i + 1)))) {
+      // clang's LexNumericConstant: a sign goes on after `e` or `E`, but
+      // in a hexadecimal literal (clang-format lexes with MicrosoftExt:
+      // `0x1e+1` is three tokens), and after `p` or `P`; a digit separator
+      // takes the byte after it along, and a sign right after that ends
+      // the number (`0'e+1` is three tokens too).
+      const hex = c === 48 && (d.at(a + 1) === 120 || d.at(a + 1) === 88);
+      let prevCh = c;
       i = a + 1;
       while (i < n) {
         const e = toI32(src[i]);
         if (isIdentChar(e) || e === 46) {
+          prevCh = e;
           i++;
-        } else if (e === 39 && isIdentChar(d.at(i + 1))) {
+        } else if (e === 39 && isAsciiIdentChar(d.at(i + 1))) {
+          prevCh = 0;
+          i = i + 2;
+        } else if (
+          (e === 43 || e === 45) &&
+          (((prevCh === 101 || prevCh === 69) && !hex) || prevCh === 112 || prevCh === 80)
+        ) {
+          prevCh = 0;
           i++;
-        } else if ((e === 43 || e === 45) && i > a) {
-          const p = d.at(i - 1);
-          if (p === 101 || p === 69 || p === 112 || p === 80) {
-            i++;
-          } else {
-            break;
-          }
         } else {
           break;
         }
+      }
+      if (i > n) {
+        i = n;
       }
       k = K_NUMBER;
     } else if (c === 34 || c === 39) {
