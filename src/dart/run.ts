@@ -169,6 +169,34 @@ export const formatDart = (e: DartEngine, path: string, src: u8[], n: i32, out: 
   return true;
 };
 
+/**
+ * Whether a file that starts with a UTF-8 byte order mark is unchanged by
+ * formatting `out`: dart format compares the formatted text with the decoded
+ * source, the mark dropped, and leaves such a file as it is, mark and all
+ * (one that changes is written without it).
+ */
+export const dtSameButBom = (src: u8[], n: i32, out: Out): boolean => {
+  const buf = out.buf;
+  const m = out.n;
+  if (n < 3 || n > src.length || src.length < 3 || m < 0 || m > buf.length) {
+    return false;
+  }
+  if (toI32(src[0]) !== 0xef || toI32(src[1]) !== 0xbb || toI32(src[2]) !== 0xbf) {
+    return false;
+  }
+  // 3 <= n: the u32 difference is exact.
+  if (toI32(toU32(n) - 3) !== m) {
+    return false;
+  }
+  for (let i = 0; i < m && i < buf.length; i++) {
+    const j = toI32(toU32(i) + 3);
+    if (j < 0 || j >= src.length || buf[i] !== src[j]) {
+      return false;
+    }
+  }
+  return true;
+};
+
 /** Zeroes the short style's counters and its "would throw" flag, DTS_STATE[0, 3). */
 const dtsClearState = (st: Int32Array): void => {
   if (st.length < 3) {

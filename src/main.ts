@@ -14,7 +14,7 @@ import { KotlinEngine, formatKotlin, isKotlinName, kprofPrint } from "./kotlin/r
 import { RubyEngine, formatRuby, isRubyName } from "./ruby/run";
 import { SwiftEngine, formatSwift, isSwiftName } from "./swift/run";
 import { RustEngine, formatRust, isRustName } from "./rust/run";
-import { DartEngine, formatDart, isDartName } from "./dart/run";
+import { DartEngine, dtSameButBom, formatDart, isDartName } from "./dart/run";
 import { CSharpEngine, formatCSharp, isCSharpName } from "./csharp/run";
 import { free, regionWith } from "nish:region";
 
@@ -397,7 +397,9 @@ const runJob = (job: Job): JobRoot => {
       }
       logEntry(job.log, at, 1, 0, 1, n, fell ? 1 : 0);
     } else {
-      const same = sameBytes(out.buf, out.n, src, n);
+      // A Dart file whose text, after its byte order mark, is already
+      // formatted is unchanged, as dart format decides it.
+      const same = sameBytes(out.buf, out.n, src, n) || (job.lang === LANG_DART && dtSameButBom(src, n, out));
       setRes(job.res, k, same ? 0 : 1, n);
       if (job.mode === MODE_STDOUT) {
         writeBytes(out.buf, 0, out.n);
