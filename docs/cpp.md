@@ -63,6 +63,15 @@ declaration is read as any other statement, as before.
 on main 59bff4e too, and fails on an intermediate head (ef1d8f6) that took
 every such declaration for a module line.
 
+An empty control-statement block closes up unless clang-format keeps it
+split: by the first token past comments of its own line (if, while, for, a
+foreach macro), or by that line's first token (tryMergeSimpleBlock's
+IsCtrlStmt). Its own line, not the line an earlier join made of it:
+`tests/cases/function_try_block_catch_body_split.cpp` guards a function try
+block's `catch`, which starts clang-format's line with `}`. It passes on
+main 59bff4e too, and fails on an intermediate head (ef1d8f6) that took the
+joined line's first token.
+
 `--width` and `--indent` change the column limit (120) and indent width (2)
 for C++ only; every other language uses its reference tool's defaults.
 

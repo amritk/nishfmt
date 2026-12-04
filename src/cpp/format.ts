@@ -1951,8 +1951,21 @@ export class Formatter {
         // comments (if, while, for, a foreach macro) or, in
         // tryMergeSimpleBlock's IsCtrlStmt, by the line's first token. Not
         // `switch`, nor a statement after an attribute: `[[x]] for (;;) {}`.
-        const isControl =
-          (tt === TT_CONTROL_STATEMENT_LBRACE || tt === TT_ELSE_LBRACE) && this.splitsEmptyBlock(lineStart, fnc);
+        // (Both by clang-format's own line, which an earlier join here may
+        // have put after another: `void f() try { x(); } catch (...) {`.)
+        let own = last;
+        while (own >= 0 && own !== lineStart && fwAt(this.ann.joined, own) === 0) {
+          own = fwAt(d.prv, own);
+        }
+        if (own < 0) {
+          own = lineStart;
+        }
+        let ownNc = own;
+        while (ownNc !== last && fwAt(d.kind, ownNc) === K_COMMENT) {
+          ownNc = fwAt(d.nxt, ownNc);
+        }
+        const ctrlSplit = this.splitsEmptyBlock(own, ownNc);
+        const isControl = (tt === TT_CONTROL_STATEMENT_LBRACE || tt === TT_ELSE_LBRACE) && ctrlSplit;
         const af = fwAt(d.lFirst, a);
         const emptyBody = fwAt(d.kind, af) === P_RBRACE && fwAt(d.lOpen, a) === l;
         const lineIsBlockOnly = lineStart === last;
@@ -2025,8 +2038,7 @@ export class Formatter {
           fk === KW_CASE ||
           fk === KW_DEFAULT ||
           fk === KW_EXTERN;
-        const blockLike =
-          tt === TT_UNKNOWN || (tt === TT_CONTROL_STATEMENT_LBRACE && !this.splitsEmptyBlock(lineStart, fnc));
+        const blockLike = tt === TT_UNKNOWN || (tt === TT_CONTROL_STATEMENT_LBRACE && !ctrlSplit);
         // (Never a line starting with an Objective-C `@`, `-` or `+`.)
         const objcFirst =
           fwAt(d.kind, lineStart) === P_AT || fwAt(d.kind, lineStart) === P_MINUS || fwAt(d.kind, lineStart) === P_PLUS;
