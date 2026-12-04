@@ -673,14 +673,23 @@ export const displayColumn = (src: u8[], ls: i32, a: i32): i32 => {
 
 /**
  * Where the backslash-newline at `i` (`\` then LF, or CR LF) ends, or -1
- * when byte `i` starts none. `src` holds the text's `n` bytes.
+ * when byte `i` starts none. `src` holds the text's `n` bytes. Blanks may
+ * stand between the backslash and the newline: clang's lexer and
+ * clang-format's countLeadingWhitespace (P2223R2) splice the lines all the same.
  */
 const escNlEnd = (src: u8[], n: i32, i: i32): i32 => {
   // (`n <= src.length`, so `i < n` bounds every read.)
   if (i < 0 || i >= n || i >= src.length || toI32(src[i]) !== 92) {
     return -1;
   }
-  const i1 = i + 1;
+  let i1 = i + 1;
+  while (i1 < n && i1 < src.length) {
+    const b = toI32(src[i1]);
+    if (b !== 32 && b !== 9 && b !== 12 && b !== 11) {
+      break;
+    }
+    i1++;
+  }
   if (i1 >= n || i1 >= src.length) {
     return -1;
   }
