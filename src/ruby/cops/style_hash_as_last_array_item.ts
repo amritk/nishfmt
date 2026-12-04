@@ -3,7 +3,7 @@
 // Ported from RuboCop 1.92.3 (MIT License, Copyright (c) 2012-24 Bozhidar
 // Batsov).
 
-import { F_BEGIN, NT_ARRAY, NT_HASH, NT_KWSPLAT, V_NIL } from "../ast";
+import { F_BEGIN, NT_ARRAY, NT_FORWARDED_KWRESTARG, NT_HASH, NT_KWSPLAT, V_NIL } from "../ast";
 import { RbCop } from "../cop";
 import { RbSource } from "../source";
 import { ssxBeginIs, ssxHas, ssxIs, ssxSingleLine } from "./style_syntax_help";
@@ -19,7 +19,13 @@ export class CopStyleHashAsLastArrayItem {
     this.c.begin(src);
     const a = src.a;
     for (const n of src.pre) {
-      if (a.type(n) !== NT_HASH || ssxIs(src, a.kid(n, 0), NT_KWSPLAT)) {
+      // node.children.first&.kwsplat_type?: KeywordSplatNode answers true
+      // for a forwarded `**` too.
+      if (
+        a.type(n) !== NT_HASH ||
+        ssxIs(src, a.kid(n, 0), NT_KWSPLAT) ||
+        ssxIs(src, a.kid(n, 0), NT_FORWARDED_KWRESTARG)
+      ) {
         continue;
       }
       const arr = src.parent(n);
