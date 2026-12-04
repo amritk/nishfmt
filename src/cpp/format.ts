@@ -56,6 +56,8 @@ import {
   P_COMMA,
   KW_WHILE,
   P_RPAREN,
+  P_RSQUARE,
+  KW_ATTRIBUTE,
   P_HASH,
   PP_IF,
   PP_ELIF,
@@ -1171,28 +1173,153 @@ export class Formatter {
     return name.length === 0 ? "// namespace" : `// namespace ${name}`;
   }
 
-  /** The name a namespace opened on line `o` goes by (empty for an anonymous one). */
+  /**
+   * The name a namespace opened on line `o` goes by (empty for an anonymous
+   * one): clang-format's computeName, which skips attributes and, without a
+   * `::`, takes the last word for the name and what comes before for a prefix.
+   */
   namespaceName(o: i32): string {
     const d = this.d;
-    const parts: string[] = [];
+    // The non-comment tokens after `namespace`: clang-format's getNextNonComment.
+    const ts: i32[] = [];
     let seen = false;
     for (let t = fwAt(d.lFirst, o); t >= 0; t = fwAt(d.nxt, t)) {
       const k = fwAt(d.kind, t);
-      if (k === KW_NAMESPACE) {
-        seen = true;
-        continue;
-      }
       if (!seen) {
+        seen = k === KW_NAMESPACE;
         continue;
-      }
-      if (k === P_LBRACE) {
-        break;
       }
       if (k !== K_COMMENT) {
-        parts.push(d.text(t));
+        ts.push(t);
       }
     }
-    return parts.join("");
+    const n = toI32(ts.length);
+    let i = this.nsSkipAttribute(ts, 0);
+    let firstName = "";
+    let first = -1;
+    while (
+      i >= 0 &&
+      i < n &&
+      !this.nsIs(ts, i, P_LBRACE) &&
+      !this.nsIs(ts, i, P_COLONCOLON) &&
+      !this.nsIs(ts, i, P_LPAREN)
+    ) {
+      if (first >= 0) {
+        firstName = firstName + d.text(fwAt(ts, first));
+      }
+      first = i;
+      i = add32(i, 1);
+    }
+    if (first >= 0) {
+      i = first;
+    }
+    i = this.nsSkipAttribute(ts, i);
+    first = -1;
+    let name = "";
+    let prevColons = false;
+    let hasColons = false;
+    let prevInline = false;
+    let finished = false;
+    while (i >= 0 && i < n && !this.nsIs(ts, i, P_LBRACE)) {
+      if (first >= 0) {
+        if (!prevInline && hasColons && !prevColons) {
+          if (this.nsIs(ts, first, P_LPAREN)) {
+            // (Everything from `(` to its `)` joins the name.)
+            let nest = 0;
+            let j = first;
+            while (j >= 0 && j < n) {
+              if (this.nsIs(ts, j, P_LPAREN)) {
+                nest = add32(nest, 1);
+              } else if (this.nsIs(ts, j, P_RPAREN)) {
+                nest = sub32(nest, 1);
+              }
+              name = name + d.text(fwAt(ts, j));
+              j = add32(j, 1);
+              if (nest <= 0) {
+                break;
+              }
+            }
+            first = j;
+            i = j;
+            continue;
+          }
+          if (!this.nsIs(ts, first, P_COLONCOLON)) {
+            finished = true;
+            break;
+          }
+        }
+        name = name + d.text(fwAt(ts, first));
+        prevColons = this.nsIs(ts, first, P_COLONCOLON);
+        hasColons = hasColons || prevColons;
+        if (this.nsIs(ts, first, KW_INLINE)) {
+          name = name + " ";
+          prevInline = true;
+        }
+      }
+      first = i;
+      i = add32(i, 1);
+      const afterAttr = this.nsSkipAttribute(ts, i);
+      if (afterAttr !== i) {
+        first = afterAttr;
+        i = afterAttr;
+      }
+    }
+    if (!finished && first >= 0 && first < n && !this.nsIs(ts, first, P_LBRACE)) {
+      name = name + d.text(fwAt(ts, first));
+    }
+    if (firstName.length === 0 || hasColons) {
+      return name;
+    }
+    return name.length === 0 ? firstName : `${firstName} ${name}`;
+  }
+
+  /** Whether entry `i` of `ts` is a token of kind `k`. */
+  nsIs(ts: i32[], i: i32, k: i32): boolean {
+    return i >= 0 && i < ts.length && fwAt(this.d.kind, fwAt(ts, i)) === k;
+  }
+
+  /**
+   * clang-format's skipAttribute over entries of `ts` from `i`: past
+   * `__attribute__(...)`, `__declspec(...)`, `__capability` (LLVM's attribute
+   * macro) or a `[...]`; -1 past the end.
+   */
+  nsSkipAttribute(ts: i32[], i: i32): i32 {
+    const d = this.d;
+    const n = toI32(ts.length);
+    if (i < 0 || i >= n) {
+      return -1;
+    }
+    const t = fwAt(ts, i);
+    const k = fwAt(d.kind, t);
+    let open = 0;
+    let close = 0;
+    let j = i;
+    if (k === KW_ATTRIBUTE || (k === K_IDENT && (d.text(t) === "__declspec" || d.text(t) === "__capability"))) {
+      j = add32(i, 1);
+      open = P_LPAREN;
+      close = P_RPAREN;
+    } else if (k === P_LSQUARE) {
+      open = P_LSQUARE;
+      close = P_RSQUARE;
+    } else {
+      return i;
+    }
+    if (!this.nsIs(ts, j, open)) {
+      return j < n ? j : -1;
+    }
+    let nest = 0;
+    while (j < n) {
+      if (this.nsIs(ts, j, open)) {
+        nest = add32(nest, 1);
+      } else if (this.nsIs(ts, j, close)) {
+        nest = sub32(nest, 1);
+      }
+      j = add32(j, 1);
+      if (nest <= 0) {
+        break;
+      }
+    }
+    return j < n ? j : -1;
   }
 
   /** Whether comment `c` after a namespace's `}` names namespace `name` (clang-format's pattern). */
