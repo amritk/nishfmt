@@ -1951,7 +1951,8 @@ export class Formatter {
         // comments (if, while, for, a foreach macro) or, in
         // tryMergeSimpleBlock's IsCtrlStmt, by the line's first token. Not
         // `switch`, nor a statement after an attribute: `[[x]] for (;;) {}`.
-        const isControl = (tt === TT_CONTROL_STATEMENT_LBRACE || tt === TT_ELSE_LBRACE) && this.splitsEmptyBlock(lineStart, fnc);
+        const isControl =
+          (tt === TT_CONTROL_STATEMENT_LBRACE || tt === TT_ELSE_LBRACE) && this.splitsEmptyBlock(lineStart, fnc);
         const af = fwAt(d.lFirst, a);
         const emptyBody = fwAt(d.kind, af) === P_RBRACE && fwAt(d.lOpen, a) === l;
         const lineIsBlockOnly = lineStart === last;
@@ -7654,7 +7655,15 @@ export class Formatter {
     const cmax = this.cpcMax;
     const cend = this.cpcEnd;
     const cval = this.cpcVal;
-    if (t < 0 || t >= gen.length || t >= ccol.length || t >= cline.length || t >= cmax.length || t >= cend.length || t >= cval.length) {
+    if (
+      t < 0 ||
+      t >= gen.length ||
+      t >= ccol.length ||
+      t >= cline.length ||
+      t >= cmax.length ||
+      t >= cend.length ||
+      t >= cval.length
+    ) {
       fault();
       return 0;
     }

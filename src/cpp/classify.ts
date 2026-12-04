@@ -2261,11 +2261,7 @@ export class Classifier {
         if (p >= 0 && n >= 0 && isWordKind(this.k(p))) {
           const nk = this.k(n);
           const nn = clAt(d.nxt, n);
-          if (
-            nk === P_RPAREN ||
-            nk === P_COMMA ||
-            (isWordKind(nk) && nn >= 0 && clAt(d.kind, nn) === P_COLON)
-          ) {
+          if (nk === P_RPAREN || nk === P_COMMA || (isWordKind(nk) && nn >= 0 && clAt(d.kind, nn) === P_COLON)) {
             this.set(t, TT_OBJC_SELECTOR);
           }
         }
