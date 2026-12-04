@@ -160,6 +160,8 @@ import {
   TT_SELECTOR_NAME,
   TT_OBJC_METHOD_EXPR,
   TT_OBJC_SELECTOR,
+  TT_MODULE_PARTITION_COLON,
+  CW_IMPORT,
   TT_LAMBDA_ARROW,
   TT_LAMBDA_LBRACE,
   TT_LAMBDA_LSQUARE,
@@ -3411,6 +3413,13 @@ const spaceBeforeCode = (d: Doc, l: i32, r: i32): boolean => {
     if (rt === TT_INLINE_ASM_BRACE && rk === P_LBRACE) {
       return true;
     }
+  }
+  // A module partition's colon: `import :b;`, `module a:b;`.
+  if (rt === TT_MODULE_PARTITION_COLON && (lk === CW_IMPORT || isIdentKind(lk))) {
+    return lk === CW_IMPORT;
+  }
+  if (lt === TT_MODULE_PARTITION_COLON && isIdentKind(rk)) {
+    return false;
   }
   // `@class`, `@"str"`: Objective-C's `@` keeps the word after it.
   if (lk === P_AT && (isWordKind(rk) || rk === K_STRING)) {

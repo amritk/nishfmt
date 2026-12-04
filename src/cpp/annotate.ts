@@ -1360,7 +1360,13 @@ export class Annot {
         fault();
         break;
       }
-      annSet(this.canB, t, annGet(this.mustB, t) === 1 || this.canBreakBefore(l, t) ? 1 : 0);
+      // (A module or import declaration never breaks: clang-format's
+      // IsModuleOrImportDecl.)
+      annSet(
+        this.canB,
+        t,
+        annGet(d.lModule, l) === 0 && (annGet(this.mustB, t) === 1 || this.canBreakBefore(l, t)) ? 1 : 0,
+      );
       if (annGet(d.type, t) === TT_CTOR_INITIALIZER_COLON) {
         inFnDecl = false;
       }

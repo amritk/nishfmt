@@ -2837,7 +2837,7 @@ export class Indenter {
     this.mix(indent);
     this.mix(this.lim);
     this.mix(
-      indAt(d.lType, l) | (indAt(d.lMightFn, l) << 4) | (indAt(d.lMultiVar, l) << 5) | (indAt(d.lMustDecl, l) << 6),
+      indAt(d.lType, l) | (indAt(d.lMightFn, l) << 4) | (indAt(d.lMultiVar, l) << 5) | (indAt(d.lMustDecl, l) << 6) | (indAt(d.lModule, l) << 7),
     );
     const f = indLink(d.lFirst, l);
     // (`#pragma omp` clauses take their own indent: the word is read.)

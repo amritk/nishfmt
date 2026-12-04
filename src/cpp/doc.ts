@@ -85,6 +85,7 @@ export class Doc {
   lPP: i32[];
   lType: i32[];
   lMustDecl: i32[];
+  lModule: i32[]; // a C++20 module or import declaration: no breaks
   lMightFn: i32[];
   lMultiVar: i32[];
   lSibling: i32[];
@@ -165,6 +166,7 @@ export class Doc {
     this.lPP = newI32s(lcap);
     this.lType = newI32s(lcap);
     this.lMustDecl = newI32s(lcap);
+    this.lModule = newI32s(lcap);
     this.lMightFn = newI32s(lcap);
     this.lMultiVar = newI32s(lcap);
     this.lSibling = newI32s(lcap);
@@ -255,6 +257,7 @@ export class Doc {
     this.lPP = growI32(this.lPP, n);
     this.lType = growI32(this.lType, n);
     this.lMustDecl = growI32(this.lMustDecl, n);
+    this.lModule = growI32(this.lModule, n);
     this.lMightFn = growI32(this.lMightFn, n);
     this.lMultiVar = growI32(this.lMultiVar, n);
     this.lSibling = growI32(this.lSibling, n);
