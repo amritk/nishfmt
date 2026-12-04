@@ -738,6 +738,9 @@ const kdLinkFirstName = (src: u8[], a: i32, b: i32): string | null => {
  * collecting them parses each MARKDOWN_LINK, `[A.]` or `@see A.` included.
  */
 export const kdocHasLinkError = (src: u8[], a: i32, b: i32): boolean => {
+  if (!kdMayHaveLinkError(src, a, b)) {
+    return false;
+  }
   const lx = new KDocLexer(src, a, b);
   lx.run();
   const kinds = lx.kinds;
@@ -745,6 +748,28 @@ export const kdocHasLinkError = (src: u8[], a: i32, b: i32): boolean => {
     if (kinds[i] === KD_LINK && kdLinkError(src, atI32(lx.starts, i), atI32(lx.ends, i))) {
       return true;
     }
+  }
+  return false;
+};
+
+/**
+ * Whether src[a, b) has what a link with an error needs: a `$` (a KDoc
+ * identifier character that is none of Kotlin's), `..` or `.]` (a dot with
+ * no name after it, in a `[...]` link), or a tag (whose subject may end in
+ * a dot before anything). Without one, the KDoc lexer need not run.
+ */
+const kdMayHaveLinkError = (src: u8[], a: i32, b: i32): boolean => {
+  if (a < 0 || b > src.length) {
+    fault();
+    return true;
+  }
+  let prevDot = false;
+  for (let i = a; i < b && i < src.length; i++) {
+    const c = toI32(src[i]);
+    if (c === 36 || c === 64 || (prevDot && (c === 46 || c === 93))) {
+      return true;
+    }
+    prevDot = c === 46;
   }
   return false;
 };
