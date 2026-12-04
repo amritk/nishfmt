@@ -464,6 +464,7 @@ export class CsLexer {
   src: u8[];
   lim: i32;
   pos: i32 = 0;
+  base: i32 = 0; // where the text starts, after a byte order mark
   err: boolean = false;
   errMsg: string = "";
 
@@ -498,6 +499,7 @@ export class CsLexer {
   constructor(src: u8[], start: i32, lim: i32, syms: string[]) {
     this.src = src;
     this.pos = start;
+    this.base = start;
     this.lim = lim;
     this.syms = syms;
     // Capacities only: a column past its capacity is pushed to.
@@ -2467,7 +2469,8 @@ export class CsLexer {
       this.toEndOfLine();
     } else if (ka === hashEnd && this.peek(0) === 33) {
       kind = K_ShebangDirectiveTrivia;
-      if (isActive && a !== 0) {
+      // the position in the decoded text, whose byte order mark is gone
+      if (isActive && a !== this.base) {
         this.fail("shebang not on first line");
         return -1;
       }
