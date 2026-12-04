@@ -5,7 +5,7 @@
 // marks every token of a preprocessor directive.
 
 import { Doc } from "./doc";
-import { sub32 } from "../core/arr";
+import { add32, sub32 } from "../core/arr";
 import { fault } from "../core/fault";
 import { utf8Width } from "../core/uwidth";
 import {
@@ -754,6 +754,99 @@ const lessSplits = (d: Doc, i: i32, t: i32): boolean => {
   return !(d.at(j + 1) === 61 || (d.at(j + 1) === 60 && d.at(j + 2) === 61));
 };
 
+/**
+ * Whether token `t` and the token before it are one token to clang's lexer:
+ * nothing but line splices stands between them, and clang reads the spliced
+ * lines as one (`0xffff\`, newline, `eeee_r` is one number). nishfmt's lexer
+ * makes two tokens of them, and a run that sets them apart changes the code,
+ * which the code print (samecode) catches by this mark.
+ */
+export const splicedToPrevious = (d: Doc, t: i32): boolean => {
+  const kind = d.kind;
+  const start = d.start;
+  const end = d.end;
+  if (t < 1 || t >= kind.length || t >= start.length || t >= end.length) {
+    return false;
+  }
+  const p = t - 1;
+  if (p >= kind.length || p >= start.length || p >= end.length) {
+    return false;
+  }
+  const k = kind[p];
+  const a = start[p];
+  const e = end[p];
+  // The gap: one splice or more, nothing else.
+  const src = d.src;
+  const n = d.n;
+  let g = e;
+  const b = start[t];
+  if (g >= b) {
+    return false;
+  }
+  while (g < b) {
+    const x = escNlEnd(src, n, g);
+    if (x < 0) {
+      return false;
+    }
+    g = x;
+  }
+  const c = d.at(b);
+  const c1 = d.at(add32(b, 1));
+  if (k === K_COMMENT) {
+    return false;
+  }
+  if (k === K_STRING || k === K_CHAR) {
+    // A user-defined literal's suffix.
+    return isIdentStart(c);
+  }
+  const lb = e > 0 ? d.at(e - 1) : 0;
+  if (k === K_NUMBER) {
+    return (
+      isIdentChar(c) ||
+      c === 46 ||
+      (c === 39 && isIdentChar(c1)) ||
+      ((c === 43 || c === 45) && (lb === 101 || lb === 69 || lb === 112 || lb === 80))
+    );
+  }
+  if (isIdentChar(lb)) {
+    return isIdentChar(c) || ((c === 34 || c === 39) && stringPrefix(d.src, a, e) > 0);
+  }
+  // Punctuators a following byte makes longer (digraphs among them), and
+  // `//` and `/*`, which start a comment.
+  switch (lb) {
+    case 60:
+      return c === 60 || c === 61 || c === 58 || c === 37;
+    case 62:
+      return c === 62 || c === 61 || (c === 42 && k === P_ARROW);
+    case 61:
+      return c === 61 || (c === 62 && k === P_LESSEQUAL);
+    case 33:
+    case 42:
+    case 94:
+      return c === 61;
+    case 38:
+      return c === 38 || c === 61;
+    case 124:
+      return c === 124 || c === 61;
+    case 43:
+      return c === 43 || c === 61;
+    case 45:
+      return c === 45 || c === 61 || c === 62;
+    case 47:
+      return c === 61 || c === 47 || c === 42;
+    case 37:
+      return c === 61 || c === 62 || c === 58;
+    case 58:
+      return c === 58 || c === 62;
+    case 46:
+      return c === 42 || c === 46 || isDigit(c);
+    case 35:
+      return c === 35;
+    default:
+      return false;
+  }
+};
+
 /** Sets `xs[0, n)` to `v`; `xs` holds a slot for each of the `n` tokens. */
 const fillTokens = (xs: i32[], n: i32, v: i32): void => {
   if (n > xs.length) {
@@ -1138,6 +1231,13 @@ export const lex = (d: Doc): boolean => {
           i = i + 2;
           closed = true;
           break;
+        }
+        // `*`, a line splice, `/`: clang's lexer ends the comment there.
+        if (toI32(src[i]) === 42 && d.at(i + 1) === 92) {
+          const e = escNlEnd(src, n, i + 1);
+          if (e >= 0 && d.at(e) === 47) {
+            ok = false;
+          }
         }
         i++;
       }
