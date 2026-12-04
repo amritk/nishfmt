@@ -115,6 +115,23 @@ Guards, all skipped by the base and current binaries:
 - `skip_block_comment_combining_space` (`/*! ` U+0301, whose second Character is not a
   space): fails with `swUniCheckPrefix(s, 2)` in the `/*` loop.
 
+## Nesting deeper than the compiler allows
+
+The Swift parser refuses a file nested more than 256 structures deep ("structure nesting
+level exceeded maximum of 256", as swiftlang/swift's `test/Parse/structure_overflow*.swift`
+check). SwiftFormat has no limit of its own, but its tokenizer and many rules scan back to
+the last operator or through the open scopes from each token, so on that test's 52,000
+nested `(_: ` it times out (30 s), and this port spent about 16 CPU-minutes on it. The
+tokenizer now ends a file with an error token, so the file is skipped, once more than 256
+brackets (`(`, `[`, `{`) are open on its scope stack (`swLxTooDeep`); the compiler's count
+includes declarations and statements too, so no file the compiler accepts is skipped. Up
+to that depth SwiftFormat and this port agree (it removes redundant parentheses at any
+depth); past it the port skips files SwiftFormat formats, all of them rejected by the compiler.
+
+- `skip_nesting_over_256` (257 nested parentheses): fails on the base binary, which formats it.
+- Guard `nesting_256` (256 nested parentheses, SwiftFormat 0.64.7's output): passes on the
+  base binary and this one; fails with the limit lowered to 255 (both `256`s in the tokenizer).
+
 ## Known differences
 
 - Other ASCII `hasPrefix`/`hasSuffix` checks are byte-wise; SwiftFormat's are Character-wise,

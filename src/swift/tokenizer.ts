@@ -1972,6 +1972,34 @@ const swProcessToken = (lx: SwLexer): void => {
   }
 };
 
+/**
+ * More than 256 brackets open: the Swift parser refuses such a file ("structure nesting
+ * level exceeded maximum of 256"; its markers count declarations and statements as well as
+ * brackets, so this count never exceeds the compiler's). SwiftFormat has no such limit, but
+ * this tokenizer and many of its rules scan back to the last operator or through the open
+ * scopes from each token, so a file tens of thousands of brackets deep takes SwiftFormat,
+ * and this port, minutes, and SwiftFormat then gives up on its rule timeout. Such a file is
+ * not Swift: swTokenize ends it with an error token, and the file is left as it is.
+ */
+const swLxTooDeep = (lx: SwLexer): boolean => {
+  const st = lx.stack;
+  const t = lx.t;
+  let brackets = 0;
+  for (let q = 0; q < st.length; q++) {
+    const si = st[q];
+    if (t.kAt(si) === SW_START) {
+      const s = t.sAt(si);
+      if (s === "(" || s === "[" || s === "{") {
+        if (brackets >= 256) {
+          return true;
+        }
+        brackets = brackets + 1;
+      }
+    }
+  }
+  return false;
+};
+
 /** tokenize(source). The source must be valid UTF-8. */
 export const swTokenize = (src: u8[], n: i32): SwTokList => {
   if (n < 0 || n > src.length) {
@@ -1989,6 +2017,10 @@ export const swTokenize = (src: u8[], n: i32): SwTokList => {
   while (swParseToken(lx)) {
     lx.t.push(lx.tk, lx.ts, lx.ta);
     swProcessToken(lx);
+    if (lx.stack.length > 256 && swLxTooDeep(lx)) {
+      lx.t.push(SW_ERROR, "", 0);
+      return lx.t;
+    }
   }
   while (true) {
     const scopeIndex = swStackLast(lx);
