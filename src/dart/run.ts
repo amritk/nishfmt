@@ -290,26 +290,19 @@ const dtPageWidth = (t: DtTokens, dflt: i32): i32 => {
   return dflt;
 };
 
-/** "\r\n" when the first line ends with one, else "\n". */
+/** The line ending dart_style writes for the file. */
 const dtLineEnding = (src: u8[], n: i32): string => {
+  // dart_style's inferLineEnding: `\r\n` when the first line start (the
+  // scanner's, after a `\n`) follows `\r\n`; a bare `\r` starts no line.
   for (let i = 0; i < n; i++) {
     if (i >= src.length) {
       fault();
       return "\n";
     }
-    const c = toI32(src[i]);
-    if (c === 13) {
-      const j = i + 1;
-      if (j >= n) {
-        return "\n";
+    if (toI32(src[i]) === 10) {
+      if (i >= 1 && toI32(src[i - 1]) === 13) {
+        return "\r\n";
       }
-      if (j >= src.length) {
-        fault();
-        return "\n";
-      }
-      return toI32(src[j]) === 10 ? "\r\n" : "\n";
-    }
-    if (c === 10) {
       return "\n";
     }
   }

@@ -606,9 +606,14 @@ export class DtScanner {
     return -1;
   }
 
-  /** Notes the byte `c` at `i` when it is `\n` or `\r` (`\r\n` counts at the `\n`). */
+  /**
+   * Notes the byte `c` at `i` when it is `\n`. Only `\n` starts a line: the
+   * analyzer's scanner records its lineStarts there and nowhere else, a bare
+   * `\r` is whitespace to it (one still ends a `//` comment), and dart_style
+   * counts lines with that LineInfo.
+   */
   newlineAt(c: i32, i: i32): void {
-    if (c === 10 || (c === 13 && this.peek(i, 1) !== 10)) {
+    if (c === 10) {
       const line = this.line;
       // `c` is the byte at `i`, inside the source; a line per byte at most.
       if (i < this.n && line < 2147483647) {
