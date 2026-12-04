@@ -315,7 +315,8 @@ export class Classifier {
   /**
    * `T *[A::k]`: clang-format starts an Objective-C message at a `[` after a
    * pointer `*` and keeps it when the brackets hold more than one token and
-   * no `(` follows; the `*` is then a binary operator (not after `new`).
+   * no `(` follows; the `*` is then a binary operator (not after `new`, nor
+   * after `new` and a placement).
    */
   objcStarBrackets(): void {
     const d = this.d;
@@ -350,6 +351,13 @@ export class Classifier {
         clAt(d.kind, q) !== KW_NEW
       ) {
         q = clAt(d.prv, q);
+      }
+      // (Past a placement's parentheses: `new (C) T *[n]`.)
+      if (q >= 0 && clAt(d.kind, q) === P_RPAREN && clAt(d.match, q) >= 0) {
+        const pm = clAt(d.prv, clAt(d.match, q));
+        if (pm >= 0 && clAt(d.kind, pm) === KW_NEW) {
+          q = pm;
+        }
       }
       if (q >= 0 && clAt(d.kind, q) === KW_NEW) {
         continue;
