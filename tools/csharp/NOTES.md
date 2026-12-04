@@ -92,8 +92,40 @@ Details that matter for byte equality:
 - Options other than the style's (useTabs, indentSize, printWidth, other end
   of line settings); `.csharpierrc` / `.editorconfig` are not read.
 - UTF-16 files are refused (CSharpier decodes them).
+- A file that is not well-formed UTF-8 is refused: CSharpier's
+  `FileReader` decodes it with a `UTF8Encoding` that turns each ill-formed
+  sequence into U+FFFD, which Roslyn rejects in an identifier (CS1056) and
+  which CSharpier otherwise writes back in place of the bytes.
 - A file CSharpier would crash on (a preprocessor condition its
   BooleanExpressionParser rejects, a too-deep tree) is refused.
+- CSharpier's validation (`SyntaxNodeComparer`, "Failed formatting
+  validation") is not ported, on purpose: `FormattingEngine` logs the error
+  and exits 1 but still writes the formatted file, so nishfmt formats such a
+  file too. Four dotnet/roslyn files fail it (trailing whitespace after an
+  opening `$$"""`, a U+2029 inside a raw string, a trailing comma added in an
+  `#if DEBUG` branch's disabled text), and nishfmt writes what CSharpier
+  writes for each.
+
+Roslyn diagnostics the parser ports, with their guard cases in
+`tests/cases/csharp/` (each passes on the base binary, 59bff4e, and fails
+under the one-line mutation named):
+
+- CS8999 / CS9003, a multi-line raw string line that does not start with the
+  closing line's whitespace, and an interpolation at the start of a line of
+  an indented one (`csRawChunkIndentOk`, `CsLexer.rawIndentOk`):
+  `raw_string_indentation.cs` holds a blank line with a prefix of the
+  indentation, an interpolation at column 0 with the closing line at column
+  0, and a chunk after an interpolation that starts mid-line. It fails when
+  the blank-line exemption is dropped, when the interpolation check ignores
+  an empty indentation, and when a chunk after an interpolation is checked
+  from its start.
+- CS8803, a top-level statement after a type or namespace
+  (`cspAfterMember`): `top_level_statements_before_types.cs`, statements and
+  a local function before a class, a namespace and an enum. It fails when any
+  statement after another member is rejected.
+- Ill-formed UTF-8 (`csValidUtf8`): `utf8_identifiers.cs`, two-, three- and
+  four-byte characters and U+D7FF. It fails when lead bytes past E1, the
+  lead byte F0, or ED followed by 9F are rejected.
 
 CSharpier's own tests: 197 / 208 pass; the rest are the tab tests, the
 auto-generated tests (which assume `--include-generated`), a UTF-16 file
