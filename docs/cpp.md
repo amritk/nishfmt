@@ -36,14 +36,17 @@ against clang-format's behaviour and source.
   `samecode_include_repeated.cpp` (includes counted as a multiset),
   `samecode_using_sorted.cpp` (no using-declaration taken out of the order)
   and `samecode_string_split.cpp` (adjacent string literals not joined).
-  A mark goes into the comparison that nishfmt's own tokens cannot show:
-  a token that only a line splice parts from the one before it, which
+  Two marks go into the comparison that nishfmt's own tokens cannot show.
+  A token that only a line splice parts from the one before it, which
   clang reads as one token with it (`0xffff\`, newline, `eeee_r`), is
   marked, so a run that moves the two apart is caught
   (`tests/cases/cpp/fault_splice_in_*`); one left as written, in an `#if 0`
   branch, keeps its mark (`splice_in_token_if_zero.cpp`, a guard: it passes
   on main 59bff4e and fails on an intermediate head that skipped every file
-  with such a token).
+  with such a token). And since the lexer splits `>>` and `<<`, a `>` or `<`
+  written right after another where whitespace stood between them, `> >`
+  closing up to `>>`, is a fault unless both are template closers
+  (`fault_greater_pair_glued.cpp`).
 - Objective-C beyond declarations: a header with literals, `@implementation`
   or method bodies is left untouched.
 

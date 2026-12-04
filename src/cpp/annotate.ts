@@ -531,6 +531,24 @@ export class Annot {
     return k === P_RPAREN || k === P_RBRACE || k === P_RSQUARE || annGet(this.d.type, t) === TT_TEMPLATE_CLOSER;
   }
 
+  /**
+   * Whether writing `>` or `<` token `t` right after the same token before
+   * it, where whitespace stood between them, makes one `>>` or `<<` of the
+   * two: the lexer splits `>>` and `<<`, so the code print cannot tell. Only
+   * two template closers may close up (`> >` is `>>` since C++11); clang-format
+   * writes any other pair together where it takes neither for a closer, a
+   * different program, and the file is left alone.
+   */
+  gluesNewToken(t: i32): boolean {
+    const d = this.d;
+    const k = annGet(d.kind, t);
+    const p = annGet(d.prv, t);
+    if ((k !== P_GREATER && k !== P_LESS) || p < 0 || annGet(d.kind, p) !== k || annGet(d.ws, t) !== 1) {
+      return false;
+    }
+    return !(annGet(d.type, t) === TT_TEMPLATE_CLOSER && annGet(d.type, p) === TT_TEMPLATE_CLOSER);
+  }
+
   isMemberAccess(t: i32): boolean {
     const d = this.d;
     const k = annGet(d.kind, t);
@@ -760,7 +778,11 @@ export class Annot {
         // its spaces from where the text really ends (see the emitter).
         annSet(d.spaces, t, 0);
       } else if (t !== a) {
-        annSet(d.spaces, t, spaceBefore(d, sl, t) ? 1 : 0);
+        const sp = spaceBefore(d, sl, t);
+        annSet(d.spaces, t, sp ? 1 : 0);
+        if (!sp && this.gluesNewToken(t)) {
+          fault();
+        }
       } else if (annGet(this.joined, t) > 0) {
         // An empty block's `}` hugs its `{`.
         const jp = annGet(d.prv, t);
