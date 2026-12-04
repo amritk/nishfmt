@@ -1908,6 +1908,11 @@ export class Classifier {
         invalid = true;
       }
     }
+    // clang-format's parsePreprocessorDirective never answers LT_Invalid:
+    // a directive's brackets need not balance.
+    if (lt === LT_PREPROCESSOR && pk !== PP_DEFINE) {
+      invalid = false;
+    }
     clSet(d.lInvalid, l, invalid ? 1 : 0);
     // A directive line is annotated as a directive: no function declaration
     // (clang-format's parsePreprocessorDirective never sets one).
