@@ -1767,6 +1767,17 @@ export class Parser {
       if (this.cur() === P_LPAREN) {
         this.parseParens();
       }
+      // `} while (x) /**/;`: clang-format reads the rest as a statement, its
+      // comments in the line.
+      let q = this.pos;
+      while (q < psLast(this.d) && psAt(this.d.kind, q) === K_COMMENT && psAt(this.d.nl, q) === 0) {
+        q++;
+      }
+      if (psAt(this.d.kind, q) === P_SEMI && psAt(this.d.nl, q) === 0) {
+        while (this.pos < q) {
+          this.push();
+        }
+      }
       if (this.cur() === P_SEMI) {
         this.push();
       }
