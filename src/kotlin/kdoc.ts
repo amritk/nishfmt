@@ -1337,7 +1337,11 @@ const kdIndentSize = (s: string): i32 => {
   return n;
 };
 
-/** The byte length of the Char.isWhitespace character at byte `i`, or 0. */
+/**
+ * The byte length of the Char.isWhitespace character at byte `i`, or 0: on
+ * the JVM, Character.isWhitespace or isSpaceChar, so the no-break spaces are
+ * whitespace and U+0085 (NEL, a control character) is not.
+ */
 const kdWsAt = (s: string, i: i32): i32 => {
   const n = toI32(s.length);
   if (i >= n) {
@@ -1353,7 +1357,7 @@ const kdWsAt = (s: string, i: i32): i32 => {
   }
   if (c === 0xc2 && i + 1 < n) {
     const d = s.charCodeAt(i + 1);
-    return d === 0xa0 || d === 0x85 ? 2 : 0;
+    return d === 0xa0 ? 2 : 0;
   }
   if (c === 0xe1 && i < n - 2 && s.charCodeAt(i + 1) === 0x9a && s.charCodeAt(i + 2) === 0x80) {
     return 3;
