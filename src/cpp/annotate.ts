@@ -57,6 +57,8 @@ import {
   P_HASH,
   P_HASHHASH,
   PP_PRAGMA,
+  PP_DEFINE,
+  PP_NONE,
   P_LBRACE,
   P_LESS,
   P_LESSLESS,
@@ -900,7 +902,7 @@ export class Annot {
           }
         }
       }
-      if (annGet(d.kind, t) === KW_REQUIRES && this.isRequiresClause(t, a)) {
+      if (annGet(d.kind, t) === KW_REQUIRES && !this.requiresInDirective(l, t) && this.isRequiresClause(t, a)) {
         annSet(this.rqc, t, 1);
         const e = this.requiresClauseEnd(t, b);
         annSet(this.crc, e, 1);
@@ -948,6 +950,25 @@ export class Annot {
       return true;
     }
     return requiresIsClause(d, t);
+  }
+
+  /**
+   * Whether `requires` at `t` is a word of directive line `l` that
+   * clang-format's parser reads past (parsePPUnknown and the like, or a
+   * macro's name): never a requires clause. A macro's body is code.
+   */
+  requiresInDirective(l: i32, t: i32): boolean {
+    const d = this.d;
+    const f = annGet(d.lFirst, l);
+    if (f < 0 || annGet(d.kind, f) !== P_HASH || annGet(d.ppKind, f) === PP_NONE) {
+      return false;
+    }
+    if (annGet(d.ppKind, f) !== PP_DEFINE) {
+      return true;
+    }
+    // (The macro's name follows the `define` word.)
+    const w = annGet(d.nxt, f);
+    return w >= 0 && this.prevNonComment(t) === w;
   }
 
   /** The last token of the requires clause starting at `t`. */
