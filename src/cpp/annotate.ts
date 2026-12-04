@@ -110,6 +110,7 @@ import {
   TT_TRAILING_ANNOTATION,
   TT_SELECTOR_NAME,
   TT_OBJC_METHOD_EXPR,
+  TT_OBJC_SELECTOR,
   TT_OBJC_METHOD_SPECIFIER,
   TT_TRAILING_RETURN_ARROW,
   TT_TYPE_DECLARATION_PAREN,
@@ -2050,7 +2051,7 @@ export class Annot {
     if (rk === P_COLON && rt !== TT_CTOR_INITIALIZER_COLON && rt !== TT_INLINE_ASM_COLON) {
       return false;
     }
-    if (lk === P_COLON && lt === TT_OBJC_METHOD_EXPR) {
+    if (lk === P_COLON && (lt === TT_OBJC_METHOD_EXPR || lt === TT_OBJC_SELECTOR)) {
       return true;
     }
     if (
@@ -2284,6 +2285,9 @@ export class Annot {
     }
     if (lk === P_COLON && lt === TT_OBJC_METHOD_EXPR) {
       return annGet(d.lMightFn, l) === 1 ? 50 : 500;
+    }
+    if (lk === P_COLON && lt === TT_OBJC_SELECTOR) {
+      return 500;
     }
     if (lk === P_LPAREN && inFnDecl) {
       return 100;

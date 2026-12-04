@@ -159,6 +159,7 @@ import {
   TT_OBJC_METHOD_SPECIFIER,
   TT_SELECTOR_NAME,
   TT_OBJC_METHOD_EXPR,
+  TT_OBJC_SELECTOR,
   TT_LAMBDA_ARROW,
   TT_LAMBDA_LBRACE,
   TT_LAMBDA_LSQUARE,
@@ -2231,6 +2232,27 @@ export class Classifier {
         const n = this.next(t);
         if (n >= 0 && this.k(n) === K_NUMBER) {
           this.set(t, TT_BIT_FIELD_COLON);
+          return;
+        }
+      }
+      // clang-format's last kind for a colon in parentheses (in a pragma,
+      // in brackets too, which are no message there): an Objective-C
+      // selector's, after a word and before `)`, `,` or a word that a `:`
+      // follows (`f(a:b : c)`, `f(x:)`).
+      const pragma = clAt(d.lType, this.line) === LT_PREPROCESSOR && clAt(d.ppKind, this.first) === PP_PRAGMA;
+      if (this.k(o) === P_LPAREN || (this.k(o) === P_LSQUARE && pragma)) {
+        const p = this.prev(t);
+        const n = this.next(t);
+        if (p >= 0 && n >= 0 && isWordKind(this.k(p))) {
+          const nk = this.k(n);
+          const nn = clAt(d.nxt, n);
+          if (
+            nk === P_RPAREN ||
+            nk === P_COMMA ||
+            (isWordKind(nk) && nn >= 0 && clAt(d.kind, nn) === P_COLON)
+          ) {
+            this.set(t, TT_OBJC_SELECTOR);
+          }
         }
       }
       return;
@@ -3416,10 +3438,10 @@ const spaceBeforeCode = (d: Doc, l: i32, r: i32): boolean => {
     return false;
   }
   // A selector's `:` hugs the part before it and the argument after it.
-  if (rt === TT_OBJC_METHOD_EXPR && rk === P_COLON) {
+  if ((rt === TT_OBJC_METHOD_EXPR || rt === TT_OBJC_SELECTOR) && rk === P_COLON) {
     return false;
   }
-  if (lt === TT_OBJC_METHOD_EXPR && lk === P_COLON && rk !== K_COMMENT) {
+  if ((lt === TT_OBJC_METHOD_EXPR || lt === TT_OBJC_SELECTOR) && lk === P_COLON && rk !== K_COMMENT) {
     return false;
   }
   // `Args &&...a`: nothing after a pack's `...` that follows `&`, `&&` or `*`.
