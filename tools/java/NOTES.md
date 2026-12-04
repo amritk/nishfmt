@@ -165,6 +165,17 @@ java.lang.Character answers: isWhitespace, the identifier start and part
 tests, and Character.digit in base 16. `tools/java/jchar/Mk.java`
 generates it.
 
+## Files that are not UTF-8
+
+google-java-format reads its input with `new String(bytes, UTF_8)`, which
+replaces each malformed sequence with U+FFFD, and writes the result. A
+string or char literal or a comment holding such bytes would come out
+holding U+FFFD instead: a different program, and bytes nishfmt cannot know
+were meant. `formatJava` skips a file that is not UTF-8 as Java's decoder
+takes it (`jIsUtf8` in `src/java/run.ts`): no stray continuation byte, no
+overlong form, no surrogate, nothing past U+10FFFF, no sequence cut short.
+`skip_invalid_utf8` pins it.
+
 ## Where each class went
 
 | google-java-format 2.0.0 | nishfmt |
