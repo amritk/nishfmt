@@ -833,21 +833,13 @@ export class KVisitor {
       this.space();
       this.visit(bodyExpression);
     } else if (bodyExpression >= 0) {
+      // 0.65's emitFunctionDeclaration: `builder.block { formatInitializerExpression(body) }`,
+      // the property initializer's `=`, UNIFIED break and fenced block (0.64 had an
+      // INDEPENDENT break inside the indented block, which a `//` after `=` left unindented).
       this.space();
       this.open(this.ZERO);
       this.tok("=");
-      if (this.isLambdaOrScopingFunction(bodyExpression)) {
-        this.visitLambdaOrScopingFunction(bodyExpression, true);
-      } else if (this.isChainedScopingFunction(bodyExpression)) {
-        this.visitChainedScopingFunction(bodyExpression, true);
-      } else {
-        this.open(this.expressionBreakIndent);
-        this.brk(INDEPENDENT, " ", this.ZERO);
-        this.open(this.ZERO);
-        this.visit(bodyExpression);
-        this.close();
-        this.close();
-      }
+      this.emitInitializer(bodyExpression);
       this.close();
     }
     this.g.guessToken(";");
