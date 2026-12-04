@@ -9,6 +9,7 @@ import { GEngine } from "../gdoc/engine";
 import { JlEngine } from "./layout/engine";
 import { GInput } from "../gdoc/input";
 import { JTree } from "./ast";
+import { jxLexOk } from "./lexcheck";
 import { lexJava } from "./lexer";
 import { JParser } from "./parser";
 import { JVisitor } from "./visitor";
@@ -73,6 +74,12 @@ export const formatJava = (e: JavaEngine, path: string, src0: u8[], n0: i32, out
   if (!lexJava(e.inp, src, n)) {
     if (e.debug) {
       console.error(`${path}: lex error`);
+    }
+    return false;
+  }
+  if (!jxLexOk(e.inp, src, n)) {
+    if (e.debug) {
+      console.error(`${path}: javac rejects a literal or a comment`);
     }
     return false;
   }

@@ -4,10 +4,11 @@
 // Ambiguities (declarations, casts, lambdas, generic method references) are
 // settled the way javac settles them, by speculative parsing.
 
-import { add32, mul32 } from "../core/arr";
+import { add32, mul32, sub32 } from "../core/arr";
 import { fault } from "../core/fault";
 import { GInput } from "../gdoc/input";
-import { JK_CHAR, JK_IDENT, JK_NUMBER, JK_STRING, JK_TEXT_BLOCK } from "./lexer";
+import { jxFloatOk, jxIntegerOk } from "./lexcheck";
+import { JK_CHAR, JK_IDENT, JK_NUMBER, JK_OP, JK_STRING, JK_TEXT_BLOCK } from "./lexer";
 import { modifierRank, RANK_NON_SEALED } from "./modifiers";
 import {
   CK_ANNOTATION,
@@ -129,9 +130,29 @@ import {
   OP_USR,
 } from "./ast";
 
+// javac's token kinds, as analyzePattern tells them apart.
+const JT_OTHER: i32 = 0;
+const JT_IDENT: i32 = 1; // IDENTIFIER, ASSERT, ENUM
+const JT_PRIMITIVE: i32 = 2; // a primitive type or void
+const JT_UNDERSCORE: i32 = 3;
+const JT_SKIP: i32 = 4; // DOT, QUES, EXTENDS, SUPER
+const JT_COMMA: i32 = 5;
+const JT_LT: i32 = 6;
+const JT_GT: i32 = 7; // GT, GTGT, GTGTGT
+const JT_AT: i32 = 8;
+const JT_LBRACKET: i32 = 9;
+const JT_RBRACKET: i32 = 10;
+const JT_LPAREN: i32 = 11;
+const JT_RPAREN: i32 = 12;
+const JT_ARROW: i32 = 13;
+const JT_FINAL: i32 = 14;
+const JT_EOF: i32 = 15;
+
 // A MODIFIERS node's flag: `sealed` is among its words (javac's Flags.SEALED,
 // which permitsClause reads). Above ast.ts's FL_* bits; only the parser reads it.
 const FL_MODS_SEALED: i32 = 65536;
+// `static` is among its words (a record's field must be).
+const FL_MODS_STATIC: i32 = 131072;
 
 // A tree column's cell. The parser only indexes nodes, lists and items it
 // made, and `ensure` sized the columns before the parse, so the guards hold;
@@ -359,15 +380,52 @@ export class JParser {
     return false;
   }
 
-  /** The current token as an identifier (its tok), consuming it; fails if it is not one. */
+  /**
+   * The current token as an identifier (its tok), consuming it; fails if it
+   * is not one. javac's ident() reports a keyword ("<identifier> expected",
+   * or "'assert'/'enum' is a keyword") and `_` outside a variable's name; the
+   * keywords this parser reads as names (`this`, `super`, `class`, `new`)
+   * are the callers' to check.
+   */
   ident(): i32 {
     if (this.kindAt(0) !== JK_IDENT) {
       this.fail();
       return this.tokAt(0);
     }
     const t = this.tokAt(0);
+    const inp = this.inp;
+    if (
+      inp.is(t, "_") ||
+      (isJavaKeyword(inp, t) && !inp.is(t, "this") && !inp.is(t, "super") && !inp.is(t, "class") && !inp.is(t, "new"))
+    ) {
+      this.rejected = true;
+    }
     this.next();
     return t;
+  }
+
+  /** A declared name: an identifier, and not `this` ("'this' is allowed as the parameter name for the receiver type only"). */
+  private declIdent(): i32 {
+    if (this.is("this") || this.is("super") || this.is("class") || this.is("new")) {
+      this.rejected = true;
+    }
+    return this.ident();
+  }
+
+  /**
+   * A variable's name, javac's identOrUnderscore: `_` too, but not followed
+   * by brackets ("the underscore keyword '_' is not allowed to be followed by brackets").
+   */
+  private varIdent(): i32 {
+    if (this.is("_")) {
+      if (this.isAt(1, "[")) {
+        this.rejected = true;
+      }
+      const t = this.tokAt(0);
+      this.next();
+      return t;
+    }
+    return this.declIdent();
   }
 
   save(m: Mark): void {
@@ -566,6 +624,10 @@ export class JParser {
       jtSet(t.flags, n, FL_STATIC);
     }
     jtSet(t.a, n, this.qualident(true));
+    // javac's importDeclaration reads at least one `.`: "'.' expected".
+    if (jtGet(t.kind, jtGet(t.a, n)) === N_IDENTIFIER) {
+      this.fail();
+    }
     this.expect(";");
     return this.finish(n);
   }
@@ -575,7 +637,7 @@ export class JParser {
     const t = this.t;
     const start = this.pos();
     let e = t.node(N_IDENTIFIER, start);
-    jtSet(t.name, e, this.ident());
+    jtSet(t.name, e, this.declIdent());
     this.finish(e);
     while (this.is(".") && (this.kindAt(1) === JK_IDENT || (star && this.isAt(1, "*")))) {
       this.next();
@@ -585,7 +647,7 @@ export class JParser {
         jtSet(t.name, s, this.tokAt(0));
         this.next();
       } else {
-        jtSet(t.name, s, this.ident());
+        jtSet(t.name, s, this.declIdent());
       }
       e = this.finish(s);
     }
@@ -790,6 +852,8 @@ export class JParser {
         } else {
           if (this.is("sealed")) {
             jtSet(t.flags, n, jtGet(t.flags, n) | FL_MODS_SEALED);
+          } else if (this.is("static")) {
+            jtSet(t.flags, n, jtGet(t.flags, n) | FL_MODS_STATIC);
           }
           this.next();
         }
@@ -820,7 +884,7 @@ export class JParser {
             const a0 = this.pos();
             const as = t.node(N_ASSIGNMENT, a0);
             const id = t.node(N_IDENTIFIER, a0);
-            jtSet(t.name, id, this.ident());
+            jtSet(t.name, id, this.declIdent());
             this.finish(id);
             jtSet(t.a, as, id);
             this.expect("=");
@@ -952,11 +1016,14 @@ export class JParser {
       this.expect("(");
       const cm = t.mark();
       while (!this.is(")") && !this.err) {
-        const v = this.formalParameter(false);
+        const v = this.formalParameter(false, false, true);
         jtSet(t.flags, v, jtGet(t.flags, v) | FL_RECORD);
         t.push(v);
         if (!this.accept(",")) {
           break;
+        }
+        if ((jtGet(t.flags, v) & FL_VARARGS) !== 0) {
+          this.rejected = true;
         }
       }
       jtSet(t.g, n, t.list(cm));
@@ -1058,8 +1125,15 @@ export class JParser {
   /** One member, pushed on the list stack (fields push one node per declarator). */
   private member(cls: i32): void {
     const t = this.t;
+    const ck = cls >= 0 ? jtGet(t.op, cls) : -1;
+    const isInterface = ck === CK_INTERFACE || ck === CK_ANNOTATION;
     if (this.is("{") || (this.is("static") && this.isAt(1, "{"))) {
       const b = t.node(N_BLOCK, this.pos());
+      // javac's classOrInterfaceOrRecordBodyDeclaration: "initializers not
+      // allowed in interfaces", "instance initializers not allowed in records".
+      if (isInterface || (ck === CK_RECORD && !this.is("static"))) {
+        this.rejected = true;
+      }
       if (this.is("static")) {
         jtSet(t.flags, b, FL_STATIC);
         this.next();
@@ -1106,23 +1180,38 @@ export class JParser {
       t.push(this.finish(n));
       return;
     }
+    const isVoid = this.is("void");
     const type = this.type();
     if (this.kindAt(0) === JK_IDENT && this.isAt(1, "(")) {
       t.push(this.method(mods, start, typarams, type, false));
       return;
     }
-    // Fields.
-    this.declarators(mods, start, type, true);
+    // Fields. javac's constructorOrMethodOrFieldDeclaration takes `void`
+    // only before a method's name, and a field has no type parameters ("'('
+    // expected"); a record's fields are static ("field declaration must be static").
+    if (isVoid || typarams >= 0 || (ck === CK_RECORD && (jtGet(t.flags, mods) & FL_MODS_STATIC) === 0)) {
+      this.rejected = true;
+    }
+    this.declarators(mods, start, type, true, isInterface);
     this.expect(";");
   }
 
-  /** Variable declarators after the type: `a = 1, b[] = {}`; pushes each VARIABLE. */
-  private declarators(mods: i32, start: i32, type: i32, field: boolean): void {
+  /**
+   * Variable declarators after the type: `a = 1, b[] = {}`; pushes each
+   * VARIABLE. javac's variableDeclaratorRest: an interface's fields need an
+   * initializer (`reqInit`, "= expected"), a field may not be named `_`, and
+   * an unnamed local variable needs an initializer.
+   */
+  private declarators(mods: i32, start: i32, type: i32, field: boolean, reqInit: boolean = false): void {
     const t = this.t;
     while (!this.err) {
       const v = t.node(N_VARIABLE, start);
       jtSet(t.a, v, mods);
-      jtSet(t.name, v, this.ident());
+      const unnamed = this.is("_");
+      if (unnamed && field) {
+        this.rejected = true;
+      }
+      jtSet(t.name, v, this.varIdent());
       if (type >= 0) {
         jtSet(t.b, v, this.bracketsOpt(type));
       } else if (this.is("[") || this.is("@")) {
@@ -1134,6 +1223,8 @@ export class JParser {
       }
       if (this.accept("=")) {
         jtSet(t.c, v, this.is("{") ? this.arrayInit(-1, this.pos()) : this.expression());
+      } else if (reqInit || (unnamed && !field && !this.is(":"))) {
+        this.rejected = true;
       }
       t.push(this.finish(v));
       if (!this.is(",")) {
@@ -1158,12 +1249,16 @@ export class JParser {
     if (ctor) {
       jtSet(t.flags, n, FL_CTOR);
     }
-    jtSet(t.name, n, this.ident());
+    jtSet(t.name, n, this.declIdent());
     this.expect("(");
     const pm = t.mark();
     if (!this.is(")")) {
+      // javac's formalParameters: only the first parameter may be a receiver,
+      // and "varargs parameter must be the last parameter".
+      let first = true;
       while (!this.err) {
-        const v = this.formalParameter(true);
+        const v = this.formalParameter(first);
+        first = false;
         if (jtGet(t.d, v) >= 0) {
           // A receiver parameter.
           jtSet(t.e, n, v);
@@ -1172,6 +1267,9 @@ export class JParser {
         }
         if (!this.accept(",")) {
           break;
+        }
+        if ((jtGet(t.flags, v) & FL_VARARGS) !== 0) {
+          this.rejected = true;
         }
       }
     }
@@ -1203,7 +1301,7 @@ export class JParser {
   }
 
   /** A formal parameter; a receiver parameter sets slot d (its name expression). */
-  private formalParameter(allowReceiver: boolean, allowVar: boolean = false): i32 {
+  private formalParameter(allowReceiver: boolean, allowVar: boolean = false, record: boolean = false): i32 {
     const t = this.t;
     const mods = this.modifiers();
     const start = jtGet(t.start, mods) >= 0 ? jtGet(t.start, mods) : this.pos();
@@ -1251,9 +1349,19 @@ export class JParser {
       jtSet(t.d, v, ne);
       jtSet(t.b, v, type);
       jtSet(t.name, v, this.tokAt(-1));
+      // javac's variableDeclaratorId: "varargs notation not allowed on
+      // receiver parameter", and no brackets after one.
+      if ((jtGet(t.flags, v) & FL_VARARGS) !== 0 || this.is("[")) {
+        this.rejected = true;
+      }
       return this.finish(v);
     }
-    jtSet(t.name, v, this.ident());
+    jtSet(t.name, v, allowVar ? this.varIdent() : this.declIdent());
+    // "legacy array notation not allowed on variable-arity parameter" (or
+    // on a record component).
+    if (this.is("[") && (record || (jtGet(t.flags, v) & FL_VARARGS) !== 0)) {
+      this.rejected = true;
+    }
     jtSet(t.b, v, this.bracketsOpt(type));
     return this.finish(v);
   }
@@ -1275,7 +1383,7 @@ export class JParser {
       jtSet(t.parent, mods, v);
       jtSet(t.flags, v, FL_ENUM);
       const nameTok = this.tokAt(0);
-      jtSet(t.name, v, this.ident());
+      jtSet(t.name, v, this.declIdent());
       const nc = t.node(N_NEW_CLASS, jparTokPos(this.inp, nameTok));
       jtSet(t.b, nc, t.empty());
       if (this.is("(")) {
@@ -1379,7 +1487,7 @@ export class JParser {
 
   /** javac's typeName(): a declared class or type parameter name, which a restricted name may not be. */
   private typeName(): i32 {
-    const w = this.ident();
+    const w = this.declIdent();
     if (!this.err && this.isRestrictedTypeName(w)) {
       this.rejected = true;
     }
@@ -1745,6 +1853,11 @@ export class JParser {
     );
   }
 
+  /**
+   * javac's blockStatement: whether `yield` starts a yield statement, by the
+   * token after it (and for `(`, whether the parentheses hold a top-level
+   * comma or nothing, unless `->` follows them).
+   */
   private isYieldStatement(): boolean {
     const n1 = this.tokAt(1);
     const inp = this.inp;
@@ -1755,24 +1868,55 @@ export class JParser {
     }
     const k = tKind[n1];
     if (k === JK_IDENT) {
-      return !inp.is(n1, "instanceof");
+      // IDENTIFIER, and the keywords that start a primary.
+      if (!isJavaKeyword(inp, n1)) {
+        return !inp.is(n1, "_");
+      }
+      return (
+        inp.is(n1, "null") ||
+        inp.is(n1, "true") ||
+        inp.is(n1, "false") ||
+        inp.is(n1, "new") ||
+        inp.is(n1, "switch") ||
+        inp.is(n1, "this") ||
+        inp.is(n1, "super") ||
+        this.isPrimitive(1)
+      );
     }
     if (k === JK_NUMBER || k === JK_STRING || k === JK_CHAR || k === JK_TEXT_BLOCK) {
       return true;
     }
     if (inp.is(n1, "+") || inp.is(n1, "-")) {
-      // `yield++` / `yield--` are not statements; `yield -1` is.
-      if (this.adjAt(2) && (this.isAt(2, "+") || this.isAt(2, "-")) && this.isAt(3, ";")) {
-        return false;
+      const op = inp.is(n1, "+") ? "+" : "-";
+      if (this.op2At(1, op, op)) {
+        // PLUSPLUS / SUBSUB: unless `;` follows.
+        return !this.isAt(3, ";");
       }
-      return !this.isAt(2, "=");
+      // PLUSEQ, SUBEQ and ARROW are not; PLUS and SUB are.
+      return !this.op2At(1, op, "=") && !this.op2At(1, "-", ">");
     }
-    if (inp.is(n1, "!") || inp.is(n1, "~")) {
+    if (inp.is(n1, "!")) {
+      return !this.op2At(1, "!", "=");
+    }
+    if (inp.is(n1, "~")) {
       return true;
     }
     if (inp.is(n1, "(")) {
-      // `yield(x);` is a call when what follows the `)` is not part of an expression.
-      return true;
+      let i = 2;
+      let balance = 1;
+      let hasComma = false;
+      while (balance !== 0 && toI64(this.p) + toI64(i) < toI64(this.nT) - toI64(1)) {
+        if (this.isAt(i, "(")) {
+          balance = jparOff(balance, 1);
+        } else if (this.isAt(i, ")")) {
+          balance = jparOff(balance, -1);
+        } else if (this.isAt(i, ",") && balance === 1) {
+          hasComma = true;
+        }
+        i = jparOff(i, 1);
+      }
+      // i is the token after the parentheses (or EOF); 3 when they are empty.
+      return (!hasComma && i !== 3) || this.op2At(i, "-", ">");
     }
     // javac's error recovery: `yield ;` is a yield statement, whose missing
     // expression is "illegal start of expression".
@@ -1856,7 +2000,7 @@ export class JParser {
       const n = t.node(this.is("break") ? N_BREAK : N_CONTINUE, start);
       this.next();
       if (this.kindAt(0) === JK_IDENT) {
-        jtSet(t.name, n, this.ident());
+        jtSet(t.name, n, this.declIdent());
       }
       this.expect(";");
       return this.finish(n);
@@ -1886,6 +2030,10 @@ export class JParser {
       return this.finish(n);
     }
     if (this.isClassStart()) {
+      // A class where javac's parseStatementAsBlock wants a statement (an
+      // if's or a loop's body, a labeled statement): "class, interface or
+      // enum declaration not allowed here".
+      this.rejected = true;
       const mods = this.modifiers();
       return this.classDecl(mods);
     }
@@ -1946,7 +2094,7 @@ export class JParser {
       } else {
         jtSet(t.b, v, this.type());
       }
-      jtSet(t.name, v, this.ident());
+      jtSet(t.name, v, this.varIdent());
       jtSet(t.b, v, jtGet(t.b, v) >= 0 ? this.bracketsOpt(jtGet(t.b, v)) : -1);
       this.finish(v);
       jtSet(t.a, n, v);
@@ -2024,7 +2172,13 @@ export class JParser {
     const n = t.node(N_TRY, this.pos());
     this.next();
     const rm = t.mark();
+    let resources = false;
     if (this.accept("(")) {
+      resources = true;
+      // javac's resources() reads a resource first: `try ()` is an illegal start of expression.
+      if (this.is(")")) {
+        this.fail();
+      }
       while (!this.is(")") && !this.err) {
         if (this.is("final") || this.is("@") || this.isLocalVarDecl()) {
           const mods = this.modifiers();
@@ -2037,12 +2191,20 @@ export class JParser {
           } else {
             jtSet(t.b, v, this.type());
           }
-          jtSet(t.name, v, this.ident());
+          jtSet(t.name, v, this.varIdent());
           this.expect("=");
           jtSet(t.c, v, this.expression());
           t.push(this.finish(v));
         } else {
-          t.push(this.expression());
+          // javac's resource(): "the try-with-resources resource must either be
+          // a variable declaration or an expression denoting a reference to a
+          // final or effectively final variable", a name or a field access.
+          const e = this.expression();
+          const k = jtGet(t.kind, e);
+          if (k !== N_IDENTIFIER && k !== N_MEMBER_SELECT) {
+            this.rejected = true;
+          }
+          t.push(e);
         }
         if (!this.accept(";")) {
           break;
@@ -2075,7 +2237,7 @@ export class JParser {
       } else {
         jtSet(t.b, v, first);
       }
-      jtSet(t.name, v, this.ident());
+      jtSet(t.name, v, this.varIdent());
       jtSet(t.a, c, this.finish(v));
       this.expect(")");
       jtSet(t.b, c, this.block());
@@ -2084,6 +2246,9 @@ export class JParser {
     jtSet(t.c, n, t.list(cm));
     if (this.accept("finally")) {
       jtSet(t.d, n, this.block());
+    } else if (t.len(jtGet(t.c, n)) === 0 && !resources) {
+      // "'try' without 'catch', 'finally' or resource declarations".
+      this.rejected = true;
     }
     return this.finish(n);
   }
@@ -2180,25 +2345,203 @@ export class JParser {
     return this.finish(l);
   }
 
-  /** Whether a type pattern or record pattern starts here. */
+  /**
+   * Whether a case label is a pattern: javac's parseCaseLabel, which takes a
+   * pattern after `final` or an annotation, and otherwise as analyzePattern
+   * decides from the tokens ahead (a label it calls an expression is parsed
+   * as one, and javac reports what does not parse).
+   */
   private isPatternStart(): boolean {
-    if (this.is("_") && (this.isAt(1, ",") || this.isAt(1, ":") || this.op2At(1, "-", ">") || this.isAt(1, ")"))) {
-      return true;
-    }
     if (this.is("final") || this.is("@")) {
       return true;
     }
-    const m = new Mark();
-    this.save(m);
-    let ok = false;
-    if (this.is("var") && this.kindAt(1) === JK_IDENT) {
-      ok = true;
-    } else {
-      this.type();
-      ok = !this.err && ((this.kindAt(0) === JK_IDENT && !isJavaKeyword(this.inp, this.tokAt(0))) || this.is("("));
+    let typeDepth = 0;
+    let parenDepth = 0;
+    let pending = false;
+    let i = 0;
+    while (toI64(this.p) + toI64(i) < toI64(this.nT)) {
+      const k = this.javacTokenAt(i);
+      const len = this.jtLen;
+      const next = jparOff(i, len);
+      if (k === JT_IDENT || k === JT_PRIMITIVE) {
+        const nk0 = this.javacTokenAt(next);
+        if (typeDepth === 0 && (nk0 === JT_IDENT || nk0 === JT_UNDERSCORE)) {
+          if (parenDepth === 0) {
+            return true;
+          }
+          pending = true;
+        } else if (typeDepth === 0 && parenDepth === 0) {
+          const nk = this.javacTokenAt(next);
+          if (nk === JT_ARROW || nk === JT_COMMA) {
+            return false;
+          }
+        }
+      } else if (k === JT_UNDERSCORE) {
+        const nk = this.javacTokenAt(next);
+        if (typeDepth === 0 && (nk === JT_RPAREN || nk === JT_COMMA)) {
+          return true;
+        } else if (typeDepth === 0 && (nk === JT_IDENT || nk === JT_UNDERSCORE)) {
+          if (parenDepth === 0) {
+            return true;
+          }
+          pending = true;
+        }
+      } else if (k === JT_SKIP || k === JT_COMMA) {
+        // DOT, QUES, EXTENDS, SUPER, COMMA.
+      } else if (k === JT_LT) {
+        typeDepth = jparOff(typeDepth, 1);
+      } else if (k === JT_GT) {
+        // GT, GTGT, GTGTGT: one level for each `>`.
+        typeDepth = jparOff(typeDepth, sub32(0, len));
+        if (typeDepth === 0) {
+          const nk = this.javacTokenAt(next);
+          return nk === JT_IDENT || nk === JT_UNDERSCORE || nk === JT_LPAREN;
+        } else if (typeDepth < 0) {
+          return false;
+        }
+      } else if (k === JT_AT) {
+        i = this.skipAnnotationAt(i);
+        i = jparOff(i, 1);
+        continue;
+      } else if (k === JT_LBRACKET) {
+        if (this.javacTokenAt(next) === JT_RBRACKET) {
+          const nk = this.javacTokenAt(jparOff(next, 1));
+          if (nk === JT_IDENT || nk === JT_UNDERSCORE) {
+            return true;
+          }
+          i = jparOff(next, 1);
+          continue;
+        }
+        // A potential guard, if already in a pattern.
+        return pending;
+      } else if (k === JT_LPAREN) {
+        if (this.javacTokenAt(next) === JT_RPAREN) {
+          return !(parenDepth !== 0 && this.javacTokenAt(jparOff(next, 1)) === JT_ARROW);
+        }
+        parenDepth = jparOff(parenDepth, 1);
+      } else if (k === JT_RPAREN) {
+        parenDepth = jparOff(parenDepth, -1);
+      } else if (k === JT_ARROW) {
+        return parenDepth > 0 ? false : pending;
+      } else if (k === JT_FINAL && parenDepth > 0) {
+        return true;
+      } else {
+        return pending;
+      }
+      i = next;
     }
-    this.restore(m);
-    return ok;
+    return pending;
+  }
+
+  // The length, in tokens, of the javac token javacTokenAt last read.
+  jtLen: i32 = 1;
+
+  /**
+   * The kind of the javac token starting at token p+i, for analyzePattern;
+   * its length (several one-character tokens make an operator) in jtLen.
+   */
+  private javacTokenAt(i: i32): i32 {
+    this.jtLen = 1;
+    if (toI64(this.p) + toI64(i) >= toI64(this.nT) - toI64(1)) {
+      return JT_EOF;
+    }
+    const k = this.kindAt(i);
+    const inp = this.inp;
+    const tok = this.tokAt(i);
+    if (k === JK_IDENT) {
+      if (inp.is(tok, "_")) {
+        return JT_UNDERSCORE;
+      }
+      if (this.isPrimitive(i)) {
+        return JT_PRIMITIVE;
+      }
+      if (!isJavaKeyword(inp, tok) || inp.is(tok, "assert") || inp.is(tok, "enum")) {
+        return JT_IDENT;
+      }
+      if (inp.is(tok, "extends") || inp.is(tok, "super")) {
+        return JT_SKIP;
+      }
+      return inp.is(tok, "final") ? JT_FINAL : JT_OTHER;
+    }
+    if (k !== JK_OP) {
+      return JT_OTHER;
+    }
+    if (inp.is(tok, ".")) {
+      if (this.op3At(i, ".", ".", ".")) {
+        this.jtLen = 3;
+        return JT_OTHER;
+      }
+      return JT_SKIP;
+    }
+    if (inp.is(tok, "?") || inp.is(tok, ",")) {
+      return inp.is(tok, ",") ? JT_COMMA : JT_SKIP;
+    }
+    if (inp.is(tok, "<")) {
+      // `<<`, `<=`, `<<=` are other tokens.
+      if (this.op2At(i, "<", "<") || this.op2At(i, "<", "=")) {
+        return JT_OTHER;
+      }
+      return JT_LT;
+    }
+    if (inp.is(tok, ">")) {
+      let n = 1;
+      while (n < 3 && this.op2At(jparOff(i, n - 1), ">", ">")) {
+        n++;
+      }
+      if (this.op2At(jparOff(i, n - 1), ">", "=")) {
+        return JT_OTHER;
+      }
+      this.jtLen = n;
+      return JT_GT;
+    }
+    if (inp.is(tok, "-")) {
+      if (this.op2At(i, "-", ">")) {
+        this.jtLen = 2;
+        return JT_ARROW;
+      }
+      return JT_OTHER;
+    }
+    if (inp.is(tok, "@")) {
+      return JT_AT;
+    }
+    if (inp.is(tok, "[")) {
+      return JT_LBRACKET;
+    }
+    if (inp.is(tok, "]")) {
+      return JT_RBRACKET;
+    }
+    if (inp.is(tok, "(")) {
+      return JT_LPAREN;
+    }
+    if (inp.is(tok, ")")) {
+      return JT_RPAREN;
+    }
+    return JT_OTHER;
+  }
+
+  /** javac's skipAnnotation: from the `@` at p+i to its name's last token, or its `)`. */
+  private skipAnnotationAt(i0: i32): i32 {
+    let i = jparOff(i0, 1);
+    while (this.isAt(jparOff(i, 1), ".")) {
+      i = jparOff(i, 2);
+    }
+    if (!this.isAt(jparOff(i, 1), "(")) {
+      return i;
+    }
+    i = jparOff(i, 1);
+    let nesting = 0;
+    while (toI64(this.p) + toI64(i) < toI64(this.nT) - toI64(1)) {
+      if (this.isAt(i, "(")) {
+        nesting = jparOff(nesting, 1);
+      } else if (this.isAt(i, ")")) {
+        nesting = jparOff(nesting, -1);
+        if (nesting === 0) {
+          return i;
+        }
+      }
+      i = jparOff(i, 1);
+    }
+    return i;
   }
 
   /** A binding, record or any pattern. */
@@ -2242,7 +2585,7 @@ export class JParser {
     jtSet(t.a, v, mods);
     jtSet(t.parent, mods, v);
     jtSet(t.b, v, type);
-    jtSet(t.name, v, this.ident());
+    jtSet(t.name, v, this.varIdent());
     this.finish(v);
     jtSet(t.a, b, v);
     return this.finish(b);
@@ -2342,6 +2685,7 @@ export class JParser {
       // parameter declaration").
       let nVar = 0;
       let nOther = 0;
+      let nImplicit = 0;
       while (!this.is(")") && !this.err) {
         const explicit = !(this.kindAt(0) === JK_IDENT && (this.isAt(1, ",") || this.isAt(1, ")")));
         if (explicit) {
@@ -2363,21 +2707,22 @@ export class JParser {
           }
           t.push(p);
         } else {
-          nOther = jparOff(nOther, 1);
+          nImplicit = jparOff(nImplicit, 1);
           const v = t.node(N_VARIABLE, this.pos());
           const mods = t.node(N_MODIFIERS, -1);
           jtSet(t.a, mods, t.empty());
           jtSet(t.end, mods, -1);
           jtSet(t.a, v, mods);
           jtSet(t.parent, mods, v);
-          jtSet(t.name, v, this.ident());
+          jtSet(t.name, v, this.varIdent());
           t.push(this.finish(v));
         }
         if (!this.accept(",")) {
           break;
         }
       }
-      if (nVar > 0 && nOther > 0) {
+      // javac's LambdaClassifier: `var`, typed and bare parameters do not mix.
+      if ((nVar > 0 && (nOther > 0 || nImplicit > 0)) || (nOther > 0 && nImplicit > 0)) {
         this.fail();
       }
       this.expect(")");
@@ -2388,7 +2733,7 @@ export class JParser {
       jtSet(t.end, mods, -1);
       jtSet(t.a, v, mods);
       jtSet(t.parent, mods, v);
-      jtSet(t.name, v, this.ident());
+      jtSet(t.name, v, this.varIdent());
       t.push(this.finish(v));
     }
     jtSet(t.a, n, t.list(pm));
@@ -2587,7 +2932,7 @@ export class JParser {
       const nk = this.kindAt(1);
       if (nk === JK_NUMBER && this.isDecimalIntegral(this.tokAt(1))) {
         this.next();
-        const lit = this.literal();
+        const lit = this.literalAfter(true);
         jtSet(t.start, lit, start);
         return this.postfix(this.selectors(lit));
       }
@@ -2748,6 +3093,21 @@ export class JParser {
         jtSet(t.a, s, e);
         jtSet(t.name, s, this.refIdent());
         this.finish(s);
+        const nm = jtGet(t.name, s);
+        const inp = this.inp;
+        if (inp.is(nm, "class") || inp.is(nm, "this") || inp.is(nm, "super")) {
+          // javac's term3 takes `.class`, `.this` and `.super` only after a
+          // qualified name; elsewhere `.class` and `.this` are "<identifier>
+          // expected" and `.super` must be a call. After a name, `.super`
+          // needs `(`, `::` or `.` ("'.' expected").
+          const pure = this.isPureName(e);
+          if (
+            (!pure && !inp.is(nm, "super")) ||
+            (inp.is(nm, "super") && !this.is("(") && (!pure || (!this.is(".") && !this.op2(":", ":"))))
+          ) {
+            this.rejected = true;
+          }
+        }
         if (this.is("(")) {
           // `o.this(...)`: javac's term3 ends at `o.this`, "not a statement".
           if (this.inp.is(jtGet(t.name, s), "this")) {
@@ -2779,6 +3139,25 @@ export class JParser {
       break;
     }
     return e;
+  }
+
+  /** Whether `e` is a name, `a` or `a.b.c` (none of them `this`, `super` or `class`). */
+  private isPureName(e0: i32): boolean {
+    const t = this.t;
+    const inp = this.inp;
+    let e = e0;
+    while (jtGet(t.kind, e) === N_MEMBER_SELECT) {
+      const nm = jtGet(t.name, e);
+      if (inp.is(nm, "this") || inp.is(nm, "super") || inp.is(nm, "class")) {
+        return false;
+      }
+      e = jtGet(t.a, e);
+    }
+    if (jtGet(t.kind, e) !== N_IDENTIFIER) {
+      return false;
+    }
+    const nm = jtGet(t.name, e);
+    return !inp.is(nm, "this") && !inp.is(nm, "super");
   }
 
   private memberRef(qual: i32): i32 {
@@ -2815,6 +3194,16 @@ export class JParser {
   }
 
   private literal(): i32 {
+    return this.literalAfter(false);
+  }
+
+  /**
+   * A literal; `neg` after a unary minus, which javac's term3 folds into a
+   * decimal integer literal. JavacParser.literal reports an integer out of
+   * range and a floating-point literal that rounds to infinity, or to zero
+   * when it is not zero.
+   */
+  private literalAfter(neg: boolean): i32 {
     const t = this.t;
     const tok = this.tokAt(0);
     const inp = this.inp;
@@ -2830,7 +3219,17 @@ export class JParser {
     } else if (k === JK_CHAR) {
       jtSet(t.op, n, LIT_CHAR);
     } else if (k === JK_NUMBER) {
-      jtSet(t.op, n, numberKind(inp, tok));
+      const lk = numberKind(inp, tok);
+      jtSet(t.op, n, lk);
+      const a = jparTokPos(inp, tok);
+      const e = jparTokEnd(inp, tok);
+      if (lk === LIT_INT || lk === LIT_LONG) {
+        if (!jxIntegerOk(inp.src, a, e, neg)) {
+          this.rejected = true;
+        }
+      } else if (jxFloatOk(inp.src, a, e) !== 1) {
+        this.rejected = true;
+      }
     } else if (inp.is(tok, "true") || inp.is(tok, "false")) {
       jtSet(t.op, n, LIT_BOOLEAN);
     } else {
@@ -2922,6 +3321,10 @@ export class JParser {
     if (k === JK_IDENT) {
       // term3's UNDERSCORE case: javac's ident() rejects `_` here, whatever follows.
       if (this.is("_")) {
+        this.rejected = true;
+      }
+      // term3's SUPER case, superSuffix: `(`, `::` or `.` follows ("'.' expected").
+      if (this.is("super") && !this.isAt(1, "(") && !this.isAt(1, ".") && !this.op2At(1, ":", ":")) {
         this.rejected = true;
       }
       // Generic type before `::`: `List<String>::new`. As in javac's term3, no
@@ -3174,13 +3577,28 @@ export class JParser {
       }
       annos = t.list(am);
     }
-    if (this.isPrimitive(0)) {
+    const primitive = this.isPrimitive(0);
+    if (primitive) {
       const p = t.node(N_PRIMITIVE_TYPE, this.pos());
       jtSet(t.name, p, this.tokAt(0));
       this.next();
       ty = this.finish(p);
     } else {
       ty = this.qualifiedType();
+    }
+    // javac's creator: a primitive type only makes an array; an inner
+    // creator (`x.new`) names one class, with type arguments ("'(' expected");
+    // `<>` only on the last name of a class instance creation ("cannot
+    // create array with '<>'"), and no type arguments on `new` before an array.
+    const array = this.is("[") || this.is("@");
+    const diamond = this.diamondIn(ty);
+    if (
+      (primitive && !array) ||
+      (encl >= 0 && (primitive || array || !this.isSimpleClassName(ty))) ||
+      diamond > 1 ||
+      (array && (diamond > 0 || targs >= 0))
+    ) {
+      this.rejected = true;
     }
     if (annos >= 0) {
       const at = t.node(N_ANNOTATED_TYPE, jtGet(t.start, jtGet(t.items, jtGet(t.lStart, annos))));
@@ -3189,7 +3607,7 @@ export class JParser {
       ty = this.finish(at);
       annos = -1;
     }
-    if (this.is("[") || this.is("@")) {
+    if (array) {
       return this.arrayCreator(start, ty, annos);
     }
     const n = t.node(N_NEW_CLASS, start);
@@ -3267,11 +3685,67 @@ export class JParser {
     }
     jtSet(t.e, n, t.list(em));
     jtSet(t.a, n, elem);
+    // javac's arrayCreatorRest: `new int[]` needs an initializer ("array
+    // dimension missing"), and `new int[2]` may not have one ("array creation
+    // with both dimension expression and initialization is illegal").
+    const hasDims = t.len(dimsList) > 0;
     if (this.is("{")) {
+      if (hasDims) {
+        this.rejected = true;
+      }
       const init = this.arrayInit(-1, this.pos());
       jtSet(t.c, n, jtGet(t.c, init));
+    } else if (!hasDims) {
+      this.rejected = true;
     }
     return this.finish(n);
+  }
+
+  /**
+   * Where a creator's type has `<>`: 0 nowhere, 1 only on its last name, 2
+   * on a name a `.` follows (javac's "cannot select after a diamond").
+   */
+  private diamondIn(ty: i32): i32 {
+    const t = this.t;
+    let e = ty;
+    let last = true;
+    let r = 0;
+    while (e >= 0) {
+      const k = jtGet(t.kind, e);
+      if (k === N_ANNOTATED_TYPE) {
+        e = jtGet(t.b, e);
+      } else if (k === N_PARAMETERIZED_TYPE) {
+        if (t.len(jtGet(t.b, e)) === 0) {
+          if (!last) {
+            return 2;
+          }
+          r = 1;
+        }
+        e = jtGet(t.a, e);
+      } else if (k === N_MEMBER_SELECT) {
+        last = false;
+        e = jtGet(t.a, e);
+      } else {
+        break;
+      }
+    }
+    return r;
+  }
+
+  /** Whether a creator's type is one name, perhaps annotated, with type arguments. */
+  private isSimpleClassName(ty: i32): boolean {
+    const t = this.t;
+    let e = ty;
+    if (jtGet(t.kind, e) === N_ANNOTATED_TYPE) {
+      e = jtGet(t.b, e);
+    }
+    if (jtGet(t.kind, e) === N_PARAMETERIZED_TYPE) {
+      e = jtGet(t.a, e);
+    }
+    if (jtGet(t.kind, e) === N_ANNOTATED_TYPE) {
+      e = jtGet(t.b, e);
+    }
+    return jtGet(t.kind, e) === N_IDENTIFIER;
   }
 }
 

@@ -176,13 +176,92 @@ takes it (`jIsUtf8` in `src/java/run.ts`): no stray continuation byte, no
 overlong form, no surrogate, nothing past U+10FFFF, no sequence cut short.
 `skip_invalid_utf8` pins it.
 
+## javac's lexical and parse rejections
+
+google-java-format parses with javac 21 (preview features on) and refuses a
+file javac reports an error in. nishfmt must skip those files too.
+
+`src/java/lexcheck.ts` (`jxLexOk`) checks each number, char, string, text
+block and comment the way javac's JavaTokenizer and UnicodeReader scan it,
+and requires that javac's token end where nishfmt's lexer ended it. It is
+nishfmt's own code, written to make javac's decisions, not a port. It covers:
+
+- **Number literals:** hex and binary need a digit, underscores may not lead
+  or trail, octal literals are rescanned, a non-ASCII byte after a number is
+  an error.
+- **Char, string and text block literals:** an empty or unclosed char
+  literal, illegal escapes, a text block with text after its opening `"""`.
+- **Unicode escapes:** a broken escape is an error. An escape's digits
+  are the ones Character.digit takes, as in the doc comments above:
+  `"\uＡＡＡＡ"` is a valid escape on JDK 21. The reader's
+  wasBackslash and wasUnicodeEscape state is emulated, including JDK 21's
+  surrogate lookahead, which keeps the state the lookahead left
+  (`skip_javac_unicode_surrogate_backslash`). A `\u000a` in a line comment
+  ends the comment, and gjf then fails.
+
+`JavacParser.literal`'s range checks are in `jxIntegerOk` and `jxFloatOk`,
+which `literalAfter(neg)` in `src/java/parser.ts` calls:
+
+- **Integers:** a decimal int or long is signed, with one more allowed after
+  a unary minus. A hex, octal or binary one may use the full unsigned width.
+- **Floats and doubles:** a value is too large if it rounds to infinity, and
+  too small if it rounds to zero though some digit is not zero.
+- **The undecidable float:** a float literal whose double value is
+  2^128 - 2^103 or 2^-150 could round differently straight to f32, so the
+  file is skipped.
+
+The parse-time rejections are ported at JavacParser's own sites in
+`src/java/parser.ts`. Each sets `rejected` where javac reports and parses
+on.
+
+- **Identifiers:**
+  - `ident()` rejects keywords, `assert` and `enum` as names.
+  - `_` is allowed only where javac's `identOrUnderscore` takes it: locals,
+    lambda, catch and resource parameters, and patterns. A local named `_`
+    needs an initializer, unless it is a `for (var _ : xs)` variable. `_[]`
+    is an error.
+  - `declIdent()` rejects `this`, `super`, `class` and `new` as declared
+    names.
+- **Members:**
+  - An interface or annotation field needs `=`.
+  - A record may not have an instance field or an instance initializer, and
+    an interface may not have an initializer.
+  - A `void` field, or a field with type parameters, is an error.
+- **Parameters:**
+  - Only the first parameter may be a receiver.
+  - Varargs must come last, and may not take legacy `[]` or be a receiver.
+  - A receiver may not take `[]`, and neither may a record component.
+- **Statements:**
+  - A `try` needs a catch, a finally or resources, and `try ()` is an error.
+  - A resource expression must be a name or a field access.
+  - A class declaration may not be a sub-statement (parseStatementAsBlock).
+  - A switch rule's body must be an expression statement, a block or a
+    throw.
+  - `isYieldStatement` and `analyzePattern` are exact ports of javac's
+    lookaheads. `analyzePattern` reads nishfmt's split tokens through
+    `javacTokenAt`, which groups `>>`, `->`, `...` and the like as javac's
+    tokens.
+- **Lambdas:** var, explicitly typed and implicit parameters do not mix
+  (LambdaClassifier).
+- **Creators:**
+  - An inner creator (`x.new`) takes a simple name.
+  - A diamond takes no select after it, and there is no diamond or
+    `new <T>` before an array.
+  - `new int[]` needs an initializer, dims and an initializer do not mix,
+    and `new int()` is an error.
+- **Selectors:**
+  - `.class` and `.this` follow only a plain qualified name.
+  - `X.super` needs `(`, `::` or `.` after it.
+  - A bare `super` needs `(`, `.` or `::`.
+- **Imports:** an import needs a qualified name.
+
 ## Where each class went
 
 | google-java-format 2.0.0 | nishfmt |
 | --- | --- |
 | `layout/{Doc,Docs,LayoutBuilder,LayoutSolver}`, `OpsBuilder`, `Indent`, `Output.BreakTag`, `JavaOutput` | `src/java/layout/engine.ts` |
 | `JavaInputAstVisitor`, `DimensionHelpers`, `TypeNameClassifier` | `src/java/visitor.ts` |
-| `JavacTokens`, `JavaInput`, javac's parser | `src/java/lexer.ts`, `src/java/parser.ts`, `src/java/ast.ts`, `src/gdoc/input.ts` |
+| `JavacTokens`, `JavaInput`, javac's parser and scanner checks | `src/java/lexer.ts`, `src/java/parser.ts`, `src/java/ast.ts`, `src/java/lexcheck.ts`, `src/gdoc/input.ts` |
 | `Cleanups`, `CleanupPass`, `CleanupScanner`, `Edit`, `Formatter` | `src/java/cleanups.ts`, `src/java/run.ts` |
 | `ImportOrderer`, `RemoveUnusedImports` | `src/java/imports.ts`; the javadoc references `src/java/docrefs.ts`, `src/java/jchar_table.ts` |
 | `ModifierOrderer` | `src/java/modifiers.ts` |
@@ -287,3 +366,43 @@ The `unused_import_*` cases pin the doc comment references:
 | `unused_import_doc_tree` | which trees get a doc comment, and block tags that are not references |
 | `unused_import_doc_unicode_escape` | unicode escapes read as javac's comment reader reads them |
 | `unused_import_doc_signature_forms` | a blank that ends a parameter type or name; a select after an array or primitive type; type annotations in a qualifier, counted or illegal |
+
+`javac_unicode_escape_nonascii` pins escapes whose digits are not ASCII:
+two in strings, and one in a doc comment that keeps an import. It fails on
+59bff4e, whose import removal does not read the escape.
+`skip_javac_unicode_escape_nonascii_quote` is its rejected neighbour: an
+escaped `'` in a char literal, written with Arabic-Indic digits, which gjf
+rejects and 59bff4e formats.
+
+The `skip_javac_*` cases each pin one kind of javac rejection from the
+section above, and all of them fail on main's binary at 59bff4e, which
+formats them.
+
+The `javac_literal_edges`, `javac_unicode_escape_edges` and
+`javac_accepts_*` cases are guards. gjf formats each of them, and each
+passes on 59bff4e. They sit next to the new rejections, so a binary that
+over-rejects skips them and fails. Each fails under the one-line mutation
+listed for it (in `src/java/parser.ts` unless another file is named):
+
+| Guard | Fails when |
+| --- | --- |
+| `javac_literal_edges` | the unary-minus fold calls `literalAfter(false)` instead of `literalAfter(true)` |
+| `javac_unicode_escape_edges` | `lexcheck.ts` `nextInputCharacter` drops `\|\| this.wasEscape` |
+| `javac_accepts_underscore_ok` | `varIdent()`'s `if (this.is("_"))` becomes `if (false)` |
+| `javac_accepts_interface_fields` | `declarators`' `} else if (reqInit ...` becomes `} if (reqInit ...` |
+| `javac_accepts_inner_creator` | `creator`'s `(encl >= 0 && (primitive \|\| array \|\| !this.isSimpleClassName(ty)))` becomes `(encl >= 0)`, or `diamond > 1` becomes `diamond > 0` |
+| `javac_accepts_super` | `selectors`' `const pure = this.isPureName(e)` becomes `false` |
+| `javac_accepts_yield` | `isYieldStatement`'s `return (!hasComma && i !== 3) \|\| this.op2At(i, "-", ">")` drops the `->` test |
+| `javac_accepts_try` | `tryStatement`'s `&& !resources` is dropped |
+| `javac_accepts_lambda` | `lambda`'s mixing test also fires on one category (`nVar > 0 && (...)` becomes `nVar > 0 \|\| (...)`) |
+| `javac_accepts_record` | `member`'s `(ck === CK_RECORD && !this.is("static"))` becomes `(ck === CK_RECORD)` |
+| `javac_accepts_statements` | `blockStatement`'s `if (this.isClassStart())` becomes `if (false)` |
+| `javac_accepts_params` | `method`'s `this.formalParameter(first)` becomes `this.formalParameter(false)` |
+| `javac_accepts_case_patterns` | `isPatternStart`'s `>` case answers `nk === JT_LPAREN` alone |
+| `javac_accepts_keywords_near` | `ident()` also counts `record` as a keyword |
+
+`DeepStringConcat.java` and `T8134007.java` (OpenJDK's tests, in the
+language corpus) have no reference output: gjf overflows its stack on them.
+nishfmt formats both, idempotently. In DeepStringConcat, 1960 lines become
+2174, with the long `+` chain wrapped at 100 columns and each continuation
+line starting with `+` at +4. In T8134007, 488 lines become 507.
