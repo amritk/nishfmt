@@ -290,7 +290,7 @@ const swUnusedFunctionArguments = (f: SwFormatter): boolean => {
     }
     const args: SwFuncArg[] = [];
     for (const a of decl.args) {
-      if (a.internalLabel.length !== 0) {
+      if (a.hasInternalLabel) {
         args.push(a);
       }
     }
@@ -330,7 +330,7 @@ const swUnusedFunctionArguments = (f: SwFormatter): boolean => {
       todo.push(args[q]);
     }
     for (const a of decl.args) {
-      if (a.internalLabel.length === 0 && a.externalLabel.length === 0 && a.externalLabelIndex >= 0) {
+      if (!a.hasInternalLabel && !a.hasExternalLabel && a.externalLabelIndex >= 0) {
         if (f.indexInType(SW_T_COMMENT, toI32(toU32(a.externalLabelIndex) + 1), a.internalLabelIndex) < 0) {
           todo.push(a);
         }
@@ -348,12 +348,12 @@ const swUnusedFunctionArguments = (f: SwFormatter): boolean => {
     }
     for (const a of todo) {
       if (isOperator) {
-        if (a.externalLabelIndex >= 0 && a.externalLabel.length === 0) {
+        if (a.externalLabelIndex >= 0 && !a.hasExternalLabel) {
           f.removeTokens(toI32(toU32(a.externalLabelIndex) + 1), toI32(toU32(a.internalLabelIndex) + 1));
         } else {
           f.replaceToken(a.internalLabelIndex, SW_IDENT, "_", 0);
         }
-      } else if (a.externalLabelIndex >= 0 && a.externalLabel.length === 0) {
+      } else if (a.externalLabelIndex >= 0 && !a.hasExternalLabel) {
         f.removeTokens(toI32(toU32(a.externalLabelIndex) + 1), toI32(toU32(a.internalLabelIndex) + 1));
       } else if (a.externalLabelIndex < 0) {
         f.insert(SW_IDENT, "_", 0, toI32(toU32(a.internalLabelIndex) + 1));

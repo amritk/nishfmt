@@ -145,6 +145,15 @@ the mark and tokenizes it as an identifier character; nishfmt follows file mode.
 - `bom_unchanged` (a mark and a formatted file): fails on the base binary, which formats the
   mark as an identifier and inserts a space before the comment.
 
+## `$` as a parameter name
+
+`Token.unescaped()` drops a leading `$`, so a parameter named `$` has the label `""`, which
+is not nil. The port used `""` for nil (`_`) as well, so unusedArguments skipped `func f($:
+Int)` (SwiftFormat writes `$ _:`) and `init(x $: Int)` (`x _:`), and took `$ _:` for `_ _:`
+and deleted the `_`, changing the code. `SwFuncArg.hasExternalLabel` / `hasInternalLabel`
+now carry nil. Case `unused_dollar_argument` (from swiftlang/swift's
+`test/Parse/dollar_identifier.swift`) fails on the base binary.
+
 ## Known differences
 
 - Other ASCII `hasPrefix`/`hasSuffix` checks are byte-wise; SwiftFormat's are Character-wise,

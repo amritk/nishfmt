@@ -1,0 +1,14 @@
+func f($ _: Int) {}
+func g(x _: Int) {}
+func h() {
+    func $($ _: Int) {}
+    $($: 24)
+}
+
+func k($ _: Int) {}
+struct S {
+    var x: Int
+    init(x _: Int) {
+        x = 1
+    }
+}

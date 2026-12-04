@@ -87,8 +87,11 @@ export const swGenericTypesEnd = (f: SwFormatter, start: i32): i32 => {
 
 /** A function argument (FunctionArgument). */
 export class SwFuncArg {
-  externalLabel: string; // "" for nil
+  // A label is "" both for nil (`_`) and for `$`, whose unescaped() is "": the has* flags tell them apart.
+  externalLabel: string;
   internalLabel: string;
+  hasExternalLabel: boolean;
+  hasInternalLabel: boolean;
   externalLabelIndex: i32; // -1 for nil
   internalLabelIndex: i32;
   typeStart: i32;
@@ -97,6 +100,8 @@ export class SwFuncArg {
   constructor() {
     this.externalLabel = "";
     this.internalLabel = "";
+    this.hasExternalLabel = false;
+    this.hasInternalLabel = false;
     this.externalLabelIndex = -1;
     this.internalLabelIndex = -1;
     this.typeStart = -1;
@@ -210,6 +215,8 @@ export const swParseFunctionArguments = (f: SwFormatter, startOfScope: i32): SwF
     const a = new SwFuncArg();
     a.externalLabel = f.s(el) === "_" ? "" : swUnescapedTok(f, el);
     a.internalLabel = f.s(il) === "_" ? "" : swUnescapedTok(f, il);
+    a.hasExternalLabel = f.s(el) !== "_";
+    a.hasInternalLabel = f.s(il) !== "_";
     a.externalLabelIndex = explicit ? el : -1;
     a.internalLabelIndex = il;
     a.typeStart = st;
