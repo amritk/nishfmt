@@ -22,7 +22,6 @@ import {
   B_DEFAULT,
   B_DO_NOT_BIND,
   KBuilder,
-  isWsOrComment,
 } from "./builder";
 import {
   N_ANNOTATED_EXPRESSION,
@@ -1051,17 +1050,7 @@ export class KParser {
   }
 
   getLastToken(): i32 {
-    const cur = this.b.cur;
-    // A lexeme index, below the source's length.
-    if (cur > 1073741823) {
-      fault();
-      return -1;
-    }
-    let i = 1;
-    while (i <= cur && isWsOrComment(this.b.rawLookup(-i))) {
-      i++;
-    }
-    return this.b.rawLookup(-i);
+    return this.b.lastTokenType();
   }
 
   closeDeclarationWithCommentBinders(m: i32, type: i32, precedingNonDocComments: boolean): void {
@@ -1639,11 +1628,7 @@ export class KParser {
     this.b.done(typeReference, N_TYPE_REFERENCE);
     this.b.done(reference, N_CONSTRUCTOR_CALLEE);
     this.parseTypeArgumentList();
-    if (
-      this.at(T_LPAR) &&
-      !tsHas(this.VAL_VAR, this.lookahead(1)) &&
-      !(isWsOrComment(this.b.rawLookup(-1)) && apmWithWs(mode))
-    ) {
+    if (this.at(T_LPAR) && !tsHas(this.VAL_VAR, this.lookahead(1)) && !(this.b.rawTriviaBefore() && apmWithWs(mode))) {
       this.parseValueArgumentList();
       if (apmTypeContext(mode) && (this.getLastToken() !== T_RPAR || this.at(T_ARROW))) {
         this.b.done(annotation, N_ANNOTATION_ENTRY);
@@ -2596,7 +2581,7 @@ export class KParser {
 
   private parseNullableTypeSuffix(typeElementMarker0: i32): i32 {
     let typeElementMarker = typeElementMarker0;
-    while (this.at(T_QUEST) && this.b.rawLookup(1) !== T_COLON) {
+    while (this.at(T_QUEST) && !this.b.rawIs(1, T_COLON)) {
       const precede = this.b.precede(typeElementMarker);
       this.advance();
       this.b.done(typeElementMarker, N_NULLABLE_TYPE);
@@ -3151,7 +3136,7 @@ export class KParser {
   }
 
   isAtLabelDefinitionOrMissingIdentifier(): boolean {
-    return (this.at(T_IDENTIFIER) && this.b.rawLookup(1) === T_AT) || this.at(T_AT);
+    return (this.at(T_IDENTIFIER) && this.b.rawIs(1, T_AT)) || this.at(T_AT);
   }
 
   private parseAtomicExpression(): boolean {
@@ -3891,7 +3876,7 @@ export class KParser {
 
   private parseLabelReferenceWithNoWhitespace(): void {
     if (this.at(T_AT) && !this.b.newlineBefore()) {
-      if (isWsOrComment(this.b.rawLookup(-1))) {
+      if (this.b.rawTriviaBefore()) {
         this.error();
       }
       this.parseLabelReference();
@@ -3916,7 +3901,7 @@ export class KParser {
   private parseLabelReference(): void {
     const labelWrap = this.mark();
     const m = this.mark();
-    if (this.b.rawLookup(1) !== T_IDENTIFIER) {
+    if (!this.b.rawIs(1, T_IDENTIFIER)) {
       this.errorAndAdvance(1);
       this.b.drop(labelWrap);
       this.b.drop(m);

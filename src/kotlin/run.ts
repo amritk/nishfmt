@@ -12,13 +12,12 @@ import { GInput } from "../gdoc/input";
 import { KBuilder } from "./builder";
 import { rewriteKotlinComment } from "./comments";
 import { tokenizeKotlin } from "./input";
-import { kdocHasLinkError } from "./kdoclinks";
 import { KLexemes } from "./lexer";
 import { KMultilineStrings } from "./mlstring";
 import { K_MAX_WIDTH } from "./options";
 import { KParser } from "./parser";
 import { KPasses } from "./passes";
-import { T_DOC_COMMENT, ktTypeName } from "./types";
+import { ktTypeName } from "./types";
 import { KVisitor } from "./visitor";
 
 // FFKPROF: nanoseconds per phase, summed over a worker's files (module
@@ -61,7 +60,7 @@ const kNanos = (t0: i64, t1: i64): i64 => toI64(toU64(t1) - toU64(t0));
 export const kprofPrint = (): void => {
   const m = toI64(1000000);
   console.error(
-    `kotlin: parse ${kprofAt(KPROF, 1) / m} (${kprofAt(KPROF, 7)} parses) passes ${kprofAt(KPROF, 2) / m} tokenize ${kprofAt(KPROF, 3) / m} visit ${kprofAt(KPROF, 4) / m} layout ${kprofAt(KPROF, 5) / m} after ${kprofAt(KPROF, 6) / m} ms; lex ${kprofAt(KPROF, 8) / m} parser ${kprofAt(KPROF, 9) / m} build ${kprofAt(KPROF, 10) / m}; reparses: steps ${kprofAt(KPROF, 11)}; trim ${kprofAt(KPROF, 13)} markers ${kprofAt(KPROF, 14)} nodes ${kprofAt(KPROF, 15)}`,
+    `kotlin: parse ${kprofAt(KPROF, 1) / m} (${kprofAt(KPROF, 7)} parses) passes ${kprofAt(KPROF, 2) / m} tokenize ${kprofAt(KPROF, 3) / m} visit ${kprofAt(KPROF, 4) / m} layout ${kprofAt(KPROF, 5) / m} after ${kprofAt(KPROF, 6) / m} ms; lex ${kprofAt(KPROF, 8) / m} parser ${kprofAt(KPROF, 9) / m} build ${kprofAt(KPROF, 10) / m}; reparses: steps ${kprofAt(KPROF, 11)}, reused ${kprofAt(KPROF, 12)}; trim ${kprofAt(KPROF, 13)} markers ${kprofAt(KPROF, 14)} nodes ${kprofAt(KPROF, 15)}`,
   );
 };
 
@@ -117,8 +116,12 @@ const kParse = (e: KotlinEngine): void => {
 export const parseKotlin = (e: KotlinEngine, src: u8[], n: i32): boolean => {
   if (!e.prof) {
     e.lx.lex(src, n);
-    if (e.lx.failed || kHasKDocLinkError(e.lx)) {
+    if (e.lx.failed) {
       return false;
+    }
+    if (e.b.reuse()) {
+      e.b.build();
+      return !e.b.failed;
     }
     e.b.reset();
     kParse(e);
@@ -127,10 +130,17 @@ export const parseKotlin = (e: KotlinEngine, src: u8[], n: i32): boolean => {
   }
   const t0 = monotonicNanos();
   e.lx.lex(src, n);
-  if (e.lx.failed || kHasKDocLinkError(e.lx)) {
+  if (e.lx.failed) {
     return false;
   }
   const t1 = monotonicNanos();
+  if (e.b.reuse()) {
+    kprofAdd(KPROF, 12, toI64(1));
+    e.b.build();
+    kprofAdd(KPROF, 8, kNanos(t0, t1));
+    kprofAdd(KPROF, 10, kNanos(t1, monotonicNanos()));
+    return !e.b.failed;
+  }
   e.b.reset();
   kParse(e);
   const t2 = monotonicNanos();
@@ -140,25 +150,6 @@ export const parseKotlin = (e: KotlinEngine, src: u8[], n: i32): boolean => {
   kprofAdd(KPROF, 9, kNanos(t1, t2));
   kprofAdd(KPROF, 10, kNanos(t2, t3));
   return !e.b.failed;
-};
-
-/**
- * Whether a KDoc comment of the lexed text holds a link KDocLinkParser
- * reports an error in: Parser.parse collects every PsiErrorElement, those of
- * each KDoc's lazily parsed links included, and throws on the first.
- */
-const kHasKDocLinkError = (lx: KLexemes): boolean => {
-  const type = lx.type;
-  const start = lx.start;
-  const end = lx.end;
-  const src = lx.src;
-  const cnt = lx.count;
-  for (let i = 0; i < cnt && i < type.length && i < start.length && i < end.length; i++) {
-    if (type[i] === T_DOC_COMMENT && kdocHasLinkError(src, start[i], end[i])) {
-      return true;
-    }
-  }
-  return false;
 };
 
 /** The PSI dump of the tree (as the reference dumper prints it), offsets in UTF-16 units. */
@@ -356,6 +347,8 @@ const formatKotlin0 = (e: KotlinEngine, path: string, src0: u8[], n0: i32, out: 
   e.cur = b1.buf;
   e.curN = b1.n;
   e.parsed = false;
+  // No parse of another file's text is reused for this one.
+  e.b.snapped = false;
   if (e.dump) {
     if (!ensureParsed(e, path)) {
       return false;
@@ -448,6 +441,11 @@ const formatKotlin0 = (e: KotlinEngine, path: string, src0: u8[], n0: i32, out: 
     // element: a layout that changes the parse (a break before a call's `(`,
     // an import split over lines) is a ParseError, and the file is skipped.
     if (!sameText(po.buf, po.n, e.cur, e.curN)) {
+      // Most layouts change only whitespace the parser does not read: then
+      // parseKotlin builds the tree from this parse's markers (KBuilder.reuse).
+      if (e.parsed) {
+        e.b.snapshot(e.cur, e.curN);
+      }
       setCur(e, po.buf, po.n);
       if (!ensureParsed(e, path)) {
         return false;
