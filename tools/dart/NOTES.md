@@ -65,25 +65,56 @@ and their corpus refs are byte-identical.
   no block-shaped parameter lists, no directive sections or blank lines
   around mixins and extension types). 3.13 on: the current tall style.
 - The parser follows the version where the analyzer's parse differs without
-  an error: before 3.0 a `case` holds an expression, and before 3.13 `var`
-  and `final` are fine on any parameter but a function-typed one (`final
-  f(int a)`, the analyzer's functionTypedParameterVar). Syntax that an
-  older version lacks is parsed, and then the file is left alone
-  (`features.ts`, Version gates).
-- Files that do not parse, or that the analyzer would reject in a way
-  `dart format` reports, are left alone; so are files where dart_style would
-  throw (a short-style rule index from another line, two solve states it
-  assumes cannot tie, its output check failing where it drops `covariant` on
-  a setter or `late` before `factory`). `dart format` fails only on
-  diagnostics of type SYNTACTIC_ERROR: those of fasta's parser (its
-  `ModifierContext`, `isModifier`, `DirectiveContext` and `LoopState` among
-  them) and those the analyzer's `AstBuilder` reports as it builds the tree
-  (`_isAssignable`, `reportErrorIfSuper`, a setter's one parameter, an
-  operator's type parameters, an external constructor's field formals).
-  The parser's checks name the diagnostic they port. Some parser errors are
-  not syntactic and `dart format` formats the file: `async* =>`
-  (generatorReturnsValue), an external method or factory with a body, a
-  const or final field without an initializer, a non-sync factory.
+  an error: before 3.0 a `case` holds an expression. Before 3.13 `var` and
+  `final` are fine on any parameter but a function-typed one (`final
+  f(int a)`, the analyzer's functionTypedParameterVar); from 3.13 they are
+  an error outside a primary constructor that keeps the parse, and nishfmt
+  formats them at every version. Syntax that an older version lacks is
+  parsed, and then the file is left alone (`features.ts`, Version gates).
+- `dart format` fails on any diagnostic of type SYNTACTIC_ERROR: those of
+  fasta's parser and those the analyzer's `AstBuilder` reports as it builds
+  the tree. Where the analyzer reports one but keeps every token where the
+  same file without the error would have it, nishfmt formats the file as
+  `dart format` formats that file: `break` outside a loop, `continue` in a
+  switch, `case` after `default` and two `default`s (fasta's `LoopState` and
+  parseSwitchBlock); a bare `super`, `super?.`, an assignment or increment
+  of what cannot be assigned, also through a dot shorthand (`_isAssignable`,
+  `reportErrorIfSuper`); chained comparisons; a unary pattern on a unary or
+  relational pattern, and `var`, `final` or a type where a variable pattern
+  may not have them; `await` and `yield` as identifiers in an async or
+  generator function; a reserved word after `$` or `#`; an import after a
+  part or a library directive after an import (`DirectiveContext`); a
+  getter with parameters, a member or field named as its class, an operator
+  with type parameters, an external constructor with initializers or field
+  formals, an external redirecting factory, an external late field or
+  variable, a missing function body; `required` on a positional parameter,
+  `covariant` where the member kind bans it, `var`, `final` or `const` on a
+  parameter, a default value in a function type; `late` with no type or
+  `var` with one (missingConstFinalVarOrType, typeAfterVar); a final,
+  interface or sealed mixin class; `void` as a supertype; a typedef named by
+  a built-in identifier.
+- Files that do not parse are left alone, and so are those whose errors the
+  analyzer recovers from with synthetic tokens, by dropping a token from the
+  tree or by putting it in another order, where dart_style would write
+  other code and its check of the output throws: modifiers out of order or
+  where the member takes none (`abstract static` on a field, `sealed
+  abstract`, `static` on a constructor or operator, `covariant` on a getter,
+  setter or method, `late` on a pattern declaration or before `factory`), a
+  constructor with a return type or type parameters, one in a mixin or
+  extension, `await for` over for parts, a setter's parameters, an empty
+  record type field list, `var` or `final` on a function-typed parameter
+  (the short style drops it), a directive after a declaration, a part with
+  configurations, a space between an annotation's type arguments and its
+  arguments, `void?` as a supertype and `void<T>` outside `with`, a getter
+  or setter's type parameters, `await` as a statement's first label (or
+  `yield` outside a plain sync function) or a for-in variable, a label
+  right after `default:` before the next member. So are files where
+  dart_style would throw otherwise (a short-style rule index from another
+  line, two solve states it assumes cannot tie). The parser's checks name
+  the diagnostic they port. Some parser errors are not syntactic and `dart
+  format` formats the file: `async* =>` (generatorReturnsValue), an external
+  method or factory with a body, a const or final field without an
+  initializer, a non-sync factory.
 - A fault after the parser has failed (it parses on a little, over a tree
   with holes) is the failure's: the file is reported as not parsing, and
   `run.ts` clears the flag, so a failed first parse cannot leave it set for
@@ -106,14 +137,24 @@ and their corpus refs are byte-identical.
   change they hold the line for:
   - `skip_fn_param_var.dart`: `final void Function(int a)` at 3.12, a
     function-typed parameter named `Function` with `final`, which the
-    analyzer rejects. It fails on the head that first accepted that
+    analyzer rejects (functionTypedParameterVar) and the short style writes
+    without the `final`. It fails on the head that first accepted that
     parameter without porting functionTypedParameterVar.
-  - `skip_null_assert_targs_bang.dart`: `a!<int>!(1)`, which the analyzer
-    rejects because `!` does not follow method type arguments. It fails when
-    `T_BANG` is added to `methodTypeArgsEnd`'s followers.
-  - `skip_null_assert_relational.dart`: `a! < b > c`, where `<b>` before an
-    identifier is not type arguments and the relational operators chain. It
-    fails when the chained-operator check in `precedenceLoop` is dropped.
+  - `expression_errors.dart` holds `a!<int>!(1)` and `a! < b > c`, which
+    the analyzer reads as chained relational operators (`!` does not follow
+    method type arguments, and `<b>` before an identifier is not type
+    arguments); its output changes when `T_BANG` is added to
+    `methodTypeArgsEnd`'s followers or `<b>` is taken for type arguments.
+  - `skip_label_after_default.dart`: `default: m: case 1:`, where fasta
+    takes `m:` for a statement's label after `default:`. It fails with
+    `parseSwitchStatements`' `first` set to false, on the head that dropped
+    the switchHasCaseAfterDefault check.
+  - `skip_void_supertype_arguments.dart`: `extends void<int>`. It fails
+    without `parseSupertype`'s `T_LT` test.
+  - `skip_directive_after_declaration.dart`: an import after a class. It
+    fails without the `decls.length > 0` test in `parseUnit`.
+  - `skip_await_for_in.dart`: `for (await in xs)` in an async function. It
+    fails without the `asyncIdOk` test before a for-in variable.
 
 ## Version gates
 
@@ -132,7 +173,7 @@ to 3.14) and dart5 (a package at 3.8) check them; no side was wrong.
 | above the newest (a package or comment at 3.14 or 4.0) | no clamp or error | `== 3.7` / `< 13` checks | the 3.13 style, newest parse |
 | below 2.12 (a package at 2.9, 0.0) | no clamp or error; null safety stays on (`int?` parses at `@dart=2.9`) | as any version below 3.0 | short style, no patterns |
 | patterns, 3.0: before, a `case` holds an expression | analyzer `FeatureSet` | `DtParser.patterns` | expression before 3.0 |
-| primary constructors, 3.13: before, `var` and `final` are fine on any parameter; from 3.13 an error | analyzer | `DtParser.primaryCtors` | allowed before 3.13 |
+| primary constructors, 3.13: before, `var` and `final` are fine on any parameter; from 3.13 an error that keeps the parse | analyzer | none | formatted at every version |
 
 The features that only add syntax are errors at an older version, so dart
 format rejects the file; `features.ts` finds the newest one a file uses
