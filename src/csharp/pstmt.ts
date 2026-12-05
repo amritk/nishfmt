@@ -242,8 +242,9 @@ const cspStatementAttributeDeclarations = (p: CsParser): i32 => {
       p.kindAt(1) === K_OpenBraceToken);
   if (!p.err && !isCollection && hadBracket && p.k() === K_OpenParenToken) {
     const save = p.err;
+    const diags = p.diags;
     cspTypeOrVoid(p);
-    isCollection = p.err || !cspIsTrueIdentifier(p);
+    isCollection = p.err || p.diags !== diags || !cspIsTrueIdentifier(p);
     p.err = save;
   }
   p.reset(rp);
@@ -419,8 +420,10 @@ const cspStatementCoreImpl = (p: CsParser, attrs: i32, isGlobal: boolean): i32 =
     return cspExpressionStatement(p, attrs);
   }
   const beginsWithAwait = p.k() === K_IdentifierToken && p.ck() === K_AwaitKeyword;
+  const diags = p.diags;
   const r = cspLocalDeclarationStatement(p, attrs);
-  if (p.err && beginsWithAwait && !p.inAsync) {
+  // result.ContainsDiagnostics: an error, or one Roslyn attaches and keeps
+  if ((p.err || p.diags !== diags) && beginsWithAwait && !p.inAsync) {
     p.reset(start);
     const save = p.inAsync;
     p.inAsync = true;
@@ -644,7 +647,7 @@ export const cspLocalDeclarationStatement = (p: CsParser, attrs: i32): i32 => {
     canParseAsLocalFunction = true;
   }
   const mods: i32[] = [];
-  cspLocalDeclarationStatementModifiers(p, mods);
+  cspLocalDeclarationStatementModifiers(p, mods, usingKw >= 0);
   let scoped = -1;
   if (cspIsDefiniteScopedModifier(p, false, false)) {
     scoped = p.eatContextual(K_ScopedKeyword);
@@ -692,6 +695,13 @@ export const cspLocalDeclarationStatement = (p: CsParser, attrs: i32): i32 => {
   // Roslyn marks a local function modifier on a local declaration
   // (ERR_BadMemberFlag, CS0106) and keeps it in the tree, which CSharpier
   // prints like any other modifier
+  if (usingKw < 0) {
+    for (const t of mods) {
+      if (cspIsAdditionalLocalFunctionModifier(cspTokenCk(p, t))) {
+        p.diag();
+      }
+    }
+  }
   const m = p.sp();
   p.push(attrs);
   p.push(awaitKw);
@@ -715,7 +725,7 @@ export const cspLocalDeclarationStatement = (p: CsParser, attrs: i32): i32 => {
 
 const cspTokenCk = (p: CsParser, t: i32): i32 => (p.tokKind(t) === K_IdentifierToken ? p.tokCk(t) : p.tokKind(t));
 
-const cspLocalDeclarationStatementModifiers = (p: CsParser, mods: i32[]): void => {
+const cspLocalDeclarationStatementModifiers = (p: CsParser, mods: i32[], isUsing: boolean): void => {
   while (!p.err) {
     const k = cspCk(p, 0);
     if (!(cspIsDeclarationModifier(k) || cspIsAdditionalLocalFunctionModifier(k))) {
@@ -737,6 +747,9 @@ const cspLocalDeclarationStatementModifiers = (p: CsParser, mods: i32[]): void =
     // a modifier on a using declaration (ERR_NoModifiersOnUsing) and readonly
     // or volatile on a local (ERR_BadMemberFlag) are errors Roslyn attaches
     // to a modifier it keeps
+    if (isUsing || k === K_ReadOnlyKeyword || k === K_VolatileKeyword) {
+      p.diag();
+    }
     mods.push(mod);
   }
 };
@@ -782,8 +795,21 @@ const cspLocalFunctionBody = (p: CsParser, attrs: i32, mods: i32[], scoped: i32,
     if (c === K_AsyncKeyword) {
       isAsync = true;
     }
-    // any other modifier (`private`, `const`, ...) gets ERR_BadMemberFlag
-    // (CS0106) but stays in the local function's modifiers
+    if (
+      !(
+        c === K_AsyncKeyword ||
+        c === K_UnsafeKeyword ||
+        c === K_SafeKeyword ||
+        c === K_ReadOnlyKeyword ||
+        c === K_VolatileKeyword ||
+        c === K_StaticKeyword ||
+        c === K_ExternKeyword
+      )
+    ) {
+      // any other modifier (`private`, `const`, ...) gets ERR_BadMemberFlag
+      // (CS0106) but stays in the local function's modifiers
+      p.diag();
+    }
   }
   if (scoped >= 0) {
     p.fail("scoped local function");
@@ -1237,10 +1263,13 @@ const cspYieldStatement = (p: CsParser, attrs: i32): i32 => {
   } else {
     p.push(p.expect(K_ReturnKeyword));
     if (p.k() === K_SemicolonToken) {
-      p.fail("empty yield");
-      return -1;
+      // `yield return;`: Roslyn marks the `return` (ERR_EmptyYield) and keeps
+      // the statement without an expression
+      p.diag();
+      p.push(-1);
+    } else {
+      p.push(cspExpressionCore(p));
     }
-    p.push(cspExpressionCore(p));
   }
   p.push(p.expect(K_SemicolonToken));
   return p.node(kind, m);

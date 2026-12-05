@@ -209,7 +209,19 @@ export class CsMark {
   nconv: i32;
   err: boolean;
   lastScan: i32;
-  constructor(pos: i32, nn: i32, np: i32, nl: i32, sp: i32, nt: i32, nconv: i32, err: boolean, lastScan: i32) {
+  diags: i32;
+  constructor(
+    pos: i32,
+    nn: i32,
+    np: i32,
+    nl: i32,
+    sp: i32,
+    nt: i32,
+    nconv: i32,
+    err: boolean,
+    lastScan: i32,
+    diags: i32,
+  ) {
     this.pos = pos;
     this.nn = nn;
     this.np = np;
@@ -219,6 +231,7 @@ export class CsMark {
     this.nconv = nconv;
     this.err = err;
     this.lastScan = lastScan;
+    this.diags = diags;
   }
 }
 
@@ -240,6 +253,13 @@ export class CsParser {
   termState: i32 = 0;
   depth: i32 = 0;
   lastScan: i32 = -1; // the last token a scan consumed (lastTokenOfType)
+  /**
+   * The errors Roslyn attaches to a node it keeps, in the tree a valid file
+   * would have, that the parser has met: CSharpier refuses such a file, but
+   * nishfmt prints it. Roslyn steers on them where it tests a node's
+   * ContainsDiagnostics, so the parser counts them; a reset forgets them.
+   */
+  diags: i32 = 0;
 
   constructor(lx: CsLexer) {
     this.lx = lx;
@@ -519,7 +539,7 @@ export class CsParser {
 
   mark(): CsMark {
     const t = this.t;
-    return new CsMark(this.pos, t.nn, t.np, t.nl, t.sp, this.lx.nt, this.nconv, this.err, this.lastScan);
+    return new CsMark(this.pos, t.nn, t.np, t.nl, t.sp, this.lx.nt, this.nconv, this.err, this.lastScan, this.diags);
   }
 
   reset(m: CsMark): void {
@@ -556,6 +576,15 @@ export class CsParser {
     this.nconv = nc;
     this.err = m.err;
     this.lastScan = m.lastScan;
+    this.diags = m.diags;
+  }
+
+  /** Counts an error Roslyn attaches to a node it keeps (see diags). */
+  diag(): void {
+    const d = this.diags;
+    if (d >= 0 && d < 2147483647) {
+      this.diags = d + 1;
+    }
   }
 
   // ---- tree building ----

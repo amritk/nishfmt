@@ -2433,7 +2433,12 @@ const cspObjectOrCollectionInitializer = (p: CsParser): i32 => {
       p.push(e);
       n++;
       let anyObj = cspIsObjectInitializerElement(p, e);
-      while (p.k() === K_CommaToken && !p.err) {
+      // a semicolon in place of a comma stays a separator
+      // (allowSemicolonAsSeparator, with an error on the token)
+      while ((p.k() === K_CommaToken || p.k() === K_SemicolonToken) && !p.err) {
+        if (p.k() === K_SemicolonToken) {
+          p.diag();
+        }
         p.push(p.eat());
         if (p.k() === K_CloseBraceToken) {
           break;
@@ -2446,9 +2451,6 @@ const cspObjectOrCollectionInitializer = (p: CsParser): i32 => {
         }
         n++;
         anyObj = anyObj || cspIsObjectInitializerElement(p, e2);
-      }
-      if (p.k() === K_SemicolonToken) {
-        p.fail("semicolon in initializer");
       }
       isObject = anyObj;
     }

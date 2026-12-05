@@ -113,8 +113,15 @@ Roslyn errors that only attach a diagnostic to a node the parser keeps, in
 the tree a valid file would have, are not ported: CSharpier refuses such a
 file ("Was not formatted due to syntax errors"), but its printer would lay
 the tree out like any other, and nishfmt does. `cspAfterMember` keeps the
-state Roslyn moves to without the error. The cases, each skipped by main
-814ca57:
+state Roslyn moves to without the error. The parser counts each such error
+(`CsParser.diags`, which a reset restores), since Roslyn steers on
+`ContainsDiagnostics` in places: a local declaration that starts with
+`await` outside an async method is parsed again as an expression when it
+has one (`skip_await_using_modifier_not_async.cs`, a guard: main 814ca57
+skips it too, and 86d79a5, which removed the CS9229 check without the
+count, formatted it as a declaration). Each `.expected` below is
+CSharpier's output for a fixed file of the same shape, with the erroneous
+tokens put back; each case is skipped by main 814ca57:
 
 - CS8803, a top-level statement after a type or namespace:
   `top_level_statement_after_type.cs`, statements after a class, a record
@@ -129,6 +136,36 @@ state Roslyn moves to without the error. The cases, each skipped by main
   already. Its `.expected` is CSharpier's output for the file with those
   modifiers removed, with them put back. An accessibility modifier on a
   statement in a block still does not parse: Roslyn ends the block there.
+- `declaration_errors_kept.cs`: `struct?` as a constraint (CS1073; Roslyn
+  keeps the `?` as `class?` has it; fixed with `class?`), a const field or
+  local without a value (CS0145; fixed without `const`), a semicolon after a
+  property's accessor list (CS1597, `EatTokenWithPrejudice`; fixed with
+  `= x` before it), `yield return;` (CS1627; fixed as `yield break;`) and a
+  fixed buffer with its array type before the name (CS1641; fixed without
+  `fixed`).
+- `list_separator_semicolons.cs`: a semicolon for a comma between enum
+  members or initializer elements (CS1003; `ParseCommaSeparatedSyntaxList`
+  with `allowSemicolonAsSeparator` keeps it as the separator; fixed with
+  commas). As a trailing separator of an initializer CSharpier drops it or
+  writes a comma, as it does a trailing comma.
+
+The other errors the parser and lexer refuse change Roslyn's tree, or have
+no fixed file of the same shape to check against, and stay refused: missing
+or skipped tokens (a misplaced `using`, `extern` or global attribute, an
+unexpected `::`, a generic property, indexer, event or enum, `unchecked`
+after `operator`, `class record`, `enum` and `delegate` constraints, a
+constructor initializer on a method, `for` for `foreach`, `if` for `when`,
+`else` or `catch` starting a statement, a tuple of one element, sizes in an
+implicit array, a misplaced designator or `case` in a pattern, `==` in a
+pattern, a switch expression without parentheses, `...`, a stray `;`
+before an accessor list or after an event), a C style array (the argument
+list holds omitted sizes, and its initializer has no valid counterpart), a
+semicolon after a method's or an indexer's block (no valid member has
+both), `void` in a type (Roslyn steers on it in `ContainsErrorDiagnostic`
+of a return type), a predefined type, `ref` or `throw` where an expression
+cannot be one, an operator after an `is` pattern, the raw string, directive
+and interpolation lexer checks, and `#define` after a token (which also
+changes the symbols).
 
 Roslyn diagnostics the parser ports, with their guard cases in
 `tests/cases/csharp/` (each passes on the base binary, 59bff4e, and fails
