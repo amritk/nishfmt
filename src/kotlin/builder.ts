@@ -478,8 +478,12 @@ export class KBuilder {
   /** Moves to lexeme c and caches its type. */
   private setCur(c: i32): void {
     this.cur = c;
-    const ty = this.lx.type;
-    this.curType = c >= 0 && c < this.lx.count && c < ty.length ? ty[c] : -1;
+    if (c < 0) {
+      fault();
+    }
+    // Past the last lexeme is the end, -1; lt faults on an index the
+    // lexer's arrays do not hold.
+    this.curType = c < this.lx.count ? this.lt(c) : -1;
   }
 
   /** A truncated builder's end (TruncatedSemanticWhitespaceAwarePsiBuilder), -1 for none. */
@@ -1601,6 +1605,14 @@ export class KBuilder {
       this.map = growI32(this.map, ns + 1);
     }
     const map = this.map;
+    // The root marker, and the empty ones made before the first token, sit
+    // at lexeme 0 of either text: only where both texts start alike (with
+    // whitespace or without, nothing or something) is that the same place.
+    const ws0 = cnt > 0 && kbAt(ty, 0, -1) === T_WHITE_SPACE;
+    const sWs0 = ns > 0 && kbAt(sTy, 0, -1) === T_WHITE_SPACE;
+    if (ws0 !== sWs0 || (cnt === 0) !== (ns === 0)) {
+      return false;
+    }
     let j = 0;
     for (let k = 0; k < ns; k++) {
       if (k >= sTy.length || k >= sSt.length || k >= sEn.length || k >= map.length) {
@@ -1708,6 +1720,10 @@ export class KBuilder {
         return false;
       }
       pl[i] = m;
+    }
+    // The log now speaks of this text's lexemes, for the next snapshot.
+    for (let q = 0; q < nLg && q < 1073741800; q += 5) {
+      kbPut(lg, q + 1, this.mapped(kbAt(lg, q + 1, -1)));
     }
     return true;
   }
