@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.0](https://github.com/amritk/nishfmt/compare/v0.4.0...v0.5.0) (2026-12-05)
+
+
+### Features
+
+* format files the reference tools reject only for strictness ([#91](https://github.com/amritk/nishfmt/issues/91)) ([7177f59](https://github.com/amritk/nishfmt/commit/7177f59a3c91182ad49762314a3d0a7ee4261462))
+* **kotlin:** format KDoc links ktfmt rejects, and reuse a layout's parse ([#90](https://github.com/amritk/nishfmt/issues/90)) ([6ada648](https://github.com/amritk/nishfmt/commit/6ada648624e1628f0cf7da3ae796528f2a698881))
+
+
+### Bug Fixes
+
+* match each reference formatter on its own language's source tree ([#88](https://github.com/amritk/nishfmt/issues/88)) ([814ca57](https://github.com/amritk/nishfmt/commit/814ca571e3938b5ad5be6d02ffb0c62ac384c866))
+
 ## [0.4.0](https://github.com/amritk/nishfmt/compare/v0.3.0...v0.4.0) (2026-12-02)
 
 
