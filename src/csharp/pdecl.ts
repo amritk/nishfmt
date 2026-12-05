@@ -263,7 +263,6 @@ const NP_USINGS: i32 = 2;
 const NP_GLOBAL_ATTRIBUTES: i32 = 3;
 const NP_MEMBERS: i32 = 4;
 const NP_TYPES: i32 = 5;
-const NP_STATEMENTS_AFTER_TYPES: i32 = 6;
 
 /**
  * adjustStateAndReportStatementOutOfOrder: the part a namespace body has
