@@ -179,6 +179,24 @@ Guards, both passing on the base binary:
 - `repeated_guard_trailing_comma` (`guard a, else`, one-token conditions; SwiftFormat writes
   `guard a,, b`): fails with `ce <= cs` in swParseConditionalStatement.
 
+## Files SwiftFormat refuses
+
+nishfmt may format a file the reference refuses, where it writes what the reference writes
+for the nearest file it accepts (CLAUDE.md). No Swift skip is of that kind, so every one
+stays (checked against SwiftFormat 0.64.7):
+
+- The missing and empty conditions above: SwiftFormat traps (exit 132), and no file of the
+  same layout has a condition there, since one takes width.
+- Combining marks in comments (`skip_comment_combining_prefix` and the two block-comment
+  cases): SwiftFormat formats them; the port cannot match its Character-wise prefix tests.
+- `skip_nesting_over_256`: SwiftFormat formats it; the port stops at the compiler's limit,
+  for time (see above).
+- Error tokens (unbalanced scopes, malformed numbers, unterminated or inconsistently indented
+  strings, code-completion markers) and conflict markers: the code does not parse, so its
+  layout is undefined. A rule's error (`Expected {`, `static` outside a type body) or
+  timeout: SwiftFormat writes nothing that the port could match. An unknown or empty
+  directive: its meaning is unknown, and the layout depends on it.
+
 ## Known differences
 
 - Other ASCII `hasPrefix`/`hasSuffix` checks are byte-wise; SwiftFormat's are Character-wise,
