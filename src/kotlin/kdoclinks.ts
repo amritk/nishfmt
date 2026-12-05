@@ -754,9 +754,10 @@ export const kdocHasLinkError = (src: u8[], a: i32, b: i32): boolean => {
 
 /**
  * Whether src[a, b) has what a link with an error needs: a `$` (a KDoc
- * identifier character that is none of Kotlin's), `..` or `.]` (a dot with
- * no name after it, in a `[...]` link), or a tag (whose subject may end in
- * a dot before anything). Without one, the KDoc lexer need not run.
+ * identifier character that is none of Kotlin's), a non-ASCII character
+ * (which kdLinkError cannot class), `..` or `.]` (a dot with no name after
+ * it, in a `[...]` link), or a tag (whose subject may end in a dot before
+ * anything). Without one, the KDoc lexer need not run.
  */
 const kdMayHaveLinkError = (src: u8[], a: i32, b: i32): boolean => {
   if (a < 0 || b > src.length) {
@@ -766,7 +767,7 @@ const kdMayHaveLinkError = (src: u8[], a: i32, b: i32): boolean => {
   let prevDot = false;
   for (let i = a; i < b && i < src.length; i++) {
     const c = toI32(src[i]);
-    if (c === 36 || c === 64 || (prevDot && (c === 46 || c === 93))) {
+    if (c === 36 || c === 64 || c >= 0x80 || (prevDot && (c === 46 || c === 93))) {
       return true;
     }
     prevDot = c === 46;
@@ -774,8 +775,15 @@ const kdMayHaveLinkError = (src: u8[], a: i32, b: i32): boolean => {
   return false;
 };
 
-/** Kotlin.flex's LETTER, `[:letter:]|_`, at a lead byte (no `$`, unlike KDoc's `[:jletter:]`). */
-const kdKotlinLetter = (c: i32): boolean => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c >= 0xc0;
+/**
+ * Kotlin.flex's LETTER, `[:letter:]|_`, in ASCII (no `$`, unlike KDoc's
+ * `[:jletter:]`). Past ASCII, KDoc's identifier characters are Java's
+ * (currency signs, connectors, marks) and Kotlin's are Character.isLetter
+ * and isDigit; nishfmt has no table to tell them apart, so kdLinkError
+ * counts any non-ASCII character in a link as an error and the file is
+ * skipped.
+ */
+const kdKotlinLetter = (c: i32): boolean => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95;
 
 /**
  * KDocLinkParser over the link src[a, b), lexed by the Kotlin lexer: an
@@ -814,7 +822,10 @@ const kdLinkError = (src: u8[], a: i32, b: i32): boolean => {
       let q = p + 1;
       while (q < b && q < src.length) {
         const d = toI32(src[q]);
-        if (kdKotlinLetter(d) || (d >= 48 && d <= 57) || (d >= 0x80 && d < 0xc0)) {
+        if (d >= 0x80) {
+          return true; // not classed: see kdKotlinLetter
+        }
+        if (kdKotlinLetter(d) || (d >= 48 && d <= 57)) {
           q++;
         } else {
           break;
