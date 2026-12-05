@@ -1,0 +1,9 @@
+# coding: foo
+
+module Greeting
+  def self.hello(name)
+    puts "hello, #{name}"
+    name.upcase
+  end
+end
+puts Greeting.hello('a')

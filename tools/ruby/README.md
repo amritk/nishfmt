@@ -73,18 +73,50 @@ came with, and hold the line it moved:
   encoding but UTF-8.
 - `encoding_us_ascii_regexp_utf8_escape.rb` (same change): regexp escapes
   past ASCII that spell UTF-8 characters, or sit in a binary (`n`) regexp,
-  are read by Prism, so RuboCop formats the file; only bytes that are not
-  UTF-8 make it skip (`skip_encoding_us_ascii_regexp_escape.rb`,
-  `skip_encoding_us_ascii_regexp_split_char.rb`). It fails on a mutation
-  where `rbEncRegexp` answers RB_RX_INVALID for every escape past ASCII.
-- `encoding_us_ascii_emacs_suffix.rb` (with `skip_encoding_binary_emacs_suffix.rb`):
-  Ruby's parser rejects `binary-mac` and `ascii-8bit-dos` but takes the
-  other names with an emacs suffix, so a suffixed `us-ascii` formats. It
-  fails on a mutation where `rbEncMagicName` answers an unknown name for
-  every suffixed name.
+  are read by Prism, so RuboCop formats the file. It failed on a mutation
+  where `rbEncRegexp` answers RB_RX_INVALID for every escape past ASCII,
+  until a source in another encoding stopped checking its regexps
+  (`encoding_us_ascii_regexp_escapes.rb`).
+- `encoding_us_ascii_emacs_suffix.rb`: Ruby's parser takes a name with an
+  emacs suffix, so a suffixed `us-ascii` formats.
 - `encoding_binary_reparse_scope.rb` (with
   `skip_encoding_binary_high_escape.rb`): a binary source with string
   values past ASCII still formats; only one that interpolates such a
   literal (`"#{"\xe9"}"`, which Lint/LiteralInInterpolation writes as a raw
   byte) is skipped. It fails on an intermediate head that skipped every
   binary source with a value past ASCII.
+
+## Files RuboCop refuses
+
+nishfmt's objective is that RuboCop finds nothing to change once it has run,
+not that it refuses what RuboCop refuses, so `src/ruby/encoding.ts` formats
+these as RuboCop formats the nearest file it accepts. Each case fails on the
+base binary (main 814ca57), which skipped it.
+
+- `encoding_unknown.rb`: a magic comment naming an encoding Ruby does not
+  know (`# coding: foo`; Lint/Syntax). An ASCII source reads as in any other
+  ASCII-compatible encoding; the expected output is RuboCop's for
+  `iso-8859-1`. A non-ASCII source in such an encoding is still skipped.
+- `encoding_binary_emacs_suffix.rb`: `binary-mac`, which Ruby's parser
+  rejects though `Buffer.recognize_encoding` reads the source as binary. It
+  reads as binary (RuboCop's output for `binary`), so a scope whose string
+  holds a byte past ASCII keeps its parentheses (rbEncReparseUnequal).
+- `encoding_us_ascii_regexp_escapes.rb`: regexps in a US-ASCII source whose
+  escapes are not UTF-8 (`/\x9F/`, `/\xc2 \xa1/`, `/\xff/s`, `/\M-a/`),
+  which Prism refuses as it does in a UTF-8 source, where this port already
+  formatted them, and an EUC-JP (`e`) regexp and an interpolated one, which
+  RuboCop formats. The expected output is RuboCop's for the same file with
+  ASCII escapes of the same width.
+
+Still skipped, since nishfmt could not write what RuboCop writes, or RuboCop
+writes code that no longer parses: a binary source that interpolates a
+literal past ASCII (`skip_encoding_binary_high_escape.rb`, written as a raw
+byte) or holds non-ASCII text (`skip_encoding_binary_non_ascii_string.rb`,
+transcoded to escapes), a non-ASCII source in another encoding, a US-ASCII
+source a correction makes non-ASCII (`skip_encoding_us_ascii_word_array.rb`),
+a regexp in a binary source whose reading is not decided here (an encoding
+flag, `\M-`, interpolation; RuboCop formats it), and a correction that
+breaks the file: an empty heredoc terminator indented
+(`skip_closing_heredoc_indentation_empty_identifier.rb`), parentheses
+removed before a brace block (`skip_def_with_parentheses_brace_block.rb`),
+a `-x` script's `#!ruby` line commented out (`skip_shebang_other_interpreter.rb`).

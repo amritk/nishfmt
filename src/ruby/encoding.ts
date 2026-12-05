@@ -7,7 +7,10 @@
 // the source unparsable) and Prism parses the result as UTF-8, ignoring the
 // comment. This port reads every source as UTF-8, so it formats a file whose
 // comment names another encoding only where RuboCop's reading is the same:
-// ASCII text whose string and regexp values are ASCII too.
+// ASCII text, whose string and regexp values in a binary source are ASCII too.
+// A name RuboCop does not know reads as another ASCII-compatible encoding,
+// the nearest file RuboCop formats: nishfmt's objective is that RuboCop finds
+// nothing to change, not that it refuses what RuboCop refuses.
 //
 // Ported from the parser gem 3.3.13.0 (MIT License, Copyright (c) 2013-2024
 // parser contributors) and rubocop-ast 1.52.0 (MIT License, Copyright (c)
@@ -21,28 +24,17 @@ import { RbSource } from "./source";
 export const RB_ENC_UTF8: i32 = 0;
 /** ASCII-8BIT: the buffer stays binary. */
 export const RB_ENC_BINARY: i32 = 1;
-/** Another ASCII-compatible encoding: transcoded to UTF-8. */
+/**
+ * Another ASCII-compatible encoding: transcoded to UTF-8. Also a name Ruby does not know
+ * (UnknownEncodingInMagicComment), or one that is not ASCII-compatible, which RuboCop refuses.
+ */
 export const RB_ENC_OTHER: i32 = 2;
-/** An encoding Ruby does not know (UnknownEncodingInMagicComment), or one that is not ASCII-compatible. */
-export const RB_ENC_SKIP: i32 = 3;
 
 // Encoding.name_list of Ruby 3.3, by what Encoding.find answers for each
 // name under LC_ALL=C.UTF-8 ("internal" finds nil: no encoding recognized).
+// Every other name is RB_ENC_OTHER.
 const RB_ENC_NAMES_UTF8: string = ",utf-8,cp65001,locale,external,filesystem,internal,";
 const RB_ENC_NAMES_BINARY: string = ",ascii-8bit,binary,";
-const RB_ENC_NAMES_OTHER: string =
-  ",us-ascii,utf8-mac,euc-jp,windows-31j,big5,big5-hkscs,big5-uao,cesu-8,cp949,emacs-mule,euc-kr,euc-tw,gb18030,gbk," +
-  "iso-8859-1,iso-8859-2,iso-8859-3,iso-8859-4,iso-8859-5,iso-8859-6,iso-8859-7,iso-8859-8,iso-8859-9,iso-8859-10," +
-  "iso-8859-11,iso-8859-13,iso-8859-14,iso-8859-15,iso-8859-16,koi8-r,koi8-u,shift_jis,windows-1250,windows-1251," +
-  "windows-1252,windows-1253,windows-1254,windows-1257,ibm437,cp437,ibm720,cp720,ibm737,cp737,ibm775,cp775,cp850," +
-  "ibm850,ibm852,cp852,ibm855,cp855,ibm857,cp857,ibm860,cp860,ibm861,cp861,ibm862,cp862,ibm863,cp863,ibm864,cp864," +
-  "ibm865,cp865,ibm866,cp866,ibm869,cp869,windows-1258,cp1258,gb1988,maccenteuro,maccroatian,maccyrillic,macgreek," +
-  "maciceland,macroman,macromania,macthai,macturkish,macukraine,cp950,cp951,stateless-iso-2022-jp,eucjp,eucjp-ms," +
-  "euc-jp-ms,cp51932,euc-jis-2004,euc-jisx0213,euckr,euctw,gb2312,euc-cn,euccn,gb12345,cp936,iso8859-1,iso8859-2," +
-  "iso8859-3,iso8859-4,iso8859-5,iso8859-6,windows-1256,cp1256,iso8859-7,iso8859-8,windows-1255,cp1255,iso8859-9," +
-  "iso8859-10,iso8859-11,tis-620,windows-874,cp874,iso8859-13,iso8859-14,iso8859-15,iso8859-16,cp878,macjapanese," +
-  "macjapan,ascii,646,utf-8-mac,utf-8-hfs,cp932,cswindows31j,sjis,pck,cp1250,cp1251,cp1252,cp1253,cp1254,cp1257," +
-  "utf8-docomo,sjis-docomo,utf8-kddi,sjis-kddi,stateless-iso-2022-jp-kddi,utf8-softbank,sjis-softbank,";
 
 /** ENCODING_RE's name characters: [A-Za-z0-9_-]. */
 const rbEncNameChar = (c: i32): boolean =>
@@ -125,14 +117,10 @@ const rbEncMagicName = (pts: i32[], s: i32, e: i32): string => {
     for (let k = p; k < q; k++) {
       const m = k + 1;
       if (rbEncHas(pts, m, e, "-unix") || rbEncHas(pts, m, e, "-dos") || rbEncHas(pts, m, e, "-mac")) {
-        const name = rbEncLower(pts, p, m);
         // Ruby's own parser finds no encoding in `binary-mac` or
         // `ascii-8bit-dos` (Lint/Syntax: unknown or invalid encoding), though
-        // it takes the other names with a suffix: an unknown name, skipped.
-        if (RB_ENC_NAMES_BINARY.indexOf(`,${name},`) >= 0) {
-          return "?";
-        }
-        return name;
+        // it takes the other names with a suffix; the buffer is binary either way.
+        return rbEncLower(pts, p, m);
       }
     }
     return rbEncLower(pts, p, q);
@@ -183,10 +171,7 @@ export const rbSourceEncoding = (pts: i32[]): i32 => {
   if (RB_ENC_NAMES_BINARY.indexOf(key) >= 0) {
     return RB_ENC_BINARY;
   }
-  if (RB_ENC_NAMES_OTHER.indexOf(key) >= 0) {
-    return RB_ENC_OTHER;
-  }
-  return RB_ENC_SKIP;
+  return RB_ENC_OTHER;
 };
 
 // What a regexp's escapes past ASCII make of a UTF-8 reading (rbEncRegexp).
@@ -310,18 +295,16 @@ const rbEncRegexp = (pts: i32[], s: i32, e0: i32): i32 => {
  * Whether RuboCop reads `src` as this port does: false for an encoding it
  * cannot match, so that the file is left as it is. A source in another
  * encoding is read the same only when it is ASCII (RuboCop transcodes it, or
- * finds it invalid). Prism then reads it as UTF-8, and refuses a regexp
- * whose escapes spell bytes that are not UTF-8: RuboCop leaves such a file
- * as it is, and so does this port. A binary source parses as binary, but its
- * scope fragments reparse as UTF-8: see rbEncReparseUnequal.
+ * finds it invalid). Prism then reads it as UTF-8, as it reads a source with
+ * no magic comment, so it refuses a regexp whose escapes spell bytes that
+ * are not UTF-8; this port formats such a file, as it formats a UTF-8 one.
+ * A binary source parses as binary, but its scope fragments reparse as
+ * UTF-8: see rbEncReparseUnequal.
  */
 export const rbEncodingHandled = (src: RbSource): boolean => {
   const enc = rbSourceEncoding(src.pts);
   if (enc === RB_ENC_UTF8) {
     return true;
-  }
-  if (enc === RB_ENC_SKIP) {
-    return false;
   }
   const pts = src.pts;
   for (let i = 0; i < pts.length; i++) {
@@ -330,24 +313,20 @@ export const rbEncodingHandled = (src: RbSource): boolean => {
     }
   }
   const a = src.a;
-  if (src.root === V_NIL) {
+  if (enc !== RB_ENC_BINARY || src.root === V_NIL) {
     return true;
   }
   // A binary source parses as binary, where any escape stands; its scope
   // fragments reparse as UTF-8 (rbEncReparseUnequal). A literal past ASCII
   // interpolated in a binary source is a valid binary string to
   // Lint/LiteralInInterpolation, which writes its value in raw bytes
-  // (`"#{"\xe9"}"` becomes byte 0xE9): this port cannot, so the file is left alone.
-  const binary = enc === RB_ENC_BINARY;
-  if (binary && rbEncHighInterpolated(a, pts, src.root)) {
+  // (`"#{"\xe9"}"` becomes byte 0xE9): this port cannot, so the file is left
+  // alone, as it is for a regexp whose reading in binary is not decided here.
+  if (rbEncHighInterpolated(a, pts, src.root)) {
     return false;
   }
   for (const n of src.pre) {
-    if (a.type(n) !== NT_REGEXP) {
-      continue;
-    }
-    const k = rbEncRegexp(pts, a.exS(n), a.exE(n));
-    if (k === RB_RX_UNKNOWN || (k === RB_RX_INVALID && !binary)) {
+    if (a.type(n) === NT_REGEXP && rbEncRegexp(pts, a.exS(n), a.exE(n)) === RB_RX_UNKNOWN) {
       return false;
     }
   }
