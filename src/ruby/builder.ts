@@ -181,8 +181,6 @@ export class RbParseState {
   // CurrentArgStack ("" is nil).
   currentArg: string[];
   // VariablesStack for pattern variables and pattern hash keys.
-  patternVars: string[][];
-  patternKeys: string[][];
   path: string = "";
   // Line starts (code point offsets) for __LINE__.
   lineStarts: i32[];
@@ -193,8 +191,6 @@ export class RbParseState {
     this.npValue = [];
     this.npStatic = [];
     this.currentArg = [];
-    this.patternVars = [[]];
-    this.patternKeys = [[]];
     this.lineStarts = [];
     this.lineAt = [];
   }
@@ -280,54 +276,6 @@ export class RbParseState {
   argTop(): string {
     const k = toI32(this.currentArg.length);
     return k > 0 ? this.currentArg[k - 1] : "";
-  }
-
-  // VariablesStack.
-  varsPush(keys: boolean): void {
-    const l: string[] = [];
-    if (keys) {
-      this.patternKeys.push(l);
-    } else {
-      this.patternVars.push(l);
-    }
-  }
-
-  varsPop(keys: boolean): void {
-    if (keys) {
-      if (this.patternKeys.length > 0) {
-        this.patternKeys.pop();
-      }
-    } else if (this.patternVars.length > 0) {
-      this.patternVars.pop();
-    }
-  }
-
-  varsDeclared(keys: boolean, name: string): boolean {
-    const s = keys ? this.patternKeys : this.patternVars;
-    const k = toI32(s.length);
-    if (k <= 0) {
-      return false;
-    }
-    for (const v of s[k - 1]) {
-      if (v === name) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  varsDeclare(keys: boolean, name: string): void {
-    if (keys) {
-      const k = toI32(this.patternKeys.length);
-      if (k > 0) {
-        this.patternKeys[k - 1].push(name);
-      }
-    } else {
-      const k = toI32(this.patternVars.length);
-      if (k > 0) {
-        this.patternVars[k - 1].push(name);
-      }
-    }
   }
 
   // The line of every code point offset (0..n), filled by fillLines.
@@ -1162,22 +1110,14 @@ export class RbBuilder {
       return this.a.updated(node, NT_GVASGN, V_NIL, -2);
     }
     if (t === NT_CONST) {
-      if (this.st.ctx.in_def) {
-        this.diag();
-      }
       return this.a.updated(node, NT_CASGN, V_NIL, -2);
     }
     if (t === NT_IDENT) {
       const name = this.a.text(this.a.kid(node, 0));
-      this.checkAssignmentToNumparam(name);
-      this.checkReservedForNumparam(name);
       this.st.env.declare(name);
       return this.a.updated(node, NT_LVASGN, V_NIL, -2);
     }
     if (t === NT_MATCH_VAR) {
-      const name = this.a.text(this.a.kid(node, 0));
-      this.checkAssignmentToNumparam(name);
-      this.checkReservedForNumparam(name);
       return node;
     }
     this.diag();
@@ -1263,7 +1203,6 @@ export class RbBuilder {
   }
 
   defMethod(defT: i32, nameT: i32, args: i32, body: i32, endT: i32): i32 {
-    this.checkReservedForNumparam(this.value(nameT));
     return this.n(
       NT_DEF,
       this.a.list3(this.a.sym(this.value(nameT)), args, body),
@@ -1272,7 +1211,6 @@ export class RbBuilder {
   }
 
   defEndlessMethod(defT: i32, nameT: i32, args: i32, assignmentT: i32, body: i32): i32 {
-    this.checkReservedForNumparam(this.value(nameT));
     return this.n(
       NT_DEF,
       this.a.list3(this.a.sym(this.value(nameT)), args, body),
@@ -1282,7 +1220,6 @@ export class RbBuilder {
 
   defSingleton(defT: i32, definee: i32, dotT: i32, nameT: i32, args: i32, body: i32, endT: i32): i32 {
     this.validateDefinee(definee);
-    this.checkReservedForNumparam(this.value(nameT));
     const kids = this.a.list();
     this.a.push(kids, definee);
     this.a.push(kids, this.a.sym(this.value(nameT)));
@@ -1293,7 +1230,6 @@ export class RbBuilder {
 
   defEndlessSingleton(defT: i32, definee: i32, dotT: i32, nameT: i32, args: i32, assignmentT: i32, body: i32): i32 {
     this.validateDefinee(definee);
-    this.checkReservedForNumparam(this.value(nameT));
     const kids = this.a.list();
     this.a.push(kids, definee);
     this.a.push(kids, this.a.sym(this.value(nameT)));
@@ -1334,12 +1270,10 @@ export class RbBuilder {
   }
 
   arg(nameT: i32): i32 {
-    this.checkReservedForNumparam(this.value(nameT));
     return this.n(NT_ARG, this.a.list1(this.a.sym(this.value(nameT))), this.variableMap(nameT));
   }
 
   optarg(nameT: i32, eqlT: i32, value: i32): i32 {
-    this.checkReservedForNumparam(this.value(nameT));
     const m = this.variableMap(nameT);
     this.a.setT(m, F_OPERATOR, eqlT);
     this.a.setF(m, F_EXPRESSION, this.tS(nameT), this.exE(value));
@@ -1348,25 +1282,21 @@ export class RbBuilder {
 
   restarg(starT: i32, nameT: i32 = 0): i32 {
     if (nameT !== V_NIL) {
-      this.checkReservedForNumparam(this.value(nameT));
       return this.n(NT_RESTARG, this.a.list1(this.a.sym(this.value(nameT))), this.argPrefixMap(starT, nameT));
     }
     return this.n0(NT_RESTARG, this.argPrefixMap(starT, V_NIL));
   }
 
   kwarg(nameT: i32): i32 {
-    this.checkReservedForNumparam(this.value(nameT));
     return this.n(NT_KWARG, this.a.list1(this.a.sym(this.value(nameT))), this.kwargMap(nameT, V_NIL));
   }
 
   kwoptarg(nameT: i32, value: i32): i32 {
-    this.checkReservedForNumparam(this.value(nameT));
     return this.n(NT_KWOPTARG, this.a.list2(this.a.sym(this.value(nameT)), value), this.kwargMap(nameT, value));
   }
 
   kwrestarg(dstarT: i32, nameT: i32 = 0): i32 {
     if (nameT !== V_NIL) {
-      this.checkReservedForNumparam(this.value(nameT));
       return this.n(NT_KWRESTARG, this.a.list1(this.a.sym(this.value(nameT))), this.argPrefixMap(dstarT, nameT));
     }
     return this.n0(NT_KWRESTARG, this.argPrefixMap(dstarT, V_NIL));
@@ -1377,13 +1307,11 @@ export class RbBuilder {
   }
 
   shadowarg(nameT: i32): i32 {
-    this.checkReservedForNumparam(this.value(nameT));
     return this.n(NT_SHADOWARG, this.a.list1(this.a.sym(this.value(nameT))), this.variableMap(nameT));
   }
 
   blockarg(amperT: i32, nameT: i32): i32 {
     if (nameT !== V_NIL) {
-      this.checkReservedForNumparam(this.value(nameT));
     }
     const name = nameT !== V_NIL ? this.a.sym(this.value(nameT)) : V_NIL;
     return this.n(NT_BLOCKARG, this.a.list1(name), this.argPrefixMap(amperT, nameT));
@@ -1463,7 +1391,7 @@ export class RbBuilder {
     const lastArg = mt === NT_SUPER ? this.a.at(k, -1) : nk > 2 ? this.a.at(k, -1) : V_NIL;
     if (lastArg !== V_NIL && this.a.isNode(lastArg)) {
       const lt = this.a.type(lastArg);
-      if ((lt === NT_BLOCK_PASS || lt === NT_FORWARDED_ARGS) && mt !== NT_SUPER) {
+      if (lt === NT_FORWARDED_ARGS && mt !== NT_SUPER) {
         this.diag();
       }
     }
@@ -1627,12 +1555,6 @@ export class RbBuilder {
   }
 
   keywordCmd(type: i32, keywordT: i32, lparenT: i32 = 0, args: i32 = 0, rparenT: i32 = 0): i32 {
-    if (type === NT_YIELD && this.a.len(args) > 0) {
-      const last = this.a.at(args, -1);
-      if (this.a.isNode(last) && this.a.type(last) === NT_BLOCK_PASS) {
-        this.diag();
-      }
-    }
     const l = args === V_NIL ? this.a.list() : args;
     return this.n(type, this.a.copyList(l), this.keywordMap(keywordT, lparenT, l, rparenT));
   }
@@ -1785,16 +1707,12 @@ export class RbBuilder {
 
   matchVar(nameT: i32): i32 {
     const name = this.value(nameT);
-    this.checkLvarName(name);
-    this.checkDuplicatePatternVariable(name);
     this.st.env.declare(name);
     return this.n(NT_MATCH_VAR, this.a.list1(this.a.sym(name)), this.variableMap(nameT));
   }
 
   matchHashVar(nameT: i32): i32 {
     const name = this.value(nameT);
-    this.checkLvarName(name);
-    this.checkDuplicatePatternVariable(name);
     this.st.env.declare(name);
     const m = this.map(M_VARIABLE, this.tS(nameT), this.tE(nameT));
     this.a.setF(m, F_NAME, this.tS(nameT), sub32(this.tE(nameT), 1));
@@ -1809,8 +1727,6 @@ export class RbBuilder {
     const t = this.a.type(s);
     if (t === NT_STR) {
       const name = this.a.text(this.a.kid(s, 0));
-      this.checkLvarName(name);
-      this.checkDuplicatePatternVariable(name);
       this.st.env.declare(name);
       const sm = this.a.map(s);
       let ns = this.exS(s);
@@ -1908,16 +1824,12 @@ export class RbBuilder {
   /** match_pair; `label` is a token (kind 1) or a [begin_t, parts, end_t] list (kind 2). */
   matchPair(kind: i32, label: i32, value: i32): i32 {
     if (vIdx(kind) === 1) {
-      this.checkDuplicatePatternKey(this.value(label));
       return this.pairKeyword(label, value);
     }
     const beginT = this.a.at(label, 0);
     const parts = this.a.at(label, 1);
     const endT = this.a.at(label, 2);
-    const s = this.staticString(parts, 0);
-    if (s !== null) {
-      this.checkDuplicatePatternKey(s);
-    } else {
+    if (this.staticString(parts, 0) === null) {
       this.diag();
     }
     return this.pairQuoted(beginT, parts, endT, value);
@@ -2026,42 +1938,6 @@ export class RbBuilder {
     if (rest && fwd) {
       this.diag();
     }
-  }
-
-  checkAssignmentToNumparam(name: string): void {
-    if (this.st.ctx.inDynamicBlock() && rbIsNumparam(name) && this.st.hasNumparams()) {
-      this.diag();
-    }
-  }
-
-  checkReservedForNumparam(name: string): void {
-    if (rbIsNumparam(name)) {
-      this.diag();
-    }
-  }
-
-  checkLvarName(name: string): void {
-    const c = name.length > 0 ? name.charCodeAt(0) : 0;
-    if (!((c >= 97 && c <= 122) || c === 95 || c >= 0x80)) {
-      this.diag();
-    }
-  }
-
-  checkDuplicatePatternVariable(name: string): void {
-    if (name.startsWith("_")) {
-      return;
-    }
-    if (this.st.varsDeclared(false, name)) {
-      this.diag();
-    }
-    this.st.varsDeclare(false, name);
-  }
-
-  checkDuplicatePatternKey(name: string): void {
-    if (this.st.varsDeclared(true, name)) {
-      this.diag();
-    }
-    this.st.varsDeclare(true, name);
   }
 
   validateDefinee(d: i32): boolean {

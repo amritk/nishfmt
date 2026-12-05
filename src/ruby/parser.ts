@@ -40,12 +40,9 @@ import {
   RbContext,
   RbStaticEnv,
   SE_BLOCKARG_CURRENT,
-  SE_BLOCKARG_INHERITED,
   SE_FORWARD_ARGS,
   SE_KWRESTARG_CURRENT,
-  SE_KWRESTARG_INHERITED,
   SE_RESTARG_CURRENT,
-  SE_RESTARG_INHERITED,
 } from "./env";
 import { RbLexer } from "./lexer";
 import {
@@ -388,13 +385,6 @@ export class RbParser {
     }
   }
 
-  checkKwargName(nameT: i32): void {
-    const n = this.a.tokValue(nameT);
-    if (n.length > 0 && n.charCodeAt(0) >= 65 && n.charCodeAt(0) <= 90) {
-      this.fail();
-    }
-  }
-
   extendStatic(): boolean {
     this.env.extendStatic();
     return true;
@@ -415,17 +405,9 @@ export class RbParser {
     return true;
   }
 
-  declaredForwardArgsP(): boolean {
-    return this.env.declared(SE_FORWARD_ARGS);
-  }
-
   declareAnonymousBlockarg(): boolean {
     this.env.declare(SE_BLOCKARG_CURRENT);
     return true;
-  }
-
-  declaredAnonymousBlockargP(): boolean {
-    return this.env.declared(SE_BLOCKARG_CURRENT) || this.env.declared(SE_BLOCKARG_INHERITED);
   }
 
   declaredAnonymousBlockargInCurrentScpeP(): boolean {
@@ -441,10 +423,6 @@ export class RbParser {
     return true;
   }
 
-  declaredAnonymousRestargP(): boolean {
-    return this.env.declared(SE_RESTARG_CURRENT) || this.env.declared(SE_RESTARG_INHERITED);
-  }
-
   declaredAnonymousRestargInCurrentScopeP(): boolean {
     return this.env.declared(SE_RESTARG_CURRENT);
   }
@@ -456,10 +434,6 @@ export class RbParser {
   declareAnonymousKwrestarg(): boolean {
     this.env.declare(SE_KWRESTARG_CURRENT);
     return true;
-  }
-
-  declaredAnonymousKwrestargP(): boolean {
-    return this.env.declared(SE_KWRESTARG_CURRENT) || this.env.declared(SE_KWRESTARG_INHERITED);
   }
 
   declaredAnonymousKwrestargInCurrentScopeP(): boolean {
@@ -1834,15 +1808,11 @@ export class RbParser {
   }
 
   r58(v: i32[]): i32 {
-    this.st.varsPop(false);
-    this.st.varsPop(true);
     this.ctx.in_kwarg = this.truthy(this.va(v, 2));
     return this.b.matchPattern(this.va(v, 0), this.va(v, 1), this.va(v, 5));
   }
 
   r59(v: i32[]): i32 {
-    this.st.varsPop(false);
-    this.st.varsPop(true);
     this.ctx.in_kwarg = this.truthy(this.va(v, 2));
     return this.b.matchPatternP(this.va(v, 0), this.va(v, 1), this.va(v, 5));
   }
@@ -2429,16 +2399,10 @@ export class RbParser {
   }
 
   r274(v: i32[]): i32 {
-    if (!this.declaredForwardArgsP()) {
-      return this.fail();
-    }
     return this.ls([this.va(v, 0), this.ls([this.va(v, 1), this.b.forwardedArgs(this.va(v, 3))], 1), this.va(v, 4)], 0);
   }
 
   r275(v: i32[]): i32 {
-    if (!this.declaredForwardArgsP()) {
-      return this.fail();
-    }
     return this.ls([this.va(v, 0), this.ls([this.b.forwardedArgs(this.va(v, 1))], 0), this.va(v, 2)], 0);
   }
 
@@ -2523,9 +2487,6 @@ export class RbParser {
   }
 
   r291(v: i32[]): i32 {
-    if (!this.declaredAnonymousBlockargP()) {
-      return this.fail();
-    }
     if (
       this.ctx.inDynamicBlock() &&
       this.ctx.in_def &&
@@ -2562,9 +2523,6 @@ export class RbParser {
   }
 
   r299(v: i32[]): i32 {
-    if (!this.declaredAnonymousRestargP()) {
-      return this.fail();
-    }
     if (
       this.ctx.inDynamicBlock() &&
       this.ctx.in_def &&
@@ -2790,9 +2748,6 @@ export class RbParser {
     let superclass: i32 = V_NIL;
     k_class = this.a.at(this.va(v, 0), 0);
     ctx = this.a.at(this.va(v, 0), 1);
-    if (this.ctx.in_def) {
-      return this.fail();
-    }
     lt_t = this.a.at(this.va(v, 2), 0);
     superclass = this.a.at(this.va(v, 2), 1);
     result = this.b.defClass(k_class, this.va(v, 1), lt_t, superclass, this.va(v, 4), this.va(v, 5));
@@ -2833,9 +2788,6 @@ export class RbParser {
     let ctx: i32 = V_NIL;
     k_mod = this.a.at(this.va(v, 0), 0);
     ctx = this.a.at(this.va(v, 0), 1);
-    if (this.ctx.in_def) {
-      return this.fail();
-    }
     result = this.b.defModule(k_mod, this.va(v, 1), this.va(v, 3), this.va(v, 4));
     this.localPop();
     this.ctx.in_class = this.cb(ctx, 16);
@@ -3398,12 +3350,10 @@ export class RbParser {
   }
 
   r455(v: i32[]): i32 {
-    this.st.varsPush(false);
     return v.length > 0 ? v[0] : V_NIL;
   }
 
   r456(v: i32[]): i32 {
-    this.st.varsPush(true);
     return v.length > 0 ? v[0] : V_NIL;
   }
 
@@ -3417,8 +3367,6 @@ export class RbParser {
   }
 
   r458(v: i32[]): i32 {
-    this.st.varsPop(false);
-    this.st.varsPop(true);
     this.ctx.in_kwarg = this.truthy(this.va(v, 1));
     return v.length > 0 ? v[0] : V_NIL;
   }
@@ -3486,36 +3434,27 @@ export class RbParser {
   }
 
   r476(v: i32[]): i32 {
-    let result = v.length > 0 ? v[0] : V_NIL;
-    result = this.va(v, 0);
-    this.st.varsPush(true);
-    return result;
+    return this.va(v, 0);
   }
 
   r477(v: i32[]): i32 {
-    let result = v.length > 0 ? v[0] : V_NIL;
-    result = this.va(v, 0);
-    this.st.varsPush(true);
-    return result;
+    return this.va(v, 0);
   }
 
   r480(v: i32[]): i32 {
     let pattern: i32 = V_NIL;
-    this.st.varsPop(true);
     pattern = this.b.arrayPattern(V_NIL, this.va(v, 2), V_NIL);
     return this.b.constPattern(this.va(v, 0), this.va(v, 1), pattern, this.va(v, 3));
   }
 
   r481(v: i32[]): i32 {
     let pattern: i32 = V_NIL;
-    this.st.varsPop(true);
     pattern = this.b.findPattern(V_NIL, this.va(v, 2), V_NIL);
     return this.b.constPattern(this.va(v, 0), this.va(v, 1), pattern, this.va(v, 3));
   }
 
   r482(v: i32[]): i32 {
     let pattern: i32 = V_NIL;
-    this.st.varsPop(true);
     pattern = this.b.hashPattern(V_NIL, this.va(v, 2), V_NIL);
     return this.b.constPattern(this.va(v, 0), this.va(v, 1), pattern, this.va(v, 3));
   }
@@ -3528,21 +3467,18 @@ export class RbParser {
 
   r484(v: i32[]): i32 {
     let pattern: i32 = V_NIL;
-    this.st.varsPop(true);
     pattern = this.b.arrayPattern(V_NIL, this.va(v, 2), V_NIL);
     return this.b.constPattern(this.va(v, 0), this.va(v, 1), pattern, this.va(v, 3));
   }
 
   r485(v: i32[]): i32 {
     let pattern: i32 = V_NIL;
-    this.st.varsPop(true);
     pattern = this.b.findPattern(V_NIL, this.va(v, 2), V_NIL);
     return this.b.constPattern(this.va(v, 0), this.va(v, 1), pattern, this.va(v, 3));
   }
 
   r486(v: i32[]): i32 {
     let pattern: i32 = V_NIL;
-    this.st.varsPop(true);
     pattern = this.b.hashPattern(V_NIL, this.va(v, 2), V_NIL);
     return this.b.constPattern(this.va(v, 0), this.va(v, 1), pattern, this.va(v, 3));
   }
@@ -3567,14 +3503,12 @@ export class RbParser {
 
   r491(v: i32[]): i32 {
     let result = v.length > 0 ? v[0] : V_NIL;
-    this.st.varsPush(true);
     result = this.hb(this.ctx.in_kwarg);
     this.ctx.in_kwarg = false;
     return result;
   }
 
   r492(v: i32[]): i32 {
-    this.st.varsPop(true);
     this.ctx.in_kwarg = this.truthy(this.va(v, 1));
     return this.b.hashPattern(this.va(v, 0), this.va(v, 2), this.va(v, 3));
   }
@@ -3584,12 +3518,10 @@ export class RbParser {
   }
 
   r494(v: i32[]): i32 {
-    this.st.varsPush(true);
     return v.length > 0 ? v[0] : V_NIL;
   }
 
   r495(v: i32[]): i32 {
-    this.st.varsPop(true);
     return this.b.begin(this.va(v, 0), this.va(v, 2), this.va(v, 3));
   }
 
@@ -4245,7 +4177,6 @@ export class RbParser {
   }
 
   r674(v: i32[]): i32 {
-    this.checkKwargName(this.va(v, 0));
     this.env.declare(this.a.tokValue(this.va(v, 0)));
     this.st.setOrdinaryParams();
     this.st.argSet(this.a.tokValue(this.va(v, 0)));
@@ -4398,9 +4329,6 @@ export class RbParser {
   }
 
   r715(v: i32[]): i32 {
-    if (!this.declaredAnonymousKwrestargP()) {
-      return this.fail();
-    }
     if (
       this.ctx.inDynamicBlock() &&
       this.ctx.in_def &&

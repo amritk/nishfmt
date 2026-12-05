@@ -120,3 +120,58 @@ breaks the file: an empty heredoc terminator indented
 (`skip_closing_heredoc_indentation_empty_identifier.rb`), parentheses
 removed before a brace block (`skip_def_with_parentheses_brace_block.rb`),
 a `-x` script's `#!ruby` line commented out (`skip_shebang_other_interpreter.rb`).
+
+### Parser errors
+
+The parser gem's builder and grammar, and Prism, report errors on code whose
+tree is otherwise the one a valid file of the same shape builds. The port
+does not raise these, so nishfmt formats the file as RuboCop formats that
+file (with a token of the same width: `def f(&)` for `def f`, `*b` for `&b`,
+`class F` for `def f`, `@v` for `@1`, `/xm` for `/xz`), with the construct
+put back. The diagnostics the grammar does not raise are `FORMATTED_DIAGNOSTICS`
+in `genparser.py` (and `check_kwarg_name`); the builder's and lexer's are
+gone. Each case fails on the base binary (main 814ca57), which skipped it:
+
+- `syntax_anonymous_arguments.rb`: `...`, `&`, `*` or `**` passed on in a
+  method that declares none.
+- `syntax_definitions.rb`: a class or module defined in a method body, a
+  constant assigned in one (dynamic constant assignment), a keyword argument
+  named like a constant.
+- `syntax_block_arguments.rb`: a block argument and a literal block on one
+  call, a block argument to `yield`.
+- `syntax_patterns_and_names.rb`: a pattern variable or hash pattern key
+  repeated, a string key that is not a local variable name, `_1` to `_9` as
+  a variable or parameter name, `@1` and `@@2`, an unknown regexp option.
+
+Still refused, each because a cop reads the construct, so the output for it
+differs from RuboCop's for any fixed file. Each `skip_` case below is a guard
+that passes on the base binary too, and fails once its check is taken out
+(the mutation's output in parentheses):
+
+- `skip_endless_setter.rb`: an endless setter, which Style/TrivialAccessors
+  rewrites as `attr_writer` (`attr_writer :name`).
+- `skip_circular_argument.rb`: `def f(a = a)`, where the default reads the
+  argument, so Lint/UnusedMethodArgument leaves `a` (`def f(a = a)`, where
+  RuboCop writes `_a` for `a = b`).
+- `skip_duplicate_argument.rb`: `def f(a, a)`; which name is used decides
+  Lint/UnusedMethodArgument (`a, a`; RuboCop writes `a, _b` for `a, b`). The
+  same holds for block parameters.
+- `skip_numbered_and_ordinary_parameters.rb`: `{ |y| _1 }`, where
+  Lint/UnusedBlockArgument leaves `y` (RuboCop writes `_y` for `_z`).
+- `skip_return_in_class_body.rb`: `return 1` in a class body, whose value
+  Lint/TopLevelReturnWithArgument removes (`return if x`; in a method
+  RuboCop keeps `return 1`).
+- `skip_else_without_rescue.rb`: `else` without `rescue`, whose body
+  Style/RedundantReturn reads as the method's value (`3`; RuboCop keeps
+  `return 3` under `ensure`).
+
+Also still refused: a numbered parameter in a block nested in one that uses
+them, `...` after a rest argument, an anonymous argument a block declares
+too (ambiguous), a pinned name that is not a local variable (the tree has a
+method call there), a trailing `_` in a number (Style/NumericLiterals reads
+the digits), `def 1.foo`, `$0abc`, `a? = 1` and `yield` with a literal block
+(the port refuses those elsewhere too), assignments to `self`, `nil` or
+`$1`, `BEGIN` in a method, `alias $a $1`, `a&.b, c = ...`, `class foo`,
+positional arguments named like constants or variables, and invalid escapes
+and numbers: the grammar builds no tree for them, or its value is not one
+a fixed file has.
