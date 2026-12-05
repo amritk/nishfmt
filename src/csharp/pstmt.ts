@@ -644,7 +644,7 @@ export const cspLocalDeclarationStatement = (p: CsParser, attrs: i32): i32 => {
     canParseAsLocalFunction = true;
   }
   const mods: i32[] = [];
-  cspLocalDeclarationStatementModifiers(p, mods, usingKw >= 0);
+  cspLocalDeclarationStatementModifiers(p, mods);
   let scoped = -1;
   if (cspIsDefiniteScopedModifier(p, false, false)) {
     scoped = p.eatContextual(K_ScopedKeyword);
@@ -689,14 +689,9 @@ export const cspLocalDeclarationStatement = (p: CsParser, attrs: i32): i32 => {
     p.push(type);
     type = p.node(K_ScopedType, sm);
   }
-  if (usingKw < 0) {
-    for (const t of mods) {
-      if (cspIsAdditionalLocalFunctionModifier(cspTokenCk(p, t))) {
-        p.fail("bad member flag");
-        return -1;
-      }
-    }
-  }
+  // Roslyn marks a local function modifier on a local declaration
+  // (ERR_BadMemberFlag, CS0106) and keeps it in the tree, which CSharpier
+  // prints like any other modifier
   const m = p.sp();
   p.push(attrs);
   p.push(awaitKw);
@@ -720,7 +715,7 @@ export const cspLocalDeclarationStatement = (p: CsParser, attrs: i32): i32 => {
 
 const cspTokenCk = (p: CsParser, t: i32): i32 => (p.tokKind(t) === K_IdentifierToken ? p.tokCk(t) : p.tokKind(t));
 
-const cspLocalDeclarationStatementModifiers = (p: CsParser, mods: i32[], isUsing: boolean): void => {
+const cspLocalDeclarationStatementModifiers = (p: CsParser, mods: i32[]): void => {
   while (!p.err) {
     const k = cspCk(p, 0);
     if (!(cspIsDeclarationModifier(k) || cspIsAdditionalLocalFunctionModifier(k))) {
@@ -739,14 +734,9 @@ const cspLocalDeclarationStatementModifiers = (p: CsParser, mods: i32[], isUsing
     } else {
       mod = p.eat();
     }
-    if (isUsing) {
-      p.fail("no modifiers on using");
-      return;
-    }
-    if (k === K_ReadOnlyKeyword || k === K_VolatileKeyword) {
-      p.fail("bad member flag");
-      return;
-    }
+    // a modifier on a using declaration (ERR_NoModifiersOnUsing) and readonly
+    // or volatile on a local (ERR_BadMemberFlag) are errors Roslyn attaches
+    // to a modifier it keeps
     mods.push(mod);
   }
 };
@@ -792,20 +782,8 @@ const cspLocalFunctionBody = (p: CsParser, attrs: i32, mods: i32[], scoped: i32,
     if (c === K_AsyncKeyword) {
       isAsync = true;
     }
-    if (
-      !(
-        c === K_AsyncKeyword ||
-        c === K_UnsafeKeyword ||
-        c === K_SafeKeyword ||
-        c === K_ReadOnlyKeyword ||
-        c === K_VolatileKeyword ||
-        c === K_StaticKeyword ||
-        c === K_ExternKeyword
-      )
-    ) {
-      p.fail("bad member flag");
-      return -1;
-    }
+    // any other modifier (`private`, `const`, ...) gets ERR_BadMemberFlag
+    // (CS0106) but stays in the local function's modifiers
   }
   if (scoped >= 0) {
     p.fail("scoped local function");

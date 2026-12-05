@@ -263,11 +263,14 @@ const NP_USINGS: i32 = 2;
 const NP_GLOBAL_ATTRIBUTES: i32 = 3;
 const NP_MEMBERS: i32 = 4;
 const NP_TYPES: i32 = 5;
+const NP_STATEMENTS_AFTER_TYPES: i32 = 6;
 
 /**
  * adjustStateAndReportStatementOutOfOrder: the part a namespace body has
- * reached after member `mem`, or -1 for a top-level statement after a type or
- * namespace (ERR_TopLevelStatementAfterNamespaceOrType, CS8803).
+ * reached after member `mem`. A top-level statement after a type or namespace
+ * keeps its place in the tree; Roslyn only attaches
+ * ERR_TopLevelStatementAfterNamespaceOrType (CS8803) to it, so it is printed
+ * like any other member rather than refused.
  */
 const cspAfterMember = (p: CsParser, seen: i32, mem: i32): i32 => {
   const k = p.nodeKind(mem);
@@ -276,7 +279,7 @@ const cspAfterMember = (p: CsParser, seen: i32, mem: i32): i32 => {
       return NP_MEMBERS;
     }
     if (seen === NP_TYPES) {
-      return -1;
+      return NP_STATEMENTS_AFTER_TYPES;
     }
     return seen;
   }
@@ -380,10 +383,6 @@ const cspNamespaceBody = (p: CsParser, parentKind: i32): i32 => {
     }
     members.push(mem);
     seen = cspAfterMember(p, seen, mem);
-    if (seen < 0) {
-      p.fail("top-level statements must precede namespace and type declarations");
-      break;
-    }
   }
   const lm = p.sp();
   for (const e of externs) {
