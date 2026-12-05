@@ -221,16 +221,13 @@ const rbcFnHelper = (pat: string, str: string, flags: i32, pos: RbcFnPos): i32 =
         pos.s = s;
         return pEnd ? 0 : 1;
       }
-      if (pEnd) {
-        failed = true;
-      } else {
+      if (!pEnd) {
         const r = rbcCharLen(rbcB(pat, p));
         if (s >= 0 && s <= toI32(str.length) && r <= toI32(str.length) - s && rbcSameBytes(pat, p, str, s, r)) {
           p = add32(p, r);
           s = add32(s, r);
           continue;
         }
-        failed = true;
       }
     }
     // failed: try the next position for the last `*`.
