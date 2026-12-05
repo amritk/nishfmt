@@ -5,6 +5,7 @@
 // Ported from SwiftFormat 0.64.7 (MIT License, Copyright (c) 2016 Nick
 // Lockwood).
 
+import { sliceU8s } from "../core/arr";
 import { fault } from "../core/fault";
 import { Out } from "../core/out";
 import { SwFormatter } from "./formatter";
@@ -174,8 +175,43 @@ const swApplyRules = (e: SwiftEngine, path: string, tokens0: SwTokList, directiv
   return null;
 };
 
-/** Formats `src[0, n)` into `out` as SwiftFormat does; answers false when the file cannot be formatted. */
+/** Whether `a[0, an)` and `b[0, bn)` hold the same bytes. */
+const swSameBytes = (a: u8[], an: i32, b: u8[], bn: i32): boolean => {
+  if (an !== bn || an > a.length || bn > b.length) {
+    return false;
+  }
+  for (let i = 0; i < an && i < a.length && i < b.length; i++) {
+    if (a[i] !== b[i]) {
+      return false;
+    }
+  }
+  return true;
+};
+
+/**
+ * Formats `src[0, n)` into `out` as SwiftFormat does; answers false when the file cannot be formatted.
+ * SwiftFormat reads a file into a String, which drops a leading byte order mark, and writes the
+ * file back only when its output differs from that text: an unchanged file keeps its mark, a
+ * changed one loses it. (Through stdin the mark is kept and tokenized as an identifier.)
+ */
 export const formatSwift = (e: SwiftEngine, path: string, src: u8[], n: i32, out: Out): boolean => {
+  if (n >= 3 && n <= src.length && src.length > 2 && src[0] === 239 && src[1] === 187 && src[2] === 191) {
+    const rest = sliceU8s(src, 3, n);
+    const m = toI32(rest.length);
+    if (!swFormatText(e, path, rest, m, out)) {
+      return false;
+    }
+    if (swSameBytes(out.buf, out.n, rest, m)) {
+      out.n = 0;
+      out.range(src, 0, n);
+    }
+    return true;
+  }
+  return swFormatText(e, path, src, n, out);
+};
+
+/** formatSwift on a text with no byte order mark. */
+const swFormatText = (e: SwiftEngine, path: string, src: u8[], n: i32, out: Out): boolean => {
   if (!swValidUtf8(src, n)) {
     if (e.debug) {
       console.error(`${path}: not UTF-8`);

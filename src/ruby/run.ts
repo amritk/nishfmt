@@ -5,9 +5,11 @@
 // Ported from RuboCop 1.92.3 (MIT License, Copyright (c) 2012-24 Bozhidar
 // Batsov).
 
+import { add32 } from "../core/arr";
 import { fault } from "../core/fault";
 import { Out } from "../core/out";
 import { rbSplitComma } from "./ast";
+import { rbEncodingHandled } from "./encoding";
 import { RbSource } from "./source";
 import { RbTeam } from "./team";
 
@@ -130,10 +132,9 @@ const rbDumpOffenses = (e: RubyEngine, path: string, src: RbSource): void => {
   }
 };
 
-/** Formats one Ruby file into `out`; false leaves it alone (does not parse, or not handled). */
 /** The outcome of one inspection loop. */
 class RbLoopResult {
-  ok: boolean = true; // false: the source does not parse
+  ok: boolean = true; // false: a source does not parse, or is read in an encoding this port does not match
   changed: boolean = false;
   text: string = "";
   pts: i32[];
@@ -145,6 +146,66 @@ class RbLoopResult {
   }
 }
 
+/** Whether the line [s, e) of `pts` contains the ASCII text `lit`. */
+const rbLineHas = (pts: i32[], s: i32, e: i32, lit: string): boolean => {
+  const k = toI32(lit.length);
+  for (let i = s; i >= 0 && i < e && i < pts.length; i++) {
+    let j = 0;
+    let p = i;
+    while (j < k && p < e && p < pts.length && pts[p] === lit.charCodeAt(j)) {
+      j++;
+      p++;
+    }
+    if (j === k) {
+      return true;
+    }
+  }
+  return false;
+};
+
+/**
+ * Whether Ruby still finds a script in a corrected source. A first line
+ * `#!` naming no `ruby` makes Ruby read the file as `-x` would
+ * (load_file_internal in ruby.c): the script starts after the first later
+ * `#!` line that names `ruby`. RuboCop corrects the whole file, which may
+ * comment that line out or leave a script that no longer parses on its own.
+ */
+const rbScriptParses = (pts: i32[], path: string): boolean => {
+  let e = 0;
+  while (e < pts.length && pts[e] !== 10) {
+    e++;
+  }
+  if (rbAtPt(pts, 0) !== 35 || rbAtPt(pts, 1) !== 33 || rbLineHas(pts, 0, e, "ruby")) {
+    return true;
+  }
+  // `nl` is the newline before each line.
+  let nl = e;
+  while (nl < pts.length) {
+    const s = nl + 1;
+    let le = s;
+    while (le >= 0 && le < pts.length && pts[le] !== 10) {
+      le++;
+    }
+    // Ruby's test is `len > 2` on the line with its newline.
+    const long = le < pts.length ? le >= add32(s, 2) : le >= add32(s, 3);
+    if (long && rbAtPt(pts, s) === 35 && rbAtPt(pts, add32(s, 1)) === 33 && rbLineHas(pts, s, le, "ruby")) {
+      const rest: i32[] = [];
+      for (let i = le; i >= 0 && i < pts.length; i++) {
+        if (i > le) {
+          rest.push(pts[i]);
+        }
+      }
+      const rs = new RbSource(rest, path);
+      return rs.valid;
+    }
+    nl = le;
+  }
+  return false;
+};
+
+/** The code point at `i`, or -1. */
+const rbAtPt = (pts: i32[], i: i32): i32 => (i >= 0 && i < pts.length ? pts[i] : -1);
+
 /** Runner#do_inspection_loop from `pts`. */
 const rbInspectionLoop = (e: RubyEngine, path: string, pts0: i32[]): RbLoopResult => {
   const res = new RbLoopResult(pts0);
@@ -152,8 +213,11 @@ const rbInspectionLoop = (e: RubyEngine, path: string, pts0: i32[]): RbLoopResul
   const seen: string[] = [];
   for (let it = 0; it < RB_MAX_ITERATIONS; it++) {
     const rs = new RbSource(pts, path);
-    if (!rs.valid) {
-      res.ok = it > 0;
+    // A source that does not parse ends RuboCop's loop: the first one is
+    // left as it is, and a corrected one is what RuboCop writes, broken.
+    // Either way the file is left as it is.
+    if (!rs.valid || !rbEncodingHandled(rs)) {
+      res.ok = false;
       return res;
     }
     const rw = e.team.run(rs);
@@ -222,18 +286,22 @@ export const formatRuby = (e: RubyEngine, path: string, src: u8[], n: i32, out: 
     if (!rcdd.c.rw.empty()) {
       const text = rcdd.c.rw.process(last.pts);
       const r2 = rbInspectionLoop(e, path, rbEncode(text));
-      if (r2.ok) {
-        if (!r2.changed) {
-          r2.text = text;
-          r2.changed = true;
-        }
-        r = r2;
+      if (!r2.ok) {
+        return false;
       }
+      if (!r2.changed) {
+        r2.text = text;
+        r2.changed = true;
+      }
+      r = r2;
     }
   }
   if (!r.changed) {
     out.range(src, 0, n);
     return true;
+  }
+  if (!rbScriptParses(rbEncode(r.text), path)) {
+    return false;
   }
   out.str(r.text);
   return true;

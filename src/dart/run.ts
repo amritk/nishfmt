@@ -4,7 +4,7 @@
 // 3.14.1 pins (BSD-3-Clause, Copyright the Dart project authors).
 
 import { add32, atI32, mul32, newI32s, sub32 } from "../core/arr";
-import { fault } from "../core/fault";
+import { fault, faultReset } from "../core/fault";
 import { Out } from "../core/out";
 import { stableSort } from "../core/sort";
 import { DtFileConfig, dtConfigFor } from "./config";
@@ -85,6 +85,11 @@ export const formatDart = (e: DartEngine, path: string, src: u8[], n: i32, out: 
   p.patterns = patterns;
   p.primaryCtors = primaryCtors;
   let unit = p.parseUnit();
+  // A fault after the parse failed is the failure's: the file does not
+  // parse, and the plain scan below may yet parse it.
+  if (p.failed && !p.faultBefore) {
+    faultReset();
+  }
   if (toks.npred > 0 && (p.failed || !dtPredictionsHeld(toks))) {
     // The scanner split a `>>` the parser would not have: parse as it reads.
     if (e.debug) {
@@ -95,6 +100,9 @@ export const formatDart = (e: DartEngine, path: string, src: u8[], n: i32, out: 
     p.patterns = patterns;
     p.primaryCtors = primaryCtors;
     unit = p.parseUnit();
+    if (p.failed && !p.faultBefore) {
+      faultReset();
+    }
   }
   const t2 = monotonicNanos();
   if (p.failed) {
@@ -166,6 +174,34 @@ export const formatDart = (e: DartEngine, path: string, src: u8[], n: i32, out: 
   b.finish();
   const t5 = monotonicNanos();
   dtProfAdd(DT_PROF, t0, t1, t2, t3, t4, t5);
+  return true;
+};
+
+/**
+ * Whether a file that starts with a UTF-8 byte order mark is unchanged by
+ * formatting `out`: dart format compares the formatted text with the decoded
+ * source, the mark dropped, and leaves such a file as it is, mark and all
+ * (one that changes is written without it).
+ */
+export const dtSameButBom = (src: u8[], n: i32, out: Out): boolean => {
+  const buf = out.buf;
+  const m = out.n;
+  if (n < 3 || n > src.length || src.length < 3 || m < 0 || m > buf.length) {
+    return false;
+  }
+  if (toI32(src[0]) !== 0xef || toI32(src[1]) !== 0xbb || toI32(src[2]) !== 0xbf) {
+    return false;
+  }
+  // 3 <= n: the u32 difference is exact.
+  if (toI32(toU32(n) - 3) !== m) {
+    return false;
+  }
+  for (let i = 0; i < m && i < buf.length; i++) {
+    const j = toI32(toU32(i) + 3);
+    if (j < 0 || j >= src.length || buf[i] !== src[j]) {
+      return false;
+    }
+  }
   return true;
 };
 
@@ -290,26 +326,19 @@ const dtPageWidth = (t: DtTokens, dflt: i32): i32 => {
   return dflt;
 };
 
-/** "\r\n" when the first line ends with one, else "\n". */
+/** The line ending dart_style writes for the file. */
 const dtLineEnding = (src: u8[], n: i32): string => {
+  // dart_style's inferLineEnding: `\r\n` when the first line start (the
+  // scanner's, after a `\n`) follows `\r\n`; a bare `\r` starts no line.
   for (let i = 0; i < n; i++) {
     if (i >= src.length) {
       fault();
       return "\n";
     }
-    const c = toI32(src[i]);
-    if (c === 13) {
-      const j = i + 1;
-      if (j >= n) {
-        return "\n";
+    if (toI32(src[i]) === 10) {
+      if (i >= 1 && toI32(src[i - 1]) === 13) {
+        return "\r\n";
       }
-      if (j >= src.length) {
-        fault();
-        return "\n";
-      }
-      return toI32(src[j]) === 10 ? "\r\n" : "\n";
-    }
-    if (c === 10) {
       return "\n";
     }
   }

@@ -9,6 +9,7 @@ import { rbAtOff } from "../help";
 import { fault } from "../../core/fault";
 import { atI32, sub32 } from "../../core/arr";
 import { NT_CLASS, NT_DEF, NT_DEFS, NT_MODULE, NT_SCLASS, RbAst, V_NIL, vTag } from "../ast";
+import { rbEncReparseUnequal } from "../encoding";
 import { RbSource } from "../source";
 
 /** Parser::AST::Node#==: same types and children, locations ignored. */
@@ -121,6 +122,8 @@ const ssxRemovalsVerify = (src: RbSource, scope: i32, ss: i32[], es: i32[], idx:
     }
     origA = os.a;
     origRoot = os.root;
+  } else if (rbEncReparseUnequal(src, scope)) {
+    return false;
   }
   if (origRoot === V_NIL) {
     return false;

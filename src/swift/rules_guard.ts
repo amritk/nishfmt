@@ -77,6 +77,12 @@ export const swParseConditionalStatement = (f: SwFormatter, gi: i32): SwConditio
       const b = f.indexBefore(SW_T_NON_SPACE_OR_COMMENT_OR_LINEBREAK, endIndex);
       ce = b >= 0 ? b : cs;
     }
+    if (ce < cs) {
+      // An empty condition (`a, , b`): cs is the second comma and ce the token before it, and
+      // SwiftFormat's `conditionStart ... conditionEnd` traps.
+      f.fatalError("Range requires lowerBound <= upperBound (parseConditionalStatement)", cs);
+      return new SwConditions();
+    }
     let kind = SW_COND_BOOL;
     let name = "";
     if (f.kw(cs, "case")) {

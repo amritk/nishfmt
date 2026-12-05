@@ -1,0 +1,28 @@
+namespace [[deprecated("foo")]] namespace_with_attr {
+int a;
+int xa;
+} // namespace namespace_with_attr
+namespace foo::inline std {
+int b;
+int xb;
+} // namespace foo::inline std
+namespace [[nodiscard]] N {
+int c;
+int xc;
+} // namespace N
+inline namespace[[]] {
+int f;
+int xf;
+} // namespace
+namespace X::Y [[deprecated]] {
+int g;
+int xg;
+} // namespace X::
+namespace {
+int h;
+int xh;
+} // namespace
+namespace [[maybe_unused]] M {
+int m;
+int xm;
+} // namespace M

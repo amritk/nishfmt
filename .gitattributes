@@ -1,2 +1,4 @@
 # The C# cases are byte-exact CRLF and LF files: no checkout may convert them.
 tests/cases/csharp/* -text
+# The Kotlin line-break cases mix CRLF and LF on purpose.
+tests/cases/kotlin/mixed_line_breaks_* -text

@@ -21,6 +21,10 @@ import {
   KW_SHORT,
   KW_UNSIGNED,
   CW_FINAL,
+  CW_IMPORT,
+  CW_MODULE,
+  KW_EXPORT,
+  TT_MODULE_PARTITION_COLON,
   CW_OVERRIDE,
   TT_CLASS_HEAD_NAME,
   TT_TEMPLATE_CLOSER,
@@ -304,6 +308,7 @@ export class Parser {
   lineLevel: i32 = 0;
   linePP: i32 = 0;
   mustDecl: boolean = true;
+  moduleLine: boolean = false; // the line being built is a module or import declaration
   listParent: i32 = -1; // the `{` collecting child lines, or -1 for the top
   rbraceOpen: i32 = -1; // line index of the block a `}` line closes
   macroList: i32 = -2; // the list a macro body's own lines go to
@@ -410,6 +415,8 @@ export class Parser {
     psPut(d.lPP, l, this.linePP);
     psPut(d.lType, l, type);
     psPut(d.lMustDecl, l, this.mustDecl ? 1 : 0);
+    psPut(d.lModule, l, this.moduleLine ? 1 : 0);
+    this.moduleLine = false;
     psPut(d.lMightFn, l, 0);
     psPut(d.lMultiVar, l, 0);
     psPut(d.lSibling, l, -1);
@@ -1000,6 +1007,28 @@ export class Parser {
       case KW_TRY:
         this.parseTry();
         return;
+      case KW_EXPORT:
+        // clang-format's kw_export: `export module ...;`, `export import ...;`.
+        if ((this.peek(1) === CW_MODULE || this.peek(1) === CW_IMPORT) && this.moduleEndsPlain()) {
+          this.push();
+          while (this.cur() === K_COMMENT) {
+            this.push();
+          }
+          if (this.cur() === CW_MODULE ? this.parseModuleDecl() : this.parseImportDecl()) {
+            return;
+          }
+        }
+        break;
+      case CW_IMPORT:
+        if (this.moduleEndsPlain() && this.parseImportDecl()) {
+          return;
+        }
+        break;
+      case CW_MODULE:
+        if (this.moduleEndsPlain() && this.parseModuleDecl()) {
+          return;
+        }
+        break;
       case KW_EXTERN:
         if (this.peek(1) === K_STRING && this.peek(2) === P_LBRACE) {
           this.push();
@@ -1049,6 +1078,95 @@ export class Parser {
    * being built, the body is parsed `addLevel` deeper, and the `}` starts the
    * next line, which the caller completes.
    */
+  /**
+   * clang-format's parseModuleDecl at `module`: after a name, every colon up
+   * to the `;` is a module partition's, and the declaration is a line that
+   * never breaks. False (with `module` taken) when no name follows.
+   */
+  parseModuleDecl(): boolean {
+    this.push();
+    while (this.cur() === K_COMMENT) {
+      this.push();
+    }
+    if (this.cur() !== K_IDENT && !isIdentKind(this.cur())) {
+      return false;
+    }
+    this.moduleRest(false);
+    return true;
+  }
+
+  /**
+   * clang-format's parseImportDecl at `import`: a colon right after it is a
+   * module partition's; then a name, `<` or a string makes it a declaration
+   * up to the `;`. False (with what was read taken) otherwise.
+   */
+  parseImportDecl(): boolean {
+    this.push();
+    while (this.cur() === K_COMMENT) {
+      this.push();
+    }
+    if (this.cur() === P_COLON) {
+      psPut(this.d.type, this.pos, TT_MODULE_PARTITION_COLON);
+      psPut(this.d.final, this.pos, 1);
+      this.push();
+      while (this.cur() === K_COMMENT) {
+        this.push();
+      }
+    }
+    const k = this.cur();
+    if (k !== K_IDENT && !isIdentKind(k) && k !== P_LESS && k !== K_STRING) {
+      return false;
+    }
+    this.moduleRest(true);
+    return true;
+  }
+
+  /**
+   * Whether the tokens from the current one reach a `;` before a directive
+   * or the end of the file. Where they do not, clang-format's module or
+   * import line runs on across the directive or to the end, and a line it
+   * finds no layout for is left as written: not ported, so the declaration
+   * is read as any other statement, as before.
+   */
+  moduleEndsPlain(): boolean {
+    const d = this.d;
+    const nt = d.ntok;
+    for (let i = this.pos; i >= 0 && i < nt; i++) {
+      const k = psAt(d.kind, i);
+      if (k === P_SEMI) {
+        return true;
+      }
+      if (k === K_EOF || (k === P_HASH && psAt(d.ppKind, i) !== PP_NONE)) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  /** The rest of a module or import declaration, through its `;`. */
+  moduleRest(isImport: boolean): void {
+    const d = this.d;
+    while (this.cur() !== P_SEMI && this.cur() !== K_EOF) {
+      const k = this.cur();
+      // (A directive inside, or an import's `<header>`, which clang-format
+      // reads as an implicit string: not ported, so the file is left alone.)
+      if ((k === P_HASH && psAt(d.ppKind, this.pos) !== PP_NONE) || (isImport && k === P_LESS)) {
+        d.failed = true;
+        return;
+      }
+      if (!isImport && k === P_COLON) {
+        psPut(d.type, this.pos, TT_MODULE_PARTITION_COLON);
+        psPut(d.final, this.pos, 1);
+      }
+      this.push();
+    }
+    if (this.cur() === P_SEMI) {
+      this.push();
+    }
+    this.moduleLine = true;
+    this.addLine();
+  }
+
   /** Whether token `t` is `asm`, `_asm`, `__asm` or `__asm__` (clang-format's kw_asm). */
   isAsmWord(t: i32): boolean {
     const d = this.d;
@@ -1670,6 +1788,17 @@ export class Parser {
       this.push();
       if (this.cur() === P_LPAREN) {
         this.parseParens();
+      }
+      // `} while (x) /**/;`: clang-format reads the rest as a statement, its
+      // comments in the line.
+      let q = this.pos;
+      while (q < psLast(this.d) && psAt(this.d.kind, q) === K_COMMENT && psAt(this.d.nl, q) === 0) {
+        q++;
+      }
+      if (psAt(this.d.kind, q) === P_SEMI && psAt(this.d.nl, q) === 0) {
+        while (this.pos < q) {
+          this.push();
+        }
       }
       if (this.cur() === P_SEMI) {
         this.push();
@@ -3689,8 +3818,8 @@ const P_EXCLAIM_SENTINEL: i32 = -1000;
 
 /**
  * The words clang-format's tryToParseLambda reads between a lambda's `]`
- * and its `{`: names, simple types and a few keywords. Any other keyword
- * (`public`, `__attribute__`) means no lambda.
+ * and its `{`: names, simple types, attributes (`__attribute__`) and a few
+ * keywords. Any other keyword (`public`) means no lambda.
  */
 const lambdaWord = (k: i32): boolean => {
   if (isIdentKind(k) || isSimpleTypeKind(k)) {
@@ -3699,8 +3828,11 @@ const lambdaWord = (k: i32): boolean => {
   switch (k) {
     case KW_AUTO:
     case KW_CLASS:
+    case KW_STRUCT:
+    case KW_UNION:
     case KW_TEMPLATE:
     case KW_TYPENAME:
+    case KW_ATTRIBUTE:
     case KW_CONST:
     case KW_CONSTEXPR:
     case KW_CONSTEVAL:

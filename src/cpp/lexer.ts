@@ -5,7 +5,7 @@
 // marks every token of a preprocessor directive.
 
 import { Doc } from "./doc";
-import { sub32 } from "../core/arr";
+import { add32, sub32 } from "../core/arr";
 import { fault } from "../core/fault";
 import { utf8Width } from "../core/uwidth";
 import {
@@ -180,6 +180,10 @@ const isIdentChar = (c: i32): boolean =>
   (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c === 95 || c === 36 || c >= 128;
 
 const isDigit = (c: i32): boolean => c >= 48 && c <= 57;
+
+/** clang's isAsciiIdentifierContinue: a letter, digit or underscore. */
+const isAsciiIdentChar = (c: i32): boolean =>
+  (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c === 95;
 
 /**
  * clang's isRawStringDelimBody: a letter, digit, underscore, period or
@@ -673,14 +677,23 @@ export const displayColumn = (src: u8[], ls: i32, a: i32): i32 => {
 
 /**
  * Where the backslash-newline at `i` (`\` then LF, or CR LF) ends, or -1
- * when byte `i` starts none. `src` holds the text's `n` bytes.
+ * when byte `i` starts none. `src` holds the text's `n` bytes. Blanks may
+ * stand between the backslash and the newline: clang's lexer and
+ * clang-format's countLeadingWhitespace (P2223R2) splice the lines all the same.
  */
 const escNlEnd = (src: u8[], n: i32, i: i32): i32 => {
   // (`n <= src.length`, so `i < n` bounds every read.)
   if (i < 0 || i >= n || i >= src.length || toI32(src[i]) !== 92) {
     return -1;
   }
-  const i1 = i + 1;
+  let i1 = i + 1;
+  while (i1 < n && i1 < src.length) {
+    const b = toI32(src[i1]);
+    if (b !== 32 && b !== 9 && b !== 12 && b !== 11) {
+      break;
+    }
+    i1++;
+  }
   if (i1 >= n || i1 >= src.length) {
     return -1;
   }
@@ -745,6 +758,99 @@ const lessSplits = (d: Doc, i: i32, t: i32): boolean => {
   return !(d.at(j + 1) === 61 || (d.at(j + 1) === 60 && d.at(j + 2) === 61));
 };
 
+/**
+ * Whether token `t` and the token before it are one token to clang's lexer:
+ * nothing but line splices stands between them, and clang reads the spliced
+ * lines as one (`0xffff\`, newline, `eeee_r` is one number). nishfmt's lexer
+ * makes two tokens of them, and a run that sets them apart changes the code,
+ * which the code print (samecode) catches by this mark.
+ */
+export const splicedToPrevious = (d: Doc, t: i32): boolean => {
+  const kind = d.kind;
+  const start = d.start;
+  const end = d.end;
+  if (t < 1 || t >= kind.length || t >= start.length || t >= end.length) {
+    return false;
+  }
+  const p = t - 1;
+  if (p >= kind.length || p >= start.length || p >= end.length) {
+    return false;
+  }
+  const k = kind[p];
+  const a = start[p];
+  const e = end[p];
+  // The gap: one splice or more, nothing else.
+  const src = d.src;
+  const n = d.n;
+  let g = e;
+  const b = start[t];
+  if (g >= b) {
+    return false;
+  }
+  while (g < b) {
+    const x = escNlEnd(src, n, g);
+    if (x < 0) {
+      return false;
+    }
+    g = x;
+  }
+  const c = d.at(b);
+  const c1 = d.at(add32(b, 1));
+  if (k === K_COMMENT) {
+    return false;
+  }
+  if (k === K_STRING || k === K_CHAR) {
+    // A user-defined literal's suffix.
+    return isIdentStart(c);
+  }
+  const lb = e > 0 ? d.at(e - 1) : 0;
+  if (k === K_NUMBER) {
+    return (
+      isIdentChar(c) ||
+      c === 46 ||
+      (c === 39 && isIdentChar(c1)) ||
+      ((c === 43 || c === 45) && (lb === 101 || lb === 69 || lb === 112 || lb === 80))
+    );
+  }
+  if (isIdentChar(lb)) {
+    return isIdentChar(c) || ((c === 34 || c === 39) && stringPrefix(d.src, a, e) > 0);
+  }
+  // Punctuators a following byte makes longer (digraphs among them), and
+  // `//` and `/*`, which start a comment.
+  switch (lb) {
+    case 60:
+      return c === 60 || c === 61 || c === 58 || c === 37;
+    case 62:
+      return c === 62 || c === 61 || (c === 42 && k === P_ARROW);
+    case 61:
+      return c === 61 || (c === 62 && k === P_LESSEQUAL);
+    case 33:
+    case 42:
+    case 94:
+      return c === 61;
+    case 38:
+      return c === 38 || c === 61;
+    case 124:
+      return c === 124 || c === 61;
+    case 43:
+      return c === 43 || c === 61;
+    case 45:
+      return c === 45 || c === 61 || c === 62;
+    case 47:
+      return c === 61 || c === 47 || c === 42;
+    case 37:
+      return c === 61 || c === 62 || c === 58;
+    case 58:
+      return c === 58 || c === 62;
+    case 46:
+      return c === 42 || c === 46 || isDigit(c);
+    case 35:
+      return c === 35;
+    default:
+      return false;
+  }
+};
+
 /** Sets `xs[0, n)` to `v`; `xs` holds a slot for each of the `n` tokens. */
 const fillTokens = (xs: i32[], n: i32, v: i32): void => {
   if (n > xs.length) {
@@ -793,8 +899,10 @@ export const lex = (d: Doc): boolean => {
   let t = 0;
   let cap = toI32(d.kind.length);
   let highByte = false; // the token holds a byte >= 128
+  let gtHalf = -1; // where the second `>` of a `>>` split in two stands
   // (The columns of token `t` are written once it is lexed, in one place
   // that checks they hold it.)
+  let depth = 0; // parentheses and brackets open outside directives
   let tNl = 0;
   let tWs = 0;
   let tUnesc = 0;
@@ -1039,23 +1147,34 @@ export const lex = (d: Doc): boolean => {
         }
       }
     } else if (isDigit(c) || (c === 46 && isDigit(d.at(i + 1)))) {
+      // clang's LexNumericConstant: a sign goes on after `e` or `E`, but
+      // in a hexadecimal literal (clang-format lexes with MicrosoftExt:
+      // `0x1e+1` is three tokens), and after `p` or `P`; a digit separator
+      // takes the byte after it along, and a sign right after that ends
+      // the number (`0'e+1` is three tokens too).
+      const hex = c === 48 && (d.at(a + 1) === 120 || d.at(a + 1) === 88);
+      let prevCh = c;
       i = a + 1;
       while (i < n) {
         const e = toI32(src[i]);
         if (isIdentChar(e) || e === 46) {
+          prevCh = e;
           i++;
-        } else if (e === 39 && isIdentChar(d.at(i + 1))) {
+        } else if (e === 39 && isAsciiIdentChar(d.at(i + 1))) {
+          prevCh = 0;
+          i = i + 2;
+        } else if (
+          (e === 43 || e === 45) &&
+          (((prevCh === 101 || prevCh === 69) && !hex) || prevCh === 112 || prevCh === 80)
+        ) {
+          prevCh = 0;
           i++;
-        } else if ((e === 43 || e === 45) && i > a) {
-          const p = d.at(i - 1);
-          if (p === 101 || p === 69 || p === 112 || p === 80) {
-            i++;
-          } else {
-            break;
-          }
         } else {
           break;
         }
+      }
+      if (i > n) {
+        i = n;
       }
       k = K_NUMBER;
     } else if (c === 34 || c === 39) {
@@ -1128,6 +1247,13 @@ export const lex = (d: Doc): boolean => {
           i = i + 2;
           closed = true;
           break;
+        }
+        // `*`, a line splice, `/`: clang's lexer ends the comment there.
+        if (toI32(src[i]) === 42 && d.at(i + 1) === 92) {
+          const e = escNlEnd(src, n, i + 1);
+          if (e >= 0 && d.at(e) === 47) {
+            ok = false;
+          }
         }
         i++;
       }
@@ -1261,8 +1387,12 @@ export const lex = (d: Doc): boolean => {
           }
           break;
         case 62:
-          // `>>` is two `>`; only `>=` and `>>=` fuse.
-          if (c1 === 61) {
+          // `>>` is two `>`; only `>=` and `>>=` fuse. clang's lexer reads
+          // `>>>=` as `>>` and `>=`: the second half of a split `>>` stays
+          // one `>`.
+          if (a === gtHalf) {
+            k = P_GREATER;
+          } else if (c1 === 61) {
             i = a + 2;
             k = P_GREATEREQUAL;
           } else if (c1 === 62 && c2 === 61) {
@@ -1270,6 +1400,9 @@ export const lex = (d: Doc): boolean => {
             k = P_GREATERGREATEREQUAL;
           } else {
             k = P_GREATER;
+            if (c1 === 62) {
+              gtHalf = a + 1;
+            }
           }
           break;
         case 61:
@@ -1471,6 +1604,23 @@ export const lex = (d: Doc): boolean => {
     ) {
       fault();
       return false;
+    }
+    // A comment outside a directive and outside any parentheses or
+    // brackets that only escaped newlines part from the token before:
+    // clang-format's isOnNewLine counts unescaped ones only, so it joins the
+    // line that token ends (after `;`, `{`, `}`, a label's `:`, an `if`'s
+    // `)`) as its trailing comment, which nishfmt's parser, reading any
+    // newline as a new line, does not model. (Within an expression the two
+    // agree.)
+    if (k === K_COMMENT && tNl > 0 && tUnesc === 0 && !inPP && depth === 0) {
+      ok = false;
+    }
+    if (!inPP) {
+      if ((k === P_LPAREN || k === P_LSQUARE) && depth < 1073741823) {
+        depth++;
+      } else if ((k === P_RPAREN || k === P_RSQUARE) && depth > 0) {
+        depth--;
+      }
     }
     nlA[t] = tNl;
     wsA[t] = tWs;

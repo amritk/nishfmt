@@ -252,4 +252,37 @@ export const swRuleWrapArguments = (f: SwFormatter): void => {
       swWrapArgumentsAfterFirst(f, i, endOfScope);
     }
   }
+  swWrapConditionsGuard(f);
+};
+
+/**
+ * The `-- wrapconditions` loop. With wrapConditions `preserve` it changes nothing, but its guard
+ * still calls conditionsAreWrapped(after:before:), which forms `keywordIndex + 1 ..<
+ * lastConditionIndex`: when nothing stands between the keyword and its `else` / `{` (`if {`,
+ * `guard else`), that range's lower bound passes its upper and SwiftFormat traps. Such a file is
+ * skipped.
+ */
+const swWrapConditionsGuard = (f: SwFormatter): void => {
+  for (let i = f.enumStart(); i >= 0; i = f.enumNext()) {
+    if (f.k(i) !== SW_KEYWORD) {
+      continue;
+    }
+    const s = f.s(i);
+    let endIndex = -1;
+    if (s === "guard") {
+      endIndex = f.indexOfAfter(SW_KEYWORD, "else", 0, i);
+    } else if (s === "if" || s === "while") {
+      endIndex = f.indexOfAfter(SW_START, "{", 0, i);
+    } else {
+      continue;
+    }
+    if (endIndex < 0 || f.indexAfter(SW_T_NON_SPACE_OR_LINEBREAK, i) < 0) {
+      continue;
+    }
+    const last = f.indexBefore(SW_T_NON_SPACE_OR_COMMENT_OR_LINEBREAK, endIndex);
+    if (last >= 0 && last <= i) {
+      f.fatalError("Range requires lowerBound <= upperBound (conditionsAreWrapped)", i);
+      return;
+    }
+  }
 };

@@ -22,6 +22,33 @@ const rmlChiIndent = (src: RbSource, pos: i32): i32 => {
   return sub32(i, s);
 };
 
+/** A quote OPENING_DELIMITER allows around the identifier. */
+const rmlChiQuote = (c: i32): boolean => c === 34 || c === 39 || c === 96;
+
+/** Whether [s, e) has a character other than a quote at s + k. */
+const rmlChiNonQuoteAt = (src: RbSource, s: i32, e: i32, k: i32): boolean =>
+  toI64(s) + toI64(k) < toI64(e) && !rmlChiQuote(rbAtOff(src, s, k));
+
+/**
+ * Whether Heredoc#heredoc_type is SIMPLE_HEREDOC (`<<`): the first capture of
+ * /(<<[~-]?)['"`]?([^'"`]+)['"`]?/ in the opening `<<...` at [s, e). With an
+ * empty quoted identifier the `~` or `-` itself is the identifier (`<<~""`
+ * is simple), and `<<""` does not match at all (type '', not simple).
+ */
+const rmlChiSimple = (src: RbSource, s: i32, e: i32): boolean => {
+  const ty = rbAtOff(src, s, 2);
+  if (ty === 126 || ty === 45) {
+    if (rmlChiQuote(rbAtOff(src, s, 3))) {
+      return !rmlChiNonQuoteAt(src, s, e, 4);
+    }
+    return !rmlChiNonQuoteAt(src, s, e, 3);
+  }
+  if (rmlChiQuote(ty)) {
+    return rmlChiNonQuoteAt(src, s, e, 3);
+  }
+  return true;
+};
+
 export class CopLayoutClosingHeredocIndentation {
   c: RbCop;
 
@@ -37,9 +64,8 @@ export class CopLayoutClosingHeredocIndentation {
         continue;
       }
       const ns = a.exS(n);
-      const ty = rbAtOff(src, ns, 2);
-      if (ty !== 126 && ty !== 45) {
-        continue; // a simple `<<` heredoc
+      if (rmlChiSimple(src, ns, a.exE(n))) {
+        continue;
       }
       const es = rnS(src, n, F_HEREDOC_END);
       const ee = rnE(src, n, F_HEREDOC_END);

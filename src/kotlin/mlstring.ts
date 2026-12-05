@@ -500,7 +500,7 @@ const kmAt = (src: u8[], i: i32, s: string): boolean => {
 
 /**
  * The end of the Char.isWhitespace character at `i`, before `e`, or `i` when
- * there is none.
+ * there is none (as in kdoc.ts: the JVM's, without U+0085).
  */
 const kmWsEnd = (src: u8[], i: i32, e: i32): i32 => {
   // Callers scan a line, inside the output.
@@ -514,7 +514,7 @@ const kmWsEnd = (src: u8[], i: i32, e: i32): i32 => {
   }
   if (c === 0xc2 && i < e - 1) {
     const d = toI32(src[i + 1]);
-    return d === 0xa0 || d === 0x85 ? i + 2 : i;
+    return d === 0xa0 ? i + 2 : i;
   }
   if (c === 0xe1 && i < e - 2 && toI32(src[i + 1]) === 0x9a && toI32(src[i + 2]) === 0x80) {
     return i + 3;

@@ -183,14 +183,13 @@ import {
   N_YIELD_STATEMENT,
 } from "./ast";
 import { add32, copyI32s, mul32, newI32s } from "../core/arr";
-import { fault } from "../core/fault";
+import { fault, faulted } from "../core/fault";
 import { DtTokens } from "./scanner";
 import {
   K_ABSTRACT,
   K_AS,
   K_ASSERT,
   K_ASYNC,
-  K_AUGMENT,
   K_AWAIT,
   K_BASE,
   K_BREAK,
@@ -453,16 +452,69 @@ const dtPrecAbove = (level: i32): i32 => {
   return 1000;
 };
 
+/**
+ * The modifier tokens of one declaration (-1 where absent), as fasta's
+ * ModifierContext keeps them.
+ */
+class DtMods {
+  abs: i32 = -1;
+  cst: i32 = -1;
+  cov: i32 = -1;
+  ext: i32 = -1;
+  fin: i32 = -1;
+  late: i32 = -1;
+  req: i32 = -1;
+  stat: i32 = -1;
+  vr: i32 = -1;
+  afterFactory: boolean = false;
+
+  /** varFinalOrConst. */
+  vfc(): i32 {
+    if (this.vr >= 0) {
+      return this.vr;
+    }
+    if (this.fin >= 0) {
+      return this.fin;
+    }
+    return this.cst;
+  }
+}
+
+// fasta's DirectiveState, in its order.
+const DS_UNKNOWN: i32 = 0;
+const DS_LIBRARY: i32 = 1;
+const DS_IMPORT_EXPORT: i32 = 2;
+const DS_PART: i32 = 3;
+const DS_PART_OF: i32 = 4;
+const DS_DECLARATIONS: i32 = 5;
+
+// Where a declaration's members are, for fasta's DeclarationKind.
+const DK_CLASS: i32 = 0;
+const DK_MIXIN: i32 = 1;
+const DK_EXTENSION: i32 = 2;
+const DK_EXTENSION_TYPE: i32 = 3;
+const DK_ENUM: i32 = 4;
+
 export class DtParser {
   t: DtTokens;
   a: DtAst;
   p: i32 = 1;
   failed: boolean = false;
   why: string = "";
+  /**
+   * Whether the file had faulted when the parse failed. Parsing goes on a
+   * little past a failure, over a tree with holes in it, and a fault there
+   * is the failure's, not a bug's.
+   */
+  faultBefore: boolean = false;
   mt: i32[]; // the matching bracket of ( [ { and `${`
   mayFn: boolean = true; // mayParseFunctionExpressions
   className: i32 = -1; // the name token of the enclosing type, for constructors
+  declKind: i32 = 0; // the kind of the enclosing type, a DK_ value (DK_CLASS)
   asyncState: i32 = 0; // 0 sync, 1 async, 2 async*, 3 sync*
+  // fasta's LoopState: 0 outside a loop, 1 inside one, 2 inside a switch
+  // statement outside any loop; a block function body starts outside.
+  loopState: i32 = 0;
   patterns: boolean = true; // whether `case` takes a pattern (language 3.0 on)
   primaryCtors: boolean = true; // language 3.13 on
 
@@ -480,6 +532,7 @@ export class DtParser {
   fail(why: string): void {
     if (!this.failed) {
       this.failed = true;
+      this.faultBefore = faulted();
       this.why = `${why} at ${this.tokStart(this.p)} (${this.t.text(this.p)})`;
     }
   }
@@ -489,6 +542,7 @@ export class DtParser {
     fault();
     if (!this.failed) {
       this.failed = true;
+      this.faultBefore = true;
       this.why = "fault";
     }
   }
@@ -1378,12 +1432,156 @@ export class DtParser {
   // Nodes.
 
   mk(kind: i32, beg: i32, ...fs: i32[]): i32 {
+    if (!this.exprOk(kind, fs)) {
+      return -1;
+    }
     const n = toI32(fs.length);
     const id = this.a.add(kind, beg, dtTok(this.p, -1), n);
     for (let i = 0; i < fs.length; i++) {
       this.a.set(id, i, fs[i]);
     }
     return id;
+  }
+
+  /** Field `i` of a node being made, or -1. */
+  fsAt(fs: i32[], i: i32): i32 {
+    if (i >= 0 && i < fs.length) {
+      return fs[i];
+    }
+    return -1;
+  }
+
+  /** Whether `e` is a bare `super`, failing if so. */
+  bareSuper(e: i32): boolean {
+    if (e >= 0 && this.kindOf(e) === N_SUPER_EXPRESSION) {
+      this.fail("bare super");
+      return true;
+    }
+    return false;
+  }
+
+  /** The AstBuilder's _isAssignable; fails if `e` is not. */
+  assignable(e: i32): boolean {
+    if (e >= 0) {
+      const k = this.kindOf(e);
+      if (
+        k === N_SIMPLE_IDENTIFIER ||
+        k === N_PREFIXED_IDENTIFIER ||
+        k === N_PROPERTY_ACCESS ||
+        k === N_INDEX_EXPRESSION
+      ) {
+        return true;
+      }
+    }
+    this.fail("not assignable");
+    return false;
+  }
+
+  /** Whether the selector chain `e` starts at a dot shorthand. */
+  dotShorthandRoot(e0: i32): boolean {
+    let e = e0;
+    while (e >= 0 && !this.failed) {
+      const k = this.kindOf(e);
+      if (
+        k === N_DOT_SHORTHAND_PROPERTY_ACCESS ||
+        k === N_DOT_SHORTHAND_INVOCATION ||
+        k === N_DOT_SHORTHAND_CONSTRUCTOR_INVOCATION
+      ) {
+        return true;
+      }
+      if (
+        k !== N_PROPERTY_ACCESS &&
+        k !== N_INDEX_EXPRESSION &&
+        k !== N_METHOD_INVOCATION &&
+        k !== N_POSTFIX_EXPRESSION &&
+        k !== N_FUNCTION_EXPRESSION_INVOCATION
+      ) {
+        return false;
+      }
+      // A target is made before the node that holds it.
+      const t = this.a.f(e, 0);
+      if (t >= e) {
+        return false;
+      }
+      e = t;
+    }
+    return false;
+  }
+
+  /**
+   * The AstBuilder's checks of an expression as it is built:
+   * reportErrorIfSuper on the operands that may not be a bare `super`
+   * (missingAssignableSelector), the targets of assignments and increments
+   * (missingAssignableSelector, illegalAssignmentToNonAssignable), and a
+   * statement assigning through a dot shorthand. False, failing, on an error.
+   */
+  exprOk(kind: i32, fs: i32[]): boolean {
+    switch (kind) {
+      case N_EXPRESSION_STATEMENT: {
+        const e = this.fsAt(fs, 0);
+        if (this.bareSuper(e)) {
+          return false;
+        }
+        if (e >= 0 && this.kindOf(e) === N_ASSIGNMENT_EXPRESSION && this.dotShorthandRoot(this.a.f(e, 0))) {
+          this.fail("assignment through a dot shorthand");
+          return false;
+        }
+        return true;
+      }
+      case N_IS_EXPRESSION:
+      case N_AS_EXPRESSION:
+      case N_FUNCTION_REFERENCE:
+        return !this.bareSuper(this.fsAt(fs, 0));
+      case N_AWAIT_EXPRESSION:
+      case N_PARENTHESIZED_EXPRESSION:
+        return !this.bareSuper(this.fsAt(fs, 1));
+      case N_WHILE_STATEMENT:
+      case N_SWITCH_STATEMENT:
+      case N_SWITCH_EXPRESSION:
+      case N_IF_STATEMENT:
+      case N_IF_ELEMENT:
+      case N_VARIABLE_DECLARATION:
+      case N_NAMED_ARGUMENT:
+      case N_FOR_EACH_PARTS_WITH_IDENTIFIER:
+      case N_FOR_EACH_PARTS_WITH_DECLARATION:
+        return !this.bareSuper(this.fsAt(fs, 2));
+      case N_EXPRESSION_FUNCTION_BODY:
+        return !this.bareSuper(this.fsAt(fs, 3));
+      case N_DO_STATEMENT:
+      case N_CONSTRUCTOR_FIELD_INITIALIZER:
+      case N_INDEX_EXPRESSION:
+      case N_FOR_EACH_PARTS_WITH_PATTERN:
+        return !this.bareSuper(this.fsAt(fs, 4));
+      case N_CONDITIONAL_EXPRESSION:
+        return (
+          !this.bareSuper(this.fsAt(fs, 0)) && !this.bareSuper(this.fsAt(fs, 2)) && !this.bareSuper(this.fsAt(fs, 4))
+        );
+      case N_BINARY_EXPRESSION: {
+        const ok = this.k(this.fsAt(fs, 1));
+        if ((ok === T_QQ || ok === T_AMPAMP || ok === T_BARBAR) && this.bareSuper(this.fsAt(fs, 0))) {
+          return false;
+        }
+        return !this.bareSuper(this.fsAt(fs, 2));
+      }
+      case N_ASSIGNMENT_EXPRESSION:
+        return this.assignable(this.fsAt(fs, 0)) && !this.bareSuper(this.fsAt(fs, 2));
+      case N_PREFIX_EXPRESSION: {
+        const ok = this.k(this.fsAt(fs, 0));
+        if (ok === T_INC || ok === T_DEC) {
+          return this.assignable(this.fsAt(fs, 1));
+        }
+        return ok === T_MINUS || ok === T_TILDE || !this.bareSuper(this.fsAt(fs, 1));
+      }
+      case N_POSTFIX_EXPRESSION: {
+        const ok = this.k(this.fsAt(fs, 1));
+        if (ok === T_INC || ok === T_DEC) {
+          return this.assignable(this.fsAt(fs, 0));
+        }
+        return true;
+      }
+      default:
+        return true;
+    }
   }
 
   /** A node whose end is token `end` rather than the last one consumed. */
@@ -1394,6 +1592,21 @@ export class DtParser {
       this.a.set(id, i, fs[i]);
     }
     return id;
+  }
+
+  /**
+   * checkAsyncAwaitYieldAsIdentifier: `await` and `yield` name nothing in an
+   * async or generator function. False, failing, on one there.
+   */
+  asyncIdOk(t: i32): boolean {
+    if (this.asyncState !== 0) {
+      const kw = this.kwRaw(t);
+      if ((kw === K_AWAIT || kw === K_YIELD) && this.k(t) === T_IDENT) {
+        this.fail("await or yield as an identifier");
+        return false;
+      }
+    }
+    return true;
   }
 
   ident(): i32 {
@@ -1428,23 +1641,50 @@ export class DtParser {
     }
     const dirs: i32[] = [];
     const decls: i32[] = [];
+    // fasta's DirectiveContext (without enhanced parts, which 3.14 does not
+    // enable): a DS_ state; each directive out of its order is an error.
+    let state = DS_UNKNOWN;
     while (!this.failed && this.k(this.p) !== T_EOF) {
       const start = this.p;
       const meta = this.parseMetadata();
       const kw = this.kw(this.p);
       const nk = this.k(dtTok(this.p, 1));
+      const partOf = kw === K_PART && this.kw(dtTok(this.p, 1)) === K_OF;
       if (
         (kw === K_IMPORT && nk === T_STRING) ||
         (kw === K_EXPORT && nk === T_STRING) ||
-        (kw === K_PART && (nk === T_STRING || this.kw(dtTok(this.p, 1)) === K_OF)) ||
+        (kw === K_PART && (nk === T_STRING || partOf)) ||
         (kw === K_LIBRARY && (nk === T_SEMI || (nk === T_IDENT && this.isId(dtTok(this.p, 1)))))
       ) {
-        if (decls.length > 0) {
-          this.fail("directive after declaration");
+        let ok = true;
+        if (kw === K_IMPORT || kw === K_EXPORT) {
+          // importAfterPart, exportAfterPart, nonPartOfDirectiveInPart,
+          // directiveAfterDeclaration
+          ok = state <= DS_IMPORT_EXPORT;
+          state = DS_IMPORT_EXPORT;
+        } else if (kw === K_LIBRARY) {
+          // multipleLibraryDirectives, libraryDirectiveNotFirst,
+          // partWithLibraryDirective
+          ok = state < DS_LIBRARY;
+          state = DS_LIBRARY;
+        } else if (partOf) {
+          // scriptTagInPartFile, partOfTwice, nonPartOfDirectiveInPart
+          ok = state === DS_UNKNOWN && script < 0;
+          state = DS_PART_OF;
+        } else {
+          ok = state <= DS_PART;
+          state = DS_PART;
+        }
+        if (!ok || decls.length > 0) {
+          this.fail("directive out of order");
           return -1;
         }
         dirs.push(this.parseDirective(meta, start));
       } else {
+        // A part's declarations leave it a part (checkDeclaration).
+        if (state !== DS_PART_OF) {
+          state = DS_DECLARATIONS;
+        }
         decls.push(this.parseTopLevelDeclaration(meta, start));
       }
     }
@@ -1479,6 +1719,12 @@ export class DtParser {
         return this.mk(N_PART_OF_DIRECTIVE, start, meta, kwTok, of, name, uri, semi);
       }
       const uri = this.parseStringLiteral();
+      // A part takes configurations only with the enhanced-parts
+      // experiment.
+      if (this.kw(this.p) === K_IF) {
+        this.fail("part with configurations");
+        return -1;
+      }
       const configs = this.parseConfigurations();
       const semi = this.expect(T_SEMI);
       return this.mk(N_PART_DIRECTIVE, start, meta, kwTok, uri, configs, semi);
@@ -1598,8 +1844,24 @@ export class DtParser {
     }
     let args = -1;
     // Arguments must follow the name with no space between.
-    if (this.k(this.p) === T_LPAREN && this.tokStart(this.p) === this.tokEnd(dtTok(this.p, -1))) {
+    const lp = this.p;
+    const hasParen = this.k(lp) === T_LPAREN;
+    // metadataTypeArgumentsUninstantiated
+    if (targs >= 0 && !hasParen) {
+      this.fail("annotation type arguments without arguments");
+      return -1;
+    }
+    if (hasParen && this.tokStart(lp) === this.tokEnd(dtTok(lp, -1))) {
       args = this.parseArgumentList();
+    } else if (hasParen) {
+      // metadataSpaceBeforeParenthesis: fasta recovers by taking the
+      // arguments after type arguments, or before `class` or `enum`.
+      const close = this.mtAt(lp);
+      const ak = close >= 0 ? this.kw(dtTok(close, 1)) : -1;
+      if (targs >= 0 || ak === K_CLASS || ak === K_ENUM) {
+        this.fail("space before annotation arguments");
+        return -1;
+      }
     }
     return this.mk(N_ANNOTATION, at, at, name, targs, period, ctor, args);
   }
@@ -1609,13 +1871,7 @@ export class DtParser {
 
   isClassModifier(kw: i32): boolean {
     return (
-      kw === K_ABSTRACT ||
-      kw === K_BASE ||
-      kw === K_INTERFACE ||
-      kw === K_FINAL ||
-      kw === K_SEALED ||
-      kw === K_MIXIN ||
-      kw === K_AUGMENT
+      kw === K_ABSTRACT || kw === K_BASE || kw === K_INTERFACE || kw === K_FINAL || kw === K_SEALED || kw === K_MIXIN
     );
   }
 
@@ -1635,7 +1891,7 @@ export class DtParser {
     if (kj === K_MIXIN && this.isId(dtTok(j, 1))) {
       return this.parseMixin(meta, start);
     }
-    if (kj === K_ENUM && j === this.p && this.isId(dtTok(j, 1))) {
+    if (kj === K_ENUM && j === this.p && (this.isId(dtTok(j, 1)) || this.kw(dtTok(j, 1)) === K_CONST)) {
       return this.parseEnum(meta, start);
     }
     const kw = this.kw(this.p);
@@ -1661,26 +1917,21 @@ export class DtParser {
   }
 
   parseTopLevelMember(meta: i32, start: i32): i32 {
-    let external = -1;
-    if (this.kw(this.p) === K_EXTERNAL) {
-      external = this.p;
-      this.p = dtTok(this.p, 1);
-    } else if (this.kw(this.p) === K_AUGMENT) {
-      this.fail("augment");
+    const m = new DtMods();
+    // A top-level `abstract` member is an error (extraneousModifier).
+    if (!this.topLevelMods(m) || m.abs >= 0) {
+      this.fail("top-level modifiers");
       return -1;
     }
-    let late = -1;
-    let keyword = -1;
-    const kw = this.kw(this.p);
-    if (kw === K_FINAL || kw === K_VAR || kw === K_CONST) {
-      keyword = this.p;
-      this.p = dtTok(this.p, 1);
-    } else if (kw === K_LATE) {
-      late = this.p;
-      this.p = dtTok(this.p, 1);
-      if (this.kw(this.p) === K_FINAL) {
-        keyword = this.p;
-        this.p = dtTok(this.p, 1);
+    const external = m.ext;
+    const late = m.late;
+    const keyword = m.vfc();
+    // patternVariableDeclarationOutsideFunctionOrMethod
+    if (keyword >= 0 && this.kw(keyword) !== K_CONST) {
+      const e = this.skipOuterPattern(this.p);
+      if (e >= 0 && this.k(dtTok(e, 1)) === T_EQ) {
+        this.fail("top-level pattern declaration");
+        return -1;
       }
     }
     const beforeType = this.p;
@@ -1721,26 +1972,51 @@ export class DtParser {
         this.p = dtTok(getSet, 1);
       }
       const name = this.expectId();
-      const fe = this.parseFunctionExpressionRest(dtTok(name, 1), true);
+      // getterWithFormals; a setter's one parameter is checked after its
+      // parameter list.
+      if (getSet >= 0 && this.kw(getSet) === K_GET && this.k(this.p) === T_LPAREN) {
+        this.fail("getter with parameters");
+        return -1;
+      }
+      this.setterParams = getSet >= 0 && this.kw(getSet) === K_SET;
+      this.noCovParams = true;
+      // A bare `;` body only on an external function.
+      const fe = this.parseFunctionExpressionRest(dtTok(name, 1), true, external >= 0);
       return this.mk(N_FUNCTION_DECLARATION, start, meta, external, ret, getSet, name, fe);
     }
-    // A variable.
+    // A variable: missingConstFinalVarOrType, typeAfterVar, and the
+    // AstBuilder's externalLateField.
+    if ((te === NO && keyword < 0) || (te !== NO && m.vr >= 0) || (external >= 0 && late >= 0)) {
+      this.fail("top-level variable modifiers");
+      return -1;
+    }
     const listBeg = late >= 0 ? late : keyword >= 0 ? keyword : beforeType;
     let type = -1;
     if (te !== NO) {
       type = this.parseType();
     }
-    const vars = this.parseVariableDeclarations();
+    const vars = this.parseVariableDeclarations(false);
     const vl = this.mk(N_VARIABLE_DECLARATION_LIST, listBeg, 0, late, keyword, type, vars);
     const semi = this.expect(T_SEMI);
     return this.mk(N_TOP_LEVEL_VARIABLE_DECLARATION, start, meta, external, vl, semi);
   }
 
-  /** `name (= init)? (, name (= init)?)*`; answers the list. */
-  parseVariableDeclarations(): i32 {
+  /**
+   * `name (= init)? (, name (= init)?)*`; answers the list. A field may not
+   * have the enclosing declaration's name (`isField`, fasta's
+   * memberWithSameNameAsClass).
+   */
+  parseVariableDeclarations(isField: boolean): i32 {
     const vs: i32[] = [];
     while (!this.failed) {
       const name = this.expectId();
+      if (!this.asyncIdOk(name)) {
+        return -1;
+      }
+      if (isField && this.isClassName(name)) {
+        this.fail("field named as its class");
+        return -1;
+      }
       let eq = -1;
       let init = -1;
       if (this.k(this.p) === T_EQ) {
@@ -1758,35 +2034,63 @@ export class DtParser {
 
   /** Modifier tokens of a class header, in order. */
   parseClassOrAlias(meta: i32, start: i32): i32 {
-    let abs = -1;
+    // fasta's parseTopLevelKeywordDeclaration: modifiers (`abstract`,
+    // `final`), then one of `sealed`, `base` and `interface` (`sealed
+    // abstract`), then `mixin`, then `class`. A leading `final` not right
+    // before `class` makes a top-level member.
+    const first = this.p;
+    if (this.kw(first) === K_FINAL && this.kw(dtTok(first, 1)) !== K_CLASS && this.kw(dtTok(first, 1)) !== K_MIXIN) {
+      this.fail("final before a class modifier");
+      return -1;
+    }
+    const m = new DtMods();
+    if (!this.modsRest(m)) {
+      this.fail("class modifiers");
+      return -1;
+    }
     let base = -1;
     let iface = -1;
-    let fin = -1;
     let sealed = -1;
     let mixin = -1;
-    while (!this.failed) {
-      const kw = this.kw(this.p);
-      if (kw === K_CLASS) {
-        break;
-      }
+    const sk = this.kw(this.p);
+    if (sk === K_SEALED || sk === K_BASE || sk === K_INTERFACE) {
       const t = this.p;
       this.p = dtTok(t, 1);
-      if (kw === K_ABSTRACT) {
-        abs = t;
-      } else if (kw === K_BASE) {
-        base = t;
-      } else if (kw === K_INTERFACE) {
-        iface = t;
-      } else if (kw === K_FINAL) {
-        fin = t;
-      } else if (kw === K_SEALED) {
+      if (sk === K_SEALED) {
         sealed = t;
-      } else if (kw === K_MIXIN) {
-        mixin = t;
+        const a = this.p;
+        if (this.kw(a) === K_ABSTRACT && this.kw(dtTok(a, 1)) === K_CLASS) {
+          m.abs = a;
+          this.p = dtTok(a, 1);
+        }
+      } else if (sk === K_BASE) {
+        base = t;
       } else {
-        this.fail("class modifier");
-        return -1;
+        iface = t;
       }
+    }
+    if (this.kw(this.p) === K_MIXIN) {
+      mixin = this.p;
+      this.p = dtTok(mixin, 1);
+    }
+    const abs = m.abs;
+    const fin = m.fin;
+    // ModifierContext.parseClassModifiers, abstractSealedClass,
+    // abstractFinalBaseClass, abstractFinalInterfaceClass, finalMixinClass,
+    // interfaceMixinClass, sealedMixinClass
+    if (
+      m.cst >= 0 ||
+      m.ext >= 0 ||
+      m.cov >= 0 ||
+      m.late >= 0 ||
+      m.req >= 0 ||
+      m.stat >= 0 ||
+      m.vr >= 0 ||
+      (abs >= 0 && (sealed >= 0 || (fin >= 0 && (base >= 0 || iface >= 0)))) ||
+      (mixin >= 0 && (fin >= 0 || iface >= 0 || sealed >= 0))
+    ) {
+      this.fail("class modifiers");
+      return -1;
     }
     const classTok = this.expectKw(K_CLASS);
     // A mixin application class?
@@ -1808,9 +2112,13 @@ export class DtParser {
           tps = this.parseTypeParameterList();
         }
         const eq = this.expect(T_EQ);
+        if (!this.notVoid()) {
+          return -1;
+        }
         const sup = this.parseNamedType();
         const withC = this.parseWithClause();
-        const impl = this.parseImplementsClause();
+        // A mixin application's `implements` lets `void` through.
+        const impl = this.parseImplementsClause(false);
         const semi = this.expect(T_SEMI);
         this.className = saveClass;
         return this.mk(
@@ -1843,11 +2151,14 @@ export class DtParser {
       const et = this.p;
       this.p = dtTok(et, 1);
       const xs: i32[] = [];
+      if (!this.notVoid()) {
+        return -1;
+      }
       xs.push(this.parseNamedType());
       ext = this.mk(N_EXTENDS_CLAUSE, et, et, this.a.list(xs));
     }
     const withC = this.parseWithClause();
-    const impl = this.parseImplementsClause();
+    const impl = this.parseImplementsClause(true);
     let native = -1;
     if (this.kw(this.p) === K_NATIVE) {
       const nt = this.p;
@@ -1858,7 +2169,7 @@ export class DtParser {
       }
       native = this.mk(N_NATIVE_CLAUSE, nt, nt, s);
     }
-    const body = this.parseClassBody();
+    const body = this.parseClassBody(DK_CLASS);
     this.className = saveClass;
     return this.mk(
       N_CLASS_DECLARATION,
@@ -1893,16 +2204,23 @@ export class DtParser {
     if (this.k(this.p) === T_LT) {
       tps = this.parseTypeParameterList();
     }
+    // A primary constructor's name may be `new` (fasta's
+    // primaryConstructorDeclaration context allows it).
+    const cn = dtTok(this.p, 1);
     if (
       cst >= 0 ||
       this.k(this.p) === T_LPAREN ||
-      (this.k(this.p) === T_DOT && this.isId(dtTok(this.p, 1)) && this.k(dtTok(this.p, 2)) === T_LPAREN)
+      (this.k(this.p) === T_DOT && (this.isId(cn) || this.kw(cn) === K_NEW) && this.k(dtTok(this.p, 2)) === T_LPAREN)
     ) {
       let cname = -1;
       if (this.k(this.p) === T_DOT) {
         const d = this.p;
-        this.p = dtTok(d, 1);
-        const nm = this.expectId();
+        const nm = dtTok(d, 1);
+        if (!this.isId(nm) && this.kw(nm) !== K_NEW) {
+          this.fail("primary constructor name");
+          return -1;
+        }
+        this.p = dtTok(nm, 1);
         cname = this.mk(N_PRIMARY_CONSTRUCTOR_NAME, d, d, nm);
       }
       this.primaryParams = true;
@@ -1918,29 +2236,47 @@ export class DtParser {
     }
     const wt = this.p;
     this.p = dtTok(wt, 1);
-    return this.mk(N_WITH_CLAUSE, wt, wt, this.parseTypeList());
+    return this.mk(N_WITH_CLAUSE, wt, wt, this.parseTypeList(false));
   }
 
-  parseImplementsClause(): i32 {
+  parseImplementsClause(noVoid: boolean): i32 {
     if (this.kw(this.p) !== K_IMPLEMENTS) {
       return -1;
     }
     const it = this.p;
     this.p = dtTok(it, 1);
-    return this.mk(N_IMPLEMENTS_CLAUSE, it, it, this.parseTypeList());
+    return this.mk(N_IMPLEMENTS_CLAUSE, it, it, this.parseTypeList(noVoid));
+  }
+
+  /**
+   * `extends`, `implements` and `on` name no `void` (expectedTypeName); the
+   * parser lets `with void` through.
+   */
+  notVoid(): boolean {
+    if (this.kw(this.p) === K_VOID) {
+      this.fail("void supertype");
+      return false;
+    }
+    return true;
   }
 
   /** `Type, Type, ...` of named types. */
-  parseTypeList(): i32 {
+  parseTypeList(noVoid: boolean): i32 {
     const xs: i32[] = [];
+    if (noVoid && !this.notVoid()) {
+      return -1;
+    }
     xs.push(this.parseNamedType());
     while (this.optional(T_COMMA) >= 0 && !this.failed) {
+      if (noVoid && !this.notVoid()) {
+        return -1;
+      }
       xs.push(this.parseNamedType());
     }
     return this.a.list(xs);
   }
 
-  parseClassBody(): i32 {
+  parseClassBody(kind: i32): i32 {
     if (this.k(this.p) === T_SEMI) {
       const s = this.p;
       this.p = dtTok(s, 1);
@@ -1948,6 +2284,8 @@ export class DtParser {
     }
     const lb = this.expect(T_LBRACE);
     const members: i32[] = [];
+    const saveKind = this.declKind;
+    this.declKind = kind;
     while (!this.failed && this.k(this.p) !== T_RBRACE) {
       if (this.k(this.p) === T_EOF) {
         this.fail("eof in class body");
@@ -1955,6 +2293,7 @@ export class DtParser {
       }
       members.push(this.parseClassMember());
     }
+    this.declKind = saveKind;
     const rb = this.expect(T_RBRACE);
     return this.mk(N_BLOCK_CLASS_BODY, lb, lb, this.a.list(members), rb);
   }
@@ -1977,10 +2316,10 @@ export class DtParser {
     if (this.kw(this.p) === K_ON) {
       const ot = this.p;
       this.p = dtTok(ot, 1);
-      on = this.mk(N_MIXIN_ON_CLAUSE, ot, ot, this.parseTypeList());
+      on = this.mk(N_MIXIN_ON_CLAUSE, ot, ot, this.parseTypeList(true));
     }
-    const impl = this.parseImplementsClause();
-    const body = this.parseClassBody();
+    const impl = this.parseImplementsClause(true);
+    const body = this.parseClassBody(DK_MIXIN);
     this.className = saveClass;
     return this.mk(N_MIXIN_DECLARATION, start, meta, base, mixinTok, name, tps, on, impl, body);
   }
@@ -1999,9 +2338,10 @@ export class DtParser {
     const ts: i32[] = [];
     ts.push(this.parseType());
     const on = this.mk(N_EXTENSION_ON_CLAUSE, ot, ot, this.a.list(ts));
+    // A member named as the extension is an error, as in a class.
     const saveClass = this.className;
-    this.className = -1;
-    const body = this.parseClassBody();
+    this.className = name;
+    const body = this.parseClassBody(DK_EXTENSION);
     this.className = saveClass;
     return this.mk(N_EXTENSION_DECLARATION, start, meta, ext, -1, name, tps, on, body);
   }
@@ -2016,8 +2356,8 @@ export class DtParser {
     }
     const saveClass = this.className;
     this.className = this.a.f(namePart, 1);
-    const impl = this.parseImplementsClause();
-    const body = this.parseClassBody();
+    const impl = this.parseImplementsClause(true);
+    const body = this.parseClassBody(DK_EXTENSION_TYPE);
     this.className = saveClass;
     return this.mk(N_EXTENSION_TYPE_DECLARATION, start, meta, ext, typeTok, namePart, impl, body);
   }
@@ -2029,7 +2369,7 @@ export class DtParser {
     this.className =
       this.kindOf(namePart) === N_PRIMARY_CONSTRUCTOR_DECLARATION ? this.a.f(namePart, 1) : this.a.f(namePart, 0);
     const withC = this.parseWithClause();
-    const impl = this.parseImplementsClause();
+    const impl = this.parseImplementsClause(true);
     let body = -1;
     if (this.k(this.p) === T_SEMI) {
       const s = this.p;
@@ -2075,6 +2415,8 @@ export class DtParser {
       if (this.k(this.p) === T_SEMI) {
         semi = this.p;
         this.p = dtTok(semi, 1);
+        const saveKind = this.declKind;
+        this.declKind = DK_ENUM;
         while (!this.failed && this.k(this.p) !== T_RBRACE) {
           if (this.k(this.p) === T_EOF) {
             this.fail("eof in enum");
@@ -2082,6 +2424,7 @@ export class DtParser {
           }
           members.push(this.parseClassMember());
         }
+        this.declKind = saveKind;
       }
       const rb = this.expect(T_RBRACE);
       body = this.mk(N_BLOCK_ENUM_BODY, lb, lb, this.a.list(consts), semi, this.a.list(members), rb);
@@ -2107,6 +2450,11 @@ export class DtParser {
       }
       if (j === -2 || this.k(j) === T_EQ) {
         const name = this.expectId();
+        // TypedefDeclarationIdentifierContext: no built-in identifier.
+        if (!this.isPlainOrPseudo(name)) {
+          this.fail("typedef named by a built-in identifier");
+          return -1;
+        }
         let tps = -1;
         if (this.k(this.p) === T_LT) {
           tps = this.parseTypeParameterList();
@@ -2124,13 +2472,331 @@ export class DtParser {
       ret = this.parseType();
     }
     const name = this.expectId();
+    if (!this.isPlainOrPseudo(name)) {
+      this.fail("typedef named by a built-in identifier");
+      return -1;
+    }
     let tps = -1;
     if (this.k(this.p) === T_LT) {
       tps = this.parseTypeParameterList();
     }
+    // Its parameters are a function type's: no default values.
+    this.noDefaults = true;
     const params = this.parseFormalParameterList(FP_NORMAL);
     const semi = this.expect(T_SEMI);
     return this.mk(N_FUNCTION_TYPE_ALIAS, start, meta, td, ret, name, tps, params, semi);
+  }
+
+  // ---------------------------------------------------------------------
+  // Modifiers, after fasta's isModifier and ModifierContext
+  // (modifier_context.dart). `augment` is no keyword: the scanner makes it
+  // one only with the augmentations experiment, which 3.14 does not enable.
+
+  /** Whether token `i` is a word fasta's Keyword.isModifier marks. */
+  isModifierWord(i: i32): boolean {
+    const kw = this.kw(i);
+    return (
+      kw === K_ABSTRACT ||
+      kw === K_CONST ||
+      kw === K_COVARIANT ||
+      kw === K_EXTERNAL ||
+      kw === K_FINAL ||
+      kw === K_LATE ||
+      kw === K_REQUIRED ||
+      kw === K_STATIC ||
+      kw === K_VAR
+    );
+  }
+
+  /**
+   * fasta's isModifier: whether the modifier word at `i` is a modifier
+   * there. `var`, `final` and `const` always are; a built-in one only before
+   * an identifier or a keyword other than `in`, or before a record type that
+   * a name, `this.` or `super.` follows (`?` between). Otherwise it is the
+   * name: `late(int x) {}`, `factory static(int x) = B;`.
+   */
+  isModifierAt(i: i32): boolean {
+    if (!this.isModifierWord(i)) {
+      return false;
+    }
+    const kw = this.kw(i);
+    if (kw === K_VAR || kw === K_FINAL || kw === K_CONST) {
+      return true;
+    }
+    const n = dtTok(i, 1);
+    const nk = this.k(n);
+    if (nk === T_IDENT) {
+      return this.kw(n) !== K_IN;
+    }
+    if (nk !== T_LPAREN) {
+      return false;
+    }
+    const close = this.mtAt(n);
+    if (close < 0) {
+      return false;
+    }
+    let a = dtTok(close, 1);
+    if (this.isId(a) || this.thisOrSuperDot(a)) {
+      return true;
+    }
+    if (this.k(a) !== T_QUESTION) {
+      return false;
+    }
+    a = dtTok(a, 1);
+    return this.isId(a) || this.thisOrSuperDot(a);
+  }
+
+  /** fasta's _thisOrSuperWithDot. */
+  thisOrSuperDot(i: i32): boolean {
+    const kw = this.kw(i);
+    return (kw === K_THIS || kw === K_SUPER) && this.k(dtTok(i, 1)) === T_DOT;
+  }
+
+  /**
+   * One modifier at `t` into `m`, as ModifierContext's _parseAbstract and
+   * the rest do; false where those report an error (a modifier out of order,
+   * repeated, or conflicting with one before it).
+   */
+  modOne(m: DtMods, t: i32): boolean {
+    const kw = this.kw(t);
+    const vfc = m.vfc();
+    if (kw === K_ABSTRACT) {
+      if (m.abs >= 0) {
+        return false;
+      }
+      m.abs = t;
+      return vfc < 0 && m.cov < 0;
+    }
+    if (kw === K_CONST) {
+      if (vfc >= 0 || m.cov >= 0) {
+        return false;
+      }
+      m.cst = t;
+      return !m.afterFactory && m.late < 0;
+    }
+    if (kw === K_COVARIANT) {
+      if (m.cst >= 0 || m.cov >= 0 || m.stat >= 0 || m.afterFactory) {
+        return false;
+      }
+      m.cov = t;
+      return m.vr < 0 && m.fin < 0 && m.late < 0;
+    }
+    if (kw === K_EXTERNAL) {
+      if (m.ext >= 0) {
+        return false;
+      }
+      m.ext = t;
+      return !m.afterFactory && m.cst < 0 && m.stat < 0 && m.late < 0 && vfc < 0 && m.cov < 0;
+    }
+    if (kw === K_FINAL) {
+      if (vfc >= 0 || m.afterFactory) {
+        return false;
+      }
+      m.fin = t;
+      return true;
+    }
+    if (kw === K_LATE) {
+      if (m.late >= 0) {
+        return false;
+      }
+      m.late = t;
+      return m.cst < 0 && m.vr < 0 && m.fin < 0;
+    }
+    if (kw === K_REQUIRED) {
+      if (m.req >= 0) {
+        return false;
+      }
+      m.req = t;
+      return m.cst < 0 && m.cov < 0 && m.fin < 0 && m.vr < 0;
+    }
+    if (kw === K_STATIC) {
+      if (m.cov >= 0 || m.stat >= 0 || m.afterFactory) {
+        return false;
+      }
+      m.stat = t;
+      return m.cst < 0 && m.fin < 0 && m.late < 0 && m.vr < 0;
+    }
+    if (kw === K_VAR) {
+      if (vfc >= 0 || m.afterFactory) {
+        return false;
+      }
+      m.vr = t;
+      return true;
+    }
+    return false;
+  }
+
+  /** ModifierContext._parseModifiers from the current token; false on an error. */
+  modsRest(m: DtMods): boolean {
+    while (!this.failed) {
+      const t = this.p;
+      if (this.isModifierAt(t)) {
+        if (!this.modOne(m, t)) {
+          return false;
+        }
+      } else if (m.afterFactory && this.kw(t) === K_FACTORY) {
+        return false;
+      } else {
+        return true;
+      }
+      this.p = dtTok(t, 1);
+    }
+    return false;
+  }
+
+  /**
+   * A class member's modifiers, as parseClassOrMixinOrExtensionOrEnumMemberImpl
+   * takes them: `external` or `abstract`, `static` (not after `abstract`) or
+   * `covariant`, then `final`, `var`, `const` (not after `covariant`) or
+   * `late` (`late final`), and any further ones through the ModifierContext,
+   * which refuses `required`. False on an error.
+   */
+  classMemberMods(m: DtMods): boolean {
+    let t = this.p;
+    if (!this.isModifierAt(t)) {
+      return true;
+    }
+    let kw = this.kw(t);
+    if (kw === K_EXTERNAL) {
+      m.ext = t;
+      t = dtTok(t, 1);
+    } else if (kw === K_ABSTRACT) {
+      m.abs = t;
+      t = dtTok(t, 1);
+    }
+    if (this.isModifierAt(t)) {
+      kw = this.kw(t);
+      if (kw === K_STATIC && m.abs < 0) {
+        m.stat = t;
+        t = dtTok(t, 1);
+      } else if (kw === K_COVARIANT) {
+        m.cov = t;
+        t = dtTok(t, 1);
+      }
+      if (this.isModifierAt(t)) {
+        t = this.varFinalConstLate(m, t, m.cov < 0);
+        if (this.isModifierAt(t)) {
+          this.p = t;
+          if (!this.modsRest(m) || m.req >= 0) {
+            return false;
+          }
+          t = this.p;
+        }
+      }
+    }
+    this.p = t;
+    return true;
+  }
+
+  /**
+   * `final`, `var`, `const` (where `constOk`) or `late` (`late final`) at a
+   * modifier `t` into `m`; answers the token after.
+   */
+  varFinalConstLate(m: DtMods, t: i32, constOk: boolean): i32 {
+    const kw = this.kw(t);
+    if (kw === K_FINAL) {
+      m.fin = t;
+      return dtTok(t, 1);
+    }
+    if (kw === K_VAR) {
+      m.vr = t;
+      return dtTok(t, 1);
+    }
+    if (kw === K_CONST && constOk) {
+      m.cst = t;
+      return dtTok(t, 1);
+    }
+    if (kw === K_LATE) {
+      m.late = t;
+      const n = dtTok(t, 1);
+      if (this.isModifierAt(n) && this.kw(n) === K_FINAL) {
+        m.fin = n;
+        return dtTok(n, 1);
+      }
+      return n;
+    }
+    return t;
+  }
+
+  /**
+   * A top-level member's modifiers, as parseTopLevelMemberImpl takes them:
+   * `external`, then `final`, `var`, `const` or `late` (`late final`), and any
+   * further ones through the ModifierContext, which refuses `covariant`,
+   * `required` and `static`. A second `final`, `var` or `const` is left for
+   * the next declaration (which then fails). False on an error.
+   */
+  topLevelMods(m: DtMods): boolean {
+    let t = this.p;
+    if (!this.isModifierAt(t)) {
+      return true;
+    }
+    if (this.kw(t) === K_EXTERNAL) {
+      m.ext = t;
+      t = dtTok(t, 1);
+    }
+    if (this.isModifierAt(t)) {
+      t = this.varFinalConstLate(m, t, true);
+      if (this.isModifierAt(t)) {
+        const kw = this.kw(t);
+        if (!(m.vfc() >= 0 && (kw === K_FINAL || kw === K_VAR || kw === K_CONST))) {
+          this.p = t;
+          if (!this.modsRest(m) || m.cov >= 0 || m.req >= 0 || m.stat >= 0) {
+            return false;
+          }
+          t = this.p;
+        }
+      }
+    }
+    this.p = t;
+    return true;
+  }
+
+  /**
+   * A local declaration's modifiers, as parseExpressionStatementOrDeclaration
+   * takes them: `var`, `final`, `const`, or `late` (`late var`, `late
+   * final`), and any further ones through the ModifierContext, which refuses
+   * all but these. False on an error.
+   */
+  localMods(m: DtMods): boolean {
+    let t = this.p;
+    if (!this.isModifierAt(t)) {
+      return true;
+    }
+    const kw = this.kw(t);
+    if (kw === K_VAR) {
+      m.vr = t;
+      t = dtTok(t, 1);
+    } else if (kw === K_FINAL) {
+      m.fin = t;
+      t = dtTok(t, 1);
+    } else if (kw === K_CONST) {
+      m.cst = t;
+      t = dtTok(t, 1);
+    } else if (kw === K_LATE) {
+      m.late = t;
+      t = dtTok(t, 1);
+      const k2 = this.kw(t);
+      if (this.isModifierAt(t) && (k2 === K_VAR || k2 === K_FINAL)) {
+        if (k2 === K_VAR) {
+          m.vr = t;
+        } else {
+          m.fin = t;
+        }
+        t = dtTok(t, 1);
+      }
+    }
+    if (this.isModifierAt(t)) {
+      this.p = t;
+      if (!this.modsRest(m)) {
+        return false;
+      }
+      if (m.abs >= 0 || m.cov >= 0 || m.ext >= 0 || m.req >= 0 || m.stat >= 0) {
+        return false;
+      }
+      t = this.p;
+    }
+    this.p = t;
+    return true;
   }
 
   // ---------------------------------------------------------------------
@@ -2172,80 +2838,35 @@ export class DtParser {
     return true;
   }
 
+  /**
+   * A class member, after fasta's parseClassOrMixinOrExtensionOrEnumMemberImpl,
+   * parseMethod, parseFields and parseFactoryMethod, failing wherever they
+   * report an error dart format refuses the file for.
+   */
   parseClassMember(): i32 {
     const start = this.p;
     const meta = this.parseMetadata();
-    let external = -1;
-    let stat = -1;
-    let abs = -1;
-    let cov = -1;
-    let late = -1;
-    let keyword = -1; // var, final, const
-    let factory = -1;
-    while (!this.failed) {
-      const kw = this.kw(this.p);
-      const t = this.p;
-      // A modifier only if something declarable follows.
-      const nk = this.k(dtTok(t, 1));
-      if (nk !== T_IDENT && nk !== T_LPAREN) {
-        break;
-      }
-      if (kw === K_EXTERNAL && external < 0) {
-        external = t;
-      } else if (kw === K_STATIC && stat < 0) {
-        stat = t;
-      } else if (kw === K_ABSTRACT && abs < 0) {
-        abs = t;
-      } else if (kw === K_COVARIANT && cov < 0) {
-        cov = t;
-      } else if (kw === K_LATE && late < 0) {
-        late = t;
-      } else if ((kw === K_VAR || kw === K_FINAL || kw === K_CONST) && keyword < 0) {
-        keyword = t;
-      } else if (kw === K_FACTORY && factory < 0) {
-        factory = t;
-      } else {
-        break;
-      }
-      this.p = dtTok(t, 1);
+    const afterMeta = this.p;
+    const m = new DtMods();
+    if (!this.classMemberMods(m)) {
+      this.fail("member modifiers");
+      return -1;
     }
-    // Constructors.
+    const external = m.ext;
+    const stat = m.stat;
+    const abs = m.abs;
+    const cov = m.cov;
+    const late = m.late;
+    const keyword = m.vfc(); // var, final, const
     const p = this.p;
-    if (factory >= 0) {
-      return this.parseConstructor(meta, start, external, keyword, factory);
-    }
-    if (
-      this.kw(p) === K_NEW &&
-      (this.k(dtTok(p, 1)) === T_LPAREN ||
-        this.k(dtTok(p, 1)) === T_DOT ||
-        (this.isId(dtTok(p, 1)) && this.k(dtTok(p, 2)) === T_LPAREN))
-    ) {
-      return this.parseConstructor(meta, start, external, keyword, -1);
-    }
-    if (
-      this.isClassName(p) &&
-      (this.k(dtTok(p, 1)) === T_LPAREN || (this.k(dtTok(p, 1)) === T_DOT && this.k(dtTok(p, 3)) === T_LPAREN))
-    ) {
-      return this.parseConstructor(meta, start, external, keyword, -1);
-    }
-    if (
-      this.kw(p) === K_THIS &&
-      keyword < 0 &&
-      (this.k(dtTok(p, 1)) === T_COLON || this.k(dtTok(p, 1)) === T_LBRACE || this.k(dtTok(p, 1)) === T_SEMI)
-    ) {
-      const th = this.p;
-      this.p = dtTok(th, 1);
-      let colon = -1;
-      const inits: i32[] = [];
-      if (this.k(this.p) === T_COLON) {
-        colon = this.p;
-        this.p = dtTok(colon, 1);
-        this.parseInitializers(inits);
+    // patternVariableDeclarationOutsideFunctionOrMethod
+    if (keyword >= 0 && this.kw(keyword) !== K_CONST) {
+      const e = this.skipOuterPattern(p);
+      if (e >= 0 && this.k(dtTok(e, 1)) === T_EQ) {
+        this.fail("pattern declaration in a class");
+        return -1;
       }
-      const body = this.parseFunctionBody(false, true);
-      return this.mk(N_PRIMARY_CONSTRUCTOR_BODY, start, meta, th, colon, this.a.list(inits), body);
     }
-    // Methods, getters, setters, operators and fields.
     const te = this.computeType(p << 2, false);
     let afterType = p;
     if (te !== NO) {
@@ -2255,26 +2876,137 @@ export class DtParser {
       }
       afterType = toI32(te >> 2);
     }
+    const hasType = te !== NO;
     const akw = this.kw(afterType);
     let getSet = -1;
     let operator = -1;
-    if ((akw === K_GET || akw === K_SET) && this.isId(dtTok(afterType, 1))) {
-      getSet = afterType;
-    } else if (akw === K_OPERATOR && this.isOperatorName(dtTok(afterType, 1))) {
-      operator = afterType;
+    let newTok = -1;
+    if (akw === K_NEW) {
+      newTok = afterType;
+    } else if (akw === K_GET || akw === K_SET) {
+      if (this.isId(dtTok(afterType, 1))) {
+        getSet = afterType;
+      }
+    } else if (akw === K_FACTORY) {
+      const n2 = dtTok(afterType, 1);
+      if (this.isId(n2) || this.isModifierWord(n2) || this.kw(n2) === K_NEW) {
+        // typeBeforeFactory, abstractClassMember; dart_style drops a `late`
+        // there, and its check of the output throws.
+        if (hasType || abs >= 0 || late >= 0) {
+          this.fail("modifier before factory");
+          return -1;
+        }
+        this.p = afterType;
+        return this.parseFactory(meta, start, m);
+      }
+      if (
+        this.primaryCtors &&
+        this.k(n2) === T_LPAREN &&
+        !hasType &&
+        cov < 0 &&
+        late < 0 &&
+        stat < 0 &&
+        (keyword < 0 || this.kw(keyword) === K_CONST) &&
+        abs < 0
+      ) {
+        this.p = afterType;
+        return this.parseFactory(meta, start, m);
+      }
+      // Otherwise `factory` is a name.
+    } else if (akw === K_OPERATOR) {
+      if (this.isOperatorName(dtTok(afterType, 1))) {
+        operator = afterType;
+      }
+    } else if (akw === K_THIS) {
+      const n2 = dtTok(afterType, 1);
+      const n2k = this.k(n2);
+      const n2kw = this.kw(n2);
+      if (
+        n2k === T_COLON ||
+        n2k === T_SEMI ||
+        n2k === T_LBRACE ||
+        n2k === T_ARROW ||
+        n2kw === K_ASYNC ||
+        n2kw === K_SYNC
+      ) {
+        if (keyword >= 0 || external >= 0 || stat >= 0 || cov >= 0 || late >= 0 || abs >= 0 || hasType) {
+          this.fail("modifier on a primary constructor body");
+          return -1;
+        }
+        if (n2k === T_ARROW || n2kw === K_ASYNC || n2kw === K_SYNC) {
+          this.fail("primary constructor body");
+          return -1;
+        }
+        const th = afterType;
+        this.p = n2;
+        let colon = -1;
+        const inits: i32[] = [];
+        if (this.k(this.p) === T_COLON) {
+          colon = this.p;
+          this.p = dtTok(colon, 1);
+          this.parseInitializers(inits);
+        }
+        const body = this.parseFunctionBody(false, true);
+        return this.mk(N_PRIMARY_CONSTRUCTOR_BODY, start, meta, th, colon, this.a.list(inits), body);
+      }
+    }
+    if (newTok < 0 && getSet < 0 && operator < 0) {
+      if (!this.isId(afterType) || (akw === K_TYPEDEF && afterType === afterMeta && this.isId(dtTok(afterType, 1)))) {
+        this.fail("member name");
+        return -1;
+      }
     }
     const nameTok = getSet >= 0 || operator >= 0 ? dtTok(afterType, 1) : afterType;
     const after = this.k(dtTok(nameTok, 1));
     if (
       getSet >= 0 ||
+      newTok >= 0 ||
       operator >= 0 ||
       after === T_LPAREN ||
       after === T_LT ||
       after === T_LBRACE ||
+      after === T_DOT ||
       after === T_ARROW
     ) {
-      if (keyword >= 0 || late >= 0) {
-        this.fail("modifier on method");
+      // parseMethod
+      if (abs >= 0 || late >= 0) {
+        this.fail("abstract or late method");
+        return -1;
+      }
+      if (stat >= 0) {
+        if (operator >= 0) {
+          this.fail("static operator");
+          return -1;
+        }
+      } else if (cov >= 0) {
+        // covariantMember; on a setter dart_style drops the `covariant`, and
+        // its check of the output throws.
+        this.fail("covariant method");
+        return -1;
+      }
+      if (keyword >= 0 && (this.kw(keyword) !== K_CONST || getSet >= 0)) {
+        this.fail("var or final on a method");
+        return -1;
+      }
+      if (this.isConstructorAt(nameTok, getSet, newTok, operator)) {
+        // constructorWithWrongName, staticConstructor, getterConstructor,
+        // constructorWithReturnType, mixin and extension constructors.
+        if (
+          (newTok < 0 && !this.isClassName(nameTok)) ||
+          stat >= 0 ||
+          getSet >= 0 ||
+          hasType ||
+          this.declKind === DK_MIXIN ||
+          this.declKind === DK_EXTENSION
+        ) {
+          this.fail("constructor");
+          return -1;
+        }
+        return this.parseConstructor(meta, start, external, keyword, -1);
+      }
+      // memberWithSameNameAsClass, constMethod
+      if ((getSet >= 0 && this.isClassName(nameTok)) || keyword >= 0) {
+        this.fail("method");
         return -1;
       }
       let ret = -1;
@@ -2304,38 +3036,125 @@ export class DtParser {
       if (this.k(this.p) === T_LT) {
         tps = this.parseTypeParameterList();
       }
-      let params = -1;
-      if (getSet < 0 || this.kw(getSet) === K_SET || this.k(this.p) === T_LPAREN) {
-        params = this.parseFormalParameterList(FP_NORMAL);
+      // operatorWithTypeParameters (the AstBuilder's), getterWithFormals
+      if (operator >= 0 && tps >= 0) {
+        this.fail("type parameters on an operator");
+        return -1;
       }
-      const body = this.parseFunctionBody(false, true);
-      const modifier = stat >= 0 ? stat : abs;
-      return this.mk(
-        N_METHOD_DECLARATION,
-        start,
-        meta,
-        external,
-        modifier,
-        ret,
-        getSet,
-        operator,
-        name,
-        tps,
-        params,
-        body,
-      );
+      const isGetter = getSet >= 0 && this.kw(getSet) === K_GET;
+      if (isGetter && this.k(this.p) === T_LPAREN) {
+        this.fail("getter with parameters");
+        return -1;
+      }
+      let params = -1;
+      if (!isGetter) {
+        this.noCovParams = stat >= 0 || this.declKind === DK_EXTENSION || this.declKind === DK_EXTENSION_TYPE;
+        params = this.parseFormalParameterList(FP_NORMAL);
+        if (getSet >= 0 && !this.oneRequiredParam()) {
+          this.fail("setter parameters");
+          return -1;
+        }
+      }
+      // A bare `;` only where the method may be abstract: not static, or
+      // external.
+      const body = this.parseFunctionBody(false, stat < 0 || external >= 0);
+      return this.mk(N_METHOD_DECLARATION, start, meta, external, stat, ret, getSet, operator, name, tps, params, body);
     }
-    // A field.
+    // parseFields, and the AstBuilder's checks of fields.
+    if (
+      (cov >= 0 && late < 0 && m.fin >= 0) ||
+      (!hasType && keyword < 0) ||
+      (hasType && m.vr >= 0) ||
+      (abs >= 0 && (external >= 0 || stat >= 0 || late >= 0)) ||
+      (external >= 0 && late >= 0)
+    ) {
+      this.fail("field modifiers");
+      return -1;
+    }
+    // finalAndCovariantLateWithInitializer
+    if (cov >= 0 && late >= 0 && m.fin >= 0 && this.k(dtTok(afterType, 1)) === T_EQ) {
+      this.fail("covariant late final with an initializer");
+      return -1;
+    }
     const listBeg = late >= 0 ? late : keyword >= 0 ? keyword : p;
     let type = -1;
     if (te !== NO) {
       type = this.parseType();
     }
-    const vars = this.parseVariableDeclarations();
+    const vars = this.parseVariableDeclarations(true);
     const vl = this.mkEnd(N_VARIABLE_DECLARATION_LIST, listBeg, dtTok(this.p, -1), 0, late, keyword, type, vars);
     const semi = this.expect(T_SEMI);
     // The list starts at the first modifier that belongs to it.
     return this.mk(N_FIELD_DECLARATION, start, meta, external, stat, abs, cov, vl, semi);
+  }
+
+  /**
+   * fasta's _isConstructor for a method-like member named at `name` (the
+   * `operator` token for an operator): `new`, a `.` after the name, an
+   * initializer list, or the enclosing declaration's name without `get` or
+   * `set`.
+   */
+  isConstructorAt(name: i32, getSet: i32, newTok: i32, operator: i32): boolean {
+    if (newTok >= 0) {
+      return true;
+    }
+    let an = dtTok(name, 1);
+    if (this.k(an) === T_DOT) {
+      return true;
+    }
+    if (operator >= 0) {
+      an = dtTok(an, 1);
+    }
+    if (this.k(an) === T_LT) {
+      const e = this.typeArgsTok(an, true);
+      if (e >= 0 && (e & 3) === 0) {
+        an = toI32(e >> 2);
+      }
+    }
+    if (this.k(an) === T_LPAREN) {
+      const close = this.mtAt(an);
+      if (close >= 0 && this.k(dtTok(close, 1)) === T_COLON) {
+        return true;
+      }
+    } else if (this.k(an) === T_COLON) {
+      return true;
+    }
+    if (getSet >= 0) {
+      return false;
+    }
+    return this.isClassName(name);
+  }
+
+  /**
+   * fasta's parseFactoryMethod from the `factory` token: no modifier may
+   * follow it, and `static`, `covariant`, `var` and `final` before it are
+   * errors, as is a factory in a mixin or an extension.
+   */
+  parseFactory(meta: i32, start: i32, m: DtMods): i32 {
+    const factory = this.p;
+    const n = dtTok(factory, 1);
+    if (!this.isValidTypeRef(n << 2) && (this.isModifierAt(n) || this.kw(n) === K_FACTORY)) {
+      this.fail("modifier after factory");
+      return -1;
+    }
+    const keyword = m.vfc();
+    if (
+      m.stat >= 0 ||
+      m.cov >= 0 ||
+      (keyword >= 0 && this.kw(keyword) !== K_CONST) ||
+      this.declKind === DK_MIXIN ||
+      this.declKind === DK_EXTENSION
+    ) {
+      this.fail("factory");
+      return -1;
+    }
+    // factoryConstructorNewName
+    if (this.kw(n) === K_NEW && this.k(dtTok(n, 1)) !== T_DOT) {
+      this.fail("factory named new");
+      return -1;
+    }
+    this.p = n;
+    return this.parseConstructor(meta, start, m.ext, keyword, factory);
   }
 
   /** Whether token `i` is a user-definable operator after `operator`. */
@@ -2400,6 +3219,11 @@ export class DtParser {
     }
     let period = -1;
     if (this.k(this.p) === T_DOT) {
+      // newConstructorDotName, newConstructorQualifiedName
+      if (newTok >= 0) {
+        this.fail("qualified new constructor");
+        return -1;
+      }
       period = this.p;
       this.p = dtTok(period, 1);
       name = this.p;
@@ -2409,15 +3233,32 @@ export class DtParser {
       }
       this.p = dtTok(name, 1);
     }
+    // An extension type's constructor bans `covariant`; a factory does not.
+    this.noCovParams = factory < 0 && this.declKind === DK_EXTENSION_TYPE;
+    // externalConstructorWithFieldInitializers (the AstBuilder's)
+    this.extCtorParams = factory < 0 && external >= 0;
     const params = this.parseFormalParameterList(FP_NORMAL);
+    this.extCtorParams = false;
     let sep = -1;
     const inits: i32[] = [];
     let redirect = -1;
     if (this.k(this.p) === T_COLON) {
+      // A factory has no initializers (fasta parses none, and the `:` is no
+      // body); an external constructor may have none
+      // (externalConstructorWithInitializer).
+      if (factory >= 0 || external >= 0) {
+        this.fail("initializers");
+        return -1;
+      }
       sep = this.p;
       this.p = dtTok(sep, 1);
       this.parseInitializers(inits);
     } else if (this.k(this.p) === T_EQ && factory >= 0) {
+      // externalFactoryRedirection
+      if (external >= 0) {
+        this.fail("external redirecting factory");
+        return -1;
+      }
       sep = this.p;
       this.p = dtTok(sep, 1);
       redirect = this.parseConstructorName();
@@ -2427,7 +3268,8 @@ export class DtParser {
       const s = this.expect(T_SEMI);
       body = this.mk(N_EMPTY_FUNCTION_BODY, s, s);
     } else {
-      body = this.parseFunctionBody(false, true);
+      // A factory's body may be a bare `;` only when it is external.
+      body = this.parseFunctionBody(false, factory < 0 || external >= 0);
     }
     return this.mk(
       N_CONSTRUCTOR_DECLARATION,
@@ -2637,6 +3479,11 @@ export class DtParser {
             break;
           }
         }
+        // emptyRecordTypeNamedFieldsList
+        if (fs.length === 0) {
+          this.fail("empty named fields");
+          return -1;
+        }
         const rb = this.expect(T_RBRACE);
         named = this.mk(N_RECORD_TYPE_NAMED_FIELDS, lb, lb, this.a.list(fs), rb);
         break;
@@ -2702,11 +3549,46 @@ export class DtParser {
   // parameters may be `var` or `final`.
   primaryParams: boolean = false;
   inPrimary: boolean = false;
+  // Set before a parameter list whose `covariant` is an error (fasta's
+  // MemberKind: a top-level function, a static method, a member of an
+  // extension or extension type), read by the list it opens.
+  noCovParams: boolean = false;
+  covBanned: boolean = false;
+
+  /** The last parameter list's length, and whether it has `[` or `{`. */
+  lastParamCount: i32 = 0;
+  lastParamsDelimited: boolean = false;
+  /** The next function's parameters are a top-level setter's. */
+  setterParams: boolean = false;
+  /**
+   * The next parameter list is a function type's, whose parameters take no
+   * default value (defaultValueInFunctionType), and whether the current one
+   * is.
+   */
+  noDefaults: boolean = false;
+  defaultsBanned: boolean = false;
+  /** The parameters being parsed are an external constructor's. */
+  extCtorParams: boolean = false;
+
+  /**
+   * Whether the last parameter list is one required positional parameter,
+   * as a setter's must be (the AstBuilder's
+   * wrongNumberOfParametersForSetter).
+   */
+  oneRequiredParam(): boolean {
+    return this.lastParamCount === 1 && !this.lastParamsDelimited;
+  }
 
   parseFormalParameterList(ctx: i32): i32 {
     const saveIn = this.inPrimary;
     this.inPrimary = this.primaryParams;
     this.primaryParams = false;
+    const saveBanned = this.covBanned;
+    this.covBanned = this.noCovParams;
+    this.noCovParams = false;
+    const saveNoDef = this.defaultsBanned;
+    this.defaultsBanned = this.noDefaults || ctx === FP_FUNCTION_TYPE;
+    this.noDefaults = false;
     const lp = this.expect(T_LPAREN);
     const params: i32[] = [];
     let leftDelim = -1;
@@ -2744,13 +3626,11 @@ export class DtParser {
     }
     const rp = this.expect(T_RPAREN);
     this.inPrimary = saveIn;
+    this.covBanned = saveBanned;
+    this.defaultsBanned = saveNoDef;
+    this.lastParamCount = params.length;
+    this.lastParamsDelimited = leftDelim >= 0;
     return this.mk(N_FORMAL_PARAMETER_LIST, lp, lp, this.a.list(params), leftDelim, rightDelim, rp);
-  }
-
-  /** Whether a modifier at `i` is one: something that declares follows. */
-  modifierFollows(i: i32): boolean {
-    const k = this.k(dtTok(i, 1));
-    return k === T_IDENT || k === T_LPAREN;
   }
 
   parseFormalParameter(kind: i32, ctx: i32): i32 {
@@ -2759,16 +3639,16 @@ export class DtParser {
     let req = -1;
     let cov = -1;
     let mutable = -1;
-    if (this.kw(this.p) === K_REQUIRED && this.modifierFollows(this.p)) {
+    if (this.kw(this.p) === K_REQUIRED && this.isModifierAt(this.p)) {
       req = this.p;
       this.p = dtTok(req, 1);
     }
-    if (this.kw(this.p) === K_COVARIANT && this.modifierFollows(this.p)) {
+    if (this.kw(this.p) === K_COVARIANT && this.isModifierAt(this.p)) {
       cov = this.p;
       this.p = dtTok(cov, 1);
     }
     const mk = this.kw(this.p);
-    if ((mk === K_VAR || mk === K_FINAL || mk === K_CONST) && this.modifierFollows(this.p)) {
+    if ((mk === K_VAR || mk === K_FINAL || mk === K_CONST) && this.isModifierAt(this.p)) {
       mutable = this.p;
       this.p = dtTok(mutable, 1);
       // Before primary constructors (3.13), `var` and `final` were fine on
@@ -2777,6 +3657,22 @@ export class DtParser {
         this.fail("var, final or const on a parameter");
         return -1;
       }
+    }
+    // `required` only on a named parameter; `covariant` not where the member
+    // kind bans it, and in a primary constructor only with `var`
+    // (invalidCovariantModifierInPrimaryConstructor).
+    if (
+      (req >= 0 && kind !== 2) ||
+      (cov >= 0 && (this.covBanned || (this.inPrimary && (mutable < 0 || this.kw(mutable) !== K_VAR))))
+    ) {
+      this.fail("required or covariant parameter");
+      return -1;
+    }
+    // Any other modifier goes through the ModifierContext, which refuses
+    // each one here (out of order, repeated or extraneous).
+    if (this.isModifierAt(this.p)) {
+      this.fail("parameter modifiers");
+      return -1;
     }
     let type = -1;
     let fieldKw = -1;
@@ -2792,6 +3688,10 @@ export class DtParser {
       }
     }
     const fk = this.kw(this.p);
+    if (fk === K_THIS && this.extCtorParams) {
+      this.fail("field formal on an external constructor");
+      return -1;
+    }
     if ((fk === K_THIS || fk === K_SUPER) && this.k(dtTok(this.p, 1)) === T_DOT) {
       fieldKw = this.p;
       period = dtTok(this.p, 1);
@@ -2800,8 +3700,12 @@ export class DtParser {
     let name = -1;
     if (this.isId(this.p) || (fieldKw >= 0 && this.k(this.p) === T_IDENT)) {
       name = this.p;
+      if (fieldKw < 0 && !this.asyncIdOk(name)) {
+        return -1;
+      }
       this.p = dtTok(name, 1);
-    } else if (ctx !== FP_FUNCTION_TYPE || fieldKw >= 0) {
+    } else if (ctx !== FP_FUNCTION_TYPE || fieldKw >= 0 || kind === 2) {
+      // A named parameter of a function type needs a name too.
       this.fail("expected parameter name");
       return -1;
     }
@@ -2818,6 +3722,7 @@ export class DtParser {
       if (this.k(this.p) === T_LT) {
         tps = this.parseTypeParameterList();
       }
+      this.noDefaults = true;
       const params = this.parseFormalParameterList(FP_NORMAL);
       const q = this.optQuestion();
       suffix = this.mk(N_FUNCTION_TYPED_SUFFIX, sb, tps, params, q);
@@ -2825,6 +3730,10 @@ export class DtParser {
     let def = -1;
     const dk = this.k(this.p);
     if ((dk === T_EQ || dk === T_COLON) && kind !== 0) {
+      if (this.defaultsBanned) {
+        this.fail("default value in a function type");
+        return -1;
+      }
       const sep = this.p;
       this.p = dtTok(sep, 1);
       const v = this.parseExpression();
@@ -2843,23 +3752,36 @@ export class DtParser {
   // Function bodies.
 
   /** `typeParameters? (parameters)? body` after a function's name. */
-  parseFunctionExpressionRest(beg: i32, isDeclaration: boolean): i32 {
+  parseFunctionExpressionRest(beg: i32, isDeclaration: boolean, allowEmpty: boolean): i32 {
     const b = this.p;
+    // The caller's noCovParams is for the parameters, not those of a
+    // function type among the type parameters.
+    const noCov = this.noCovParams;
+    this.noCovParams = false;
     let tps = -1;
     if (this.k(this.p) === T_LT) {
       tps = this.parseTypeParameterList();
     }
+    const setter = this.setterParams;
+    this.setterParams = false;
     let params = -1;
     if (this.k(this.p) === T_LPAREN) {
+      this.noCovParams = noCov;
       params = this.parseFormalParameterList(FP_NORMAL);
+      if (setter && !this.oneRequiredParam()) {
+        this.fail("setter parameters");
+        return -1;
+      }
     }
-    const body = this.parseFunctionBody(!isDeclaration, isDeclaration);
+    this.noCovParams = false;
+    const body = this.parseFunctionBody(!isDeclaration, isDeclaration && allowEmpty);
     return this.mk(N_FUNCTION_EXPRESSION, b, tps, params, body);
   }
 
   /**
    * A function body. In an expression (a function literal), `=> e` takes no
-   * `;`. `allowEmpty` allows a bare `;`.
+   * `;`. `allowEmpty` allows a bare `;` (fasta's allowAbstract); a
+   * declaration's `native` body is allowed either way.
    */
   parseFunctionBody(inExpression: boolean, allowEmpty: boolean): i32 {
     const beg = this.p;
@@ -2885,10 +3807,8 @@ export class DtParser {
     const k = this.k(this.p);
     let body = -1;
     if (k === T_ARROW) {
-      if (star >= 0) {
-        this.fail("=> with generator");
-        return -1;
-      }
+      // `async* =>` and `sync* =>` are generatorReturnsValue, which the
+      // parser reports through handleInvalidStatement: no syntax error.
       const arrow = this.p;
       this.p = dtTok(arrow, 1);
       const e = this.parseExpression();
@@ -2898,13 +3818,16 @@ export class DtParser {
       }
       body = this.mk(N_EXPRESSION_FUNCTION_BODY, beg, keyword, star, arrow, e, semi);
     } else if (k === T_LBRACE) {
+      const saveLoop = this.loopState;
+      this.loopState = 0;
       const block = this.parseBlock();
+      this.loopState = saveLoop;
       body = this.mk(N_BLOCK_FUNCTION_BODY, beg, keyword, star, block);
     } else if (k === T_SEMI && allowEmpty && keyword < 0) {
       const s = this.p;
       this.p = dtTok(s, 1);
       body = this.mk(N_EMPTY_FUNCTION_BODY, s, s);
-    } else if (this.kw(this.p) === K_NATIVE && allowEmpty && keyword < 0) {
+    } else if (this.kw(this.p) === K_NATIVE && !inExpression && keyword < 0) {
       const nt = this.p;
       this.p = dtTok(nt, 1);
       let s = -1;
@@ -2982,12 +3905,12 @@ export class DtParser {
         const lp = this.expect(T_LPAREN);
         const c = this.parseExpression();
         const rp = this.expect(T_RPAREN);
-        const body = this.parseStatement();
+        const body = this.parseLoopBody();
         return this.mk(N_WHILE_STATEMENT, p, p, lp, c, rp, body);
       }
       case K_DO: {
         this.p = dtTok(p, 1);
-        const body = this.parseStatement();
+        const body = this.parseLoopBody();
         const wh = this.expectKw(K_WHILE);
         const lp = this.expect(T_LPAREN);
         const c = this.parseExpression();
@@ -3005,8 +3928,21 @@ export class DtParser {
         let label = -1;
         if (this.isId(this.p)) {
           const lt = this.p;
+          if (!this.asyncIdOk(lt)) {
+            return -1;
+          }
           this.p = dtTok(lt, 1);
           label = this.mk(N_LABEL_REFERENCE, lt, lt);
+          // continueOutsideOfLoop
+          if (kw === K_CONTINUE && this.loopState === 0) {
+            this.fail("continue outside a loop");
+            return -1;
+          }
+        } else if (this.loopState === 0 || (kw === K_CONTINUE && this.loopState !== 1)) {
+          // breakOutsideOfLoop, continueOutsideOfLoop,
+          // continueWithoutLabelInCase
+          this.fail("break or continue outside a loop");
+          return -1;
         }
         const semi = this.expect(T_SEMI);
         return this.mk(kw === K_BREAK ? N_BREAK_STATEMENT : N_CONTINUE_STATEMENT, p, p, label, semi);
@@ -3035,6 +3971,9 @@ export class DtParser {
     const labels: i32[] = [];
     while (this.isId(this.p) && this.k(dtTok(this.p, 1)) === T_COLON) {
       const n = this.p;
+      if (!this.asyncIdOk(n)) {
+        return -1;
+      }
       this.p = dtTok(n, 2);
       labels.push(this.mkEnd(N_LABEL, n, dtTok(n, 1), n, dtTok(n, 1)));
     }
@@ -3131,27 +4070,27 @@ export class DtParser {
   parseExpressionStatementOrDeclaration(): i32 {
     const start = this.p;
     const meta = this.parseMetadata();
-    let late = -1;
-    let keyword = -1;
-    const kw = this.kw(this.p);
-    if (kw === K_VAR || kw === K_FINAL || kw === K_CONST) {
-      if (kw !== K_CONST || this.constStartsDeclaration(this.p)) {
-        keyword = this.p;
-        this.p = dtTok(this.p, 1);
-      }
-    } else if (kw === K_LATE && (this.k(dtTok(this.p, 1)) === T_IDENT || this.k(dtTok(this.p, 1)) === T_LPAREN)) {
-      late = this.p;
-      this.p = dtTok(this.p, 1);
-      if (this.kw(this.p) === K_VAR || this.kw(this.p) === K_FINAL) {
-        keyword = this.p;
-        this.p = dtTok(this.p, 1);
+    const m = new DtMods();
+    // `const` starts an expression unless a modifier or a declaration
+    // follows (parseExpressionStatementOrConstDeclaration).
+    const kw0 = this.kw(this.p);
+    if (kw0 !== K_CONST || this.isModifierAt(dtTok(this.p, 1)) || this.constStartsDeclaration(this.p)) {
+      if (!this.localMods(m)) {
+        this.fail("local modifiers");
+        return -1;
       }
     }
+    const late = m.late;
+    const keyword = m.vfc();
     const beforeType = this.p;
-    // A pattern variable declaration.
+    // A pattern variable declaration (never `late`).
     if (keyword >= 0 && this.kw(keyword) !== K_CONST) {
       const e = this.skipOuterPattern(beforeType);
       if (e >= 0 && this.k(dtTok(e, 1)) === T_EQ) {
+        if (late >= 0) {
+          this.fail("late pattern declaration");
+          return -1;
+        }
         const decl = this.parsePatternDeclaration(start, meta, keyword);
         const semi = this.expect(T_SEMI);
         return this.mk(N_PATTERN_VARIABLE_DECLARATION_STATEMENT, start, decl, semi);
@@ -3168,14 +4107,21 @@ export class DtParser {
     }
     const nullable = this.tyNullable;
     const couldBeExpr = this.tyCouldBeExpr;
-    // A local function.
+    // A local function, with no modifiers.
     if (this.looksLikeLocalFunction(afterType)) {
+      if (keyword >= 0 || late >= 0) {
+        this.fail("modifier on a local function");
+        return -1;
+      }
       let ret = -1;
       if (te !== NO) {
         ret = this.parseType();
       }
       const name = this.expectId();
-      const fe = this.parseFunctionExpressionRest(dtTok(name, 1), true);
+      if (!this.asyncIdOk(name)) {
+        return -1;
+      }
+      const fe = this.parseFunctionExpressionRest(dtTok(name, 1), true, true);
       const fd = this.mk(N_FUNCTION_DECLARATION, start, meta, -1, ret, -1, name, fe);
       return this.mk(N_FUNCTION_DECLARATION_STATEMENT, start, fd);
     }
@@ -3212,13 +4158,18 @@ export class DtParser {
         }
       }
     }
-    // A local variable declaration.
+    // A local variable declaration: missingConstFinalVarOrType,
+    // typeAfterVar.
+    if (this.isId(afterType) && ((keyword < 0 && te === NO) || (m.vr >= 0 && te !== NO))) {
+      this.fail("local variable modifiers");
+      return -1;
+    }
     const listBeg = meta !== 0 ? start : late >= 0 ? late : keyword >= 0 ? keyword : beforeType;
     let type = -1;
     if (te !== NO) {
       type = this.parseType();
     }
-    const vars = this.parseVariableDeclarations();
+    const vars = this.parseVariableDeclarations(false);
     const vl = this.mk(N_VARIABLE_DECLARATION_LIST, listBeg, meta, late, keyword, type, vars);
     const semi = this.expect(T_SEMI);
     return this.mk(N_VARIABLE_DECLARATION_STATEMENT, start, vl, semi);
@@ -3396,9 +4347,22 @@ export class DtParser {
     const forTok = this.expectKw(K_FOR);
     const lp = this.expect(T_LPAREN);
     const parts = this.parseForLoopParts(false);
+    if (awaitTok >= 0 && this.isForParts(parts)) {
+      this.fail("await on a normal for");
+      return -1;
+    }
     const rp = this.expect(T_RPAREN);
-    const body = this.parseStatement();
+    const body = this.parseLoopBody();
     return this.mk(N_FOR_STATEMENT, awaitTok >= 0 ? awaitTok : forTok, awaitTok, forTok, lp, parts, rp, body);
+  }
+
+  /** Whether a for loop's parts are a normal for's (invalidAwaitFor). */
+  isForParts(parts: i32): boolean {
+    if (parts < 0) {
+      return false;
+    }
+    const k = this.kindOf(parts);
+    return k === N_FOR_PARTS_WITH_EXPRESSION || k === N_FOR_PARTS_WITH_DECLARATIONS || k === N_FOR_PARTS_WITH_PATTERN;
   }
 
   /** The parts of a for statement or element, after `(`. */
@@ -3408,20 +4372,14 @@ export class DtParser {
       return this.parseForPartsRest(N_FOR_PARTS_WITH_EXPRESSION, -1, start);
     }
     const meta = this.parseMetadata();
-    let late = -1;
-    let keyword = -1;
-    const kw = this.kw(this.p);
-    if (kw === K_VAR || kw === K_FINAL || kw === K_CONST) {
-      keyword = this.p;
-      this.p = dtTok(this.p, 1);
-    } else if (kw === K_LATE) {
-      late = this.p;
-      this.p = dtTok(this.p, 1);
-      if (this.kw(this.p) === K_VAR || this.kw(this.p) === K_FINAL) {
-        keyword = this.p;
-        this.p = dtTok(this.p, 1);
-      }
+    // The modifiers of parseExpressionStatementOrDeclaration; `late` is an
+    // error in a for loop's parts.
+    const m = new DtMods();
+    if (!this.localMods(m) || m.late >= 0) {
+      this.fail("for-part modifiers");
+      return -1;
     }
+    const keyword = m.vfc();
     const beforeType = this.p;
     if (keyword >= 0 && this.kw(keyword) !== K_CONST) {
       const e = this.skipOuterPattern(beforeType);
@@ -3462,6 +4420,9 @@ export class DtParser {
     if (te === NO && plain) {
       // An expression, or an identifier before `in`.
       if (this.isId(this.p) && this.kw(dtTok(this.p, 1)) === K_IN) {
+        if (!this.asyncIdOk(this.p)) {
+          return -1;
+        }
         const id = this.ident();
         const inTok = this.expectKw(K_IN);
         const it = this.parseExpression();
@@ -3474,7 +4435,11 @@ export class DtParser {
       }
       return this.parseForPartsRest(N_FOR_PARTS_WITH_EXPRESSION, init, start);
     }
-    // A declaration.
+    // A declaration: missingConstFinalVarOrType, typeAfterVar.
+    if (this.isId(afterType) && ((keyword < 0 && te === NO) || (m.vr >= 0 && te !== NO))) {
+      this.fail("for-part variable modifiers");
+      return -1;
+    }
     let type = -1;
     if (te !== NO) {
       type = this.parseType();
@@ -3486,9 +4451,9 @@ export class DtParser {
       const it = this.parseExpression();
       return this.mk(N_FOR_EACH_PARTS_WITH_DECLARATION, start, di, inTok, it);
     }
-    const listBeg = meta !== 0 ? start : late >= 0 ? late : keyword >= 0 ? keyword : beforeType;
-    const vars = this.parseVariableDeclarations();
-    const vl = this.mk(N_VARIABLE_DECLARATION_LIST, listBeg, meta, late, keyword, type, vars);
+    const listBeg = meta !== 0 ? start : keyword >= 0 ? keyword : beforeType;
+    const vars = this.parseVariableDeclarations(false);
+    const vl = this.mk(N_VARIABLE_DECLARATION_LIST, listBeg, meta, -1, keyword, type, vars);
     return this.parseForPartsRest(N_FOR_PARTS_WITH_DECLARATIONS, vl, start);
   }
 
@@ -3502,7 +4467,11 @@ export class DtParser {
     const rs = this.expect(T_SEMI);
     const ups: i32[] = [];
     while (!this.failed && this.k(this.p) !== T_RPAREN) {
-      ups.push(this.parseExpression());
+      const u = this.parseExpression();
+      if (this.bareSuper(u)) {
+        return -1;
+      }
+      ups.push(u);
       if (this.optional(T_COMMA) < 0) {
         break;
       }
@@ -3534,11 +4503,17 @@ export class DtParser {
         this.p = dtTok(catchTok, 1);
         lp = this.expect(T_LPAREN);
         const e = this.expectId();
+        if (!this.asyncIdOk(e)) {
+          return -1;
+        }
         ep = this.mk(N_CATCH_CLAUSE_PARAMETER, e, e);
         if (this.k(this.p) === T_COMMA) {
           comma = this.p;
           this.p = dtTok(comma, 1);
           const s = this.expectId();
+          if (!this.asyncIdOk(s)) {
+            return -1;
+          }
           sp = this.mk(N_CATCH_CLAUSE_PARAMETER, s, s);
         }
         rp = this.expect(T_RPAREN);
@@ -3560,23 +4535,51 @@ export class DtParser {
     return this.mk(N_TRY_STATEMENT, tryTok, tryTok, body, this.a.list(catches), fin, finBlock);
   }
 
+  /** A loop's body: inside a loop for `break` and `continue`. */
+  parseLoopBody(): i32 {
+    const save = this.loopState;
+    this.loopState = 1;
+    const body = this.parseStatement();
+    this.loopState = save;
+    return body;
+  }
+
   parseSwitchStatement(): i32 {
+    const saveLoop = this.loopState;
+    if (saveLoop === 0) {
+      this.loopState = 2;
+    }
+    const r = this.parseSwitchStatementIn();
+    this.loopState = saveLoop;
+    return r;
+  }
+
+  parseSwitchStatementIn(): i32 {
     const sw = this.expectKw(K_SWITCH);
     const lp = this.expect(T_LPAREN);
     const e = this.parseExpression();
     const rp = this.expect(T_RPAREN);
     const lb = this.expect(T_LBRACE);
     const members: i32[] = [];
+    // switchHasMultipleDefaults, switchHasCaseAfterDefault
+    let hasDefault = false;
     while (!this.failed && this.k(this.p) !== T_RBRACE) {
       const mb = this.p;
       const labels: i32[] = [];
       while (this.isId(this.p) && this.k(dtTok(this.p, 1)) === T_COLON) {
         const n = this.p;
+        if (!this.asyncIdOk(n)) {
+          return -1;
+        }
         this.p = dtTok(n, 2);
         labels.push(this.mkEnd(N_LABEL, n, dtTok(n, 1), n, dtTok(n, 1)));
       }
       const kw = this.kw(this.p);
       if (kw === K_CASE) {
+        if (hasDefault) {
+          this.fail("case after default");
+          return -1;
+        }
         const ct = this.p;
         this.p = dtTok(ct, 1);
         if (!this.patterns) {
@@ -3592,6 +4595,11 @@ export class DtParser {
         const stmts = this.parseSwitchStatements();
         members.push(this.mk(N_SWITCH_PATTERN_CASE, mb, this.a.list(labels), ct, gp, colon, stmts));
       } else if (kw === K_DEFAULT) {
+        if (hasDefault) {
+          this.fail("two defaults");
+          return -1;
+        }
+        hasDefault = true;
         const dt = this.p;
         this.p = dtTok(dt, 1);
         const colon = this.expect(T_COLON);
@@ -3709,6 +4717,9 @@ export class DtParser {
       this.p = dtTok(beg, 1);
     }
     const dot = this.expect(T_DOT);
+    if (!this.asyncIdOk(this.p)) {
+      return -1;
+    }
     const name = this.identAny();
     let targs = -1;
     if (this.k(this.p) === T_LT) {
@@ -3940,6 +4951,14 @@ export class DtParser {
 
   /** After `.` or `?.` at `op`: a property access or method call on `left`. */
   dotSelector(left: i32, op: i32): i32 {
+    // superNullAware
+    if (this.k(op) === T_QDOT && left >= 0 && this.kindOf(left) === N_SUPER_EXPRESSION) {
+      this.fail("super?.");
+      return -1;
+    }
+    if (!this.asyncIdOk(this.p)) {
+      return -1;
+    }
     const name = this.identAny();
     let targs = -1;
     if (this.k(this.p) === T_LT) {
@@ -4042,6 +5061,9 @@ export class DtParser {
       sec = this.typeArgApplication(sec);
       sec = this.argumentOrIndexStar(sec, false);
     } else {
+      if (!this.asyncIdOk(this.p)) {
+        return -1;
+      }
       const name = this.identAny();
       let targs = -1;
       if (this.k(this.p) === T_LT) {
@@ -4196,6 +5218,9 @@ export class DtParser {
     if (this.k(this.p) === T_DOT) {
       cp = this.p;
       this.p = dtTok(cp, 1);
+      if (!this.asyncIdOk(this.p)) {
+        return -1;
+      }
       cname = this.identAny();
     }
     return this.mk(N_CONSTRUCTOR_NAME, beg, nt, cp, cname);
@@ -4273,6 +5298,9 @@ export class DtParser {
 
   /** An identifier, its type arguments when a call follows, and the call. */
   parseSend(): i32 {
+    if (!this.asyncIdOk(this.p)) {
+      return -1;
+    }
     const id = this.ident();
     let targs = -1;
     if (this.k(this.p) === T_LT) {
@@ -4340,11 +5368,18 @@ export class DtParser {
     while (!this.failed && this.k(this.p) !== T_RPAREN) {
       if (this.k(this.p) === T_IDENT && this.k(dtTok(this.p, 1)) === T_COLON) {
         const name = this.p;
+        if (!this.asyncIdOk(name)) {
+          return -1;
+        }
         this.p = dtTok(name, 2);
         const e = this.parseExpression();
         xs.push(this.mk(N_NAMED_ARGUMENT, name, name, dtTok(name, 1), e));
       } else {
-        xs.push(this.parseExpression());
+        const e = this.parseExpression();
+        if (this.bareSuper(e)) {
+          return -1;
+        }
+        xs.push(e);
       }
       if (this.optional(T_COMMA) < 0) {
         break;
@@ -4524,6 +5559,10 @@ export class DtParser {
       const forTok = this.expectKw(K_FOR);
       const lp = this.expect(T_LPAREN);
       const parts = this.parseForLoopParts(true);
+      if (aw >= 0 && this.isForParts(parts)) {
+        this.fail("await on a normal for");
+        return -1;
+      }
       const rp = this.expect(T_RPAREN);
       const body = this.parseElement(inBraces);
       return this.mk(N_FOR_ELEMENT, p, aw, forTok, lp, parts, rp, body);
@@ -4605,6 +5644,14 @@ export class DtParser {
         if (this.kw(id) === K_THIS) {
           e = this.mkEnd(N_THIS_EXPRESSION, id, id, id);
         } else {
+          // expectedIdentifierButGotKeyword: `$` before a reserved word.
+          if (!this.isId(id)) {
+            this.fail("reserved word after $");
+            return -1;
+          }
+          if (!this.asyncIdOk(id)) {
+            return -1;
+          }
           e = this.mkEnd(N_SIMPLE_IDENTIFIER, id, id, id);
         }
         els.push(this.mk(N_INTERPOLATION_EXPRESSION, d, d, e, -1));
@@ -4620,17 +5667,22 @@ export class DtParser {
   parseSymbol(): i32 {
     const hash = this.expect(T_HASH);
     const comps: i32[] = [];
+    // fasta's parseLiteralSymbol: a user-definable operator, `void`, or
+    // identifiers (no reserved word) separated by `.`.
     const k = this.k(this.p);
-    if (k === T_IDENT) {
+    if (this.isId(this.p)) {
       comps.push(this.p);
       this.p = dtTok(this.p, 1);
-      while (this.k(this.p) === T_DOT && this.k(dtTok(this.p, 1)) === T_IDENT) {
+      while (this.k(this.p) === T_DOT) {
         this.p = dtTok(this.p, 1);
+        if (!this.isId(this.p)) {
+          this.fail("bad symbol");
+          return -1;
+        }
         comps.push(this.p);
         this.p = dtTok(this.p, 1);
       }
-    } else if (k !== T_EOF && k !== T_LPAREN && k !== T_RPAREN && k !== T_SEMI && k !== T_COMMA) {
-      // An operator.
+    } else if (this.kw(this.p) === K_VOID || k === T_LT || this.isOperatorName(this.p)) {
       comps.push(this.p);
       this.p = dtTok(this.p, 1);
     } else {
@@ -4672,6 +5724,9 @@ export class DtParser {
   parsePattern(ctx: i32, prec: i32): i32 {
     const beg = this.p;
     let left = this.parsePrimaryPattern(ctx);
+    // fasta's isLastPatternAllowedInsideUnaryPattern: a cast, null-check or
+    // null-assert pattern takes only a primary pattern that is not relational.
+    let unaryOk = left >= 0 && this.kindOf(left) !== N_RELATIONAL_PATTERN;
     while (!this.failed) {
       const p = this.p;
       const k = this.k(p);
@@ -4690,6 +5745,11 @@ export class DtParser {
       if (level < prec) {
         return left;
       }
+      if (!unaryOk && (k === T_BANG || k === T_QUESTION || (k === T_IDENT && this.kwRaw(p) === K_AS))) {
+        this.fail("invalid inside a unary pattern");
+        return -1;
+      }
+      unaryOk = false;
       if (k === T_IDENT && this.kwRaw(p) === K_AS) {
         this.p = dtTok(p, 1);
         const type = this.parseTypeAfterIsOrAs();
@@ -4835,6 +5895,20 @@ export class DtParser {
     }
     const name = this.expectId();
     const bare = keyword < 0 && type < 0;
+    // variablePatternKeywordInDeclarationContext, typeAfterVar,
+    // patternAssignmentDeclaresVariable
+    if (ctx === PC_DECLARATION && keyword >= 0) {
+      this.fail("var or final on a variable pattern in a declaration");
+      return -1;
+    }
+    if (ctx === PC_MATCHING && type >= 0 && keyword >= 0 && this.kw(keyword) === K_VAR) {
+      this.fail("type after var");
+      return -1;
+    }
+    if (ctx === PC_ASSIGNMENT && !bare) {
+      this.fail("pattern assignment declares a variable");
+      return -1;
+    }
     if (this.is(name, "_")) {
       return this.mk(N_WILDCARD_PATTERN, beg, keyword, type, name);
     }

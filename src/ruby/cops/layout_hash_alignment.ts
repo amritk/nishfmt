@@ -7,15 +7,19 @@
 
 import { rbAtOff } from "../help";
 import { add32, atI32, sub32 } from "../../core/arr";
-import { F_OPERATOR, NT_HASH, NT_KWSPLAT, NT_PAIR } from "../ast";
+import { F_OPERATOR, NT_FORWARDED_KWRESTARG, NT_HASH, NT_KWSPLAT, NT_PAIR } from "../ast";
 import { RbCop } from "../cop";
 import { rnE, rnPairs, rnS } from "../node";
 import { RbRewriter } from "../rewriter";
 import { RbSource } from "../source";
 import { lalBeginsItsLine, lalFirstLine, lalLastLine, lalSingleLine, lalSpaces } from "./layout_align_help";
 
+/** kwsplat_type?: KeywordSplatNode answers true for a forwarded `**` too. */
+const rbHashAlSplat = (src: RbSource, n: i32): boolean =>
+  src.a.type(n) === NT_KWSPLAT || src.a.type(n) === NT_FORWARDED_KWRESTARG;
+
 /** HashElementNode: a pair's or kwsplat's key (a kwsplat is its own key). */
-const rbHashAlKey = (src: RbSource, n: i32): i32 => (src.a.type(n) === NT_KWSPLAT ? n : src.a.kid(n, 0));
+const rbHashAlKey = (src: RbSource, n: i32): i32 => (rbHashAlSplat(src, n) ? n : src.a.kid(n, 0));
 
 /** HashElementNode#same_line?. */
 const rbHashAlSameLine = (src: RbSource, x: i32, y: i32): boolean =>
@@ -123,7 +127,7 @@ export class CopLayoutHashAlignment {
     for (let i = 0; i < a.nKid(node); i++) {
       const cur = a.kid(node, i);
       const t = a.type(cur);
-      if (t === NT_KWSPLAT) {
+      if (rbHashAlSplat(src, cur)) {
         if (!lalBeginsItsLine(src, a.exS(cur))) {
           continue;
         }

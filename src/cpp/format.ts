@@ -15,7 +15,7 @@ import { Indenter } from "./indenter";
 import { hasBom, lex, widthOf } from "./lexer";
 import { Out } from "../core/out";
 import { utf8Width } from "../core/uwidth";
-import { Parser, isOperatorAfterVar, isQtWord } from "./parser";
+import { Parser, isForEachMacro, isOperatorAfterVar, isQtWord } from "./parser";
 import {
   BK_BLOCK,
   K_COMMENT,
@@ -56,6 +56,8 @@ import {
   P_COMMA,
   KW_WHILE,
   P_RPAREN,
+  P_RSQUARE,
+  KW_ATTRIBUTE,
   P_HASH,
   PP_IF,
   PP_ELIF,
@@ -449,12 +451,14 @@ export class Formatter {
   fileStem: string = "";
   isMainFile: boolean = false;
   cpMax: i32 = 0; // commentPenalty's widest piece
+  cpEnd: i32 = 0; // commentPenalty's column after its last line
   // commentPenalty's memory, per token: valid while cpcGen holds cpGen.
   cpGen: i32 = 1;
   cpcGen: i32[];
   cpcCol: i32[];
   cpcLine: i32[];
   cpcMax: i32[];
+  cpcEnd: i32[];
   cpcVal: i64[];
   // sortIncludesText's current block: line and header name ranges, categories.
   incA: i32[];
@@ -478,6 +482,7 @@ export class Formatter {
     this.cpcCol = new Array<i32>(0);
     this.cpcLine = new Array<i32>(0);
     this.cpcMax = new Array<i32>(0);
+    this.cpcEnd = new Array<i32>(0);
     this.cpcVal = new Array<i64>(0);
     this.bcShift = new Out(256);
     this.incA = new Array<i32>(0);
@@ -1168,28 +1173,153 @@ export class Formatter {
     return name.length === 0 ? "// namespace" : `// namespace ${name}`;
   }
 
-  /** The name a namespace opened on line `o` goes by (empty for an anonymous one). */
+  /**
+   * The name a namespace opened on line `o` goes by (empty for an anonymous
+   * one): clang-format's computeName, which skips attributes and, without a
+   * `::`, takes the last word for the name and what comes before for a prefix.
+   */
   namespaceName(o: i32): string {
     const d = this.d;
-    const parts: string[] = [];
+    // The non-comment tokens after `namespace`: clang-format's getNextNonComment.
+    const ts: i32[] = [];
     let seen = false;
     for (let t = fwAt(d.lFirst, o); t >= 0; t = fwAt(d.nxt, t)) {
       const k = fwAt(d.kind, t);
-      if (k === KW_NAMESPACE) {
-        seen = true;
-        continue;
-      }
       if (!seen) {
+        seen = k === KW_NAMESPACE;
         continue;
-      }
-      if (k === P_LBRACE) {
-        break;
       }
       if (k !== K_COMMENT) {
-        parts.push(d.text(t));
+        ts.push(t);
       }
     }
-    return parts.join("");
+    const n = toI32(ts.length);
+    let i = this.nsSkipAttribute(ts, 0);
+    let firstName = "";
+    let first = -1;
+    while (
+      i >= 0 &&
+      i < n &&
+      !this.nsIs(ts, i, P_LBRACE) &&
+      !this.nsIs(ts, i, P_COLONCOLON) &&
+      !this.nsIs(ts, i, P_LPAREN)
+    ) {
+      if (first >= 0) {
+        firstName = firstName + d.text(fwAt(ts, first));
+      }
+      first = i;
+      i = add32(i, 1);
+    }
+    if (first >= 0) {
+      i = first;
+    }
+    i = this.nsSkipAttribute(ts, i);
+    first = -1;
+    let name = "";
+    let prevColons = false;
+    let hasColons = false;
+    let prevInline = false;
+    let finished = false;
+    while (i >= 0 && i < n && !this.nsIs(ts, i, P_LBRACE)) {
+      if (first >= 0) {
+        if (!prevInline && hasColons && !prevColons) {
+          if (this.nsIs(ts, first, P_LPAREN)) {
+            // (Everything from `(` to its `)` joins the name.)
+            let nest = 0;
+            let j = first;
+            while (j >= 0 && j < n) {
+              if (this.nsIs(ts, j, P_LPAREN)) {
+                nest = add32(nest, 1);
+              } else if (this.nsIs(ts, j, P_RPAREN)) {
+                nest = sub32(nest, 1);
+              }
+              name = name + d.text(fwAt(ts, j));
+              j = add32(j, 1);
+              if (nest <= 0) {
+                break;
+              }
+            }
+            first = j;
+            i = j;
+            continue;
+          }
+          if (!this.nsIs(ts, first, P_COLONCOLON)) {
+            finished = true;
+            break;
+          }
+        }
+        name = name + d.text(fwAt(ts, first));
+        prevColons = this.nsIs(ts, first, P_COLONCOLON);
+        hasColons = hasColons || prevColons;
+        if (this.nsIs(ts, first, KW_INLINE)) {
+          name = name + " ";
+          prevInline = true;
+        }
+      }
+      first = i;
+      i = add32(i, 1);
+      const afterAttr = this.nsSkipAttribute(ts, i);
+      if (afterAttr !== i) {
+        first = afterAttr;
+        i = afterAttr;
+      }
+    }
+    if (!finished && first >= 0 && first < n && !this.nsIs(ts, first, P_LBRACE)) {
+      name = name + d.text(fwAt(ts, first));
+    }
+    if (firstName.length === 0 || hasColons) {
+      return name;
+    }
+    return name.length === 0 ? firstName : `${firstName} ${name}`;
+  }
+
+  /** Whether entry `i` of `ts` is a token of kind `k`. */
+  nsIs(ts: i32[], i: i32, k: i32): boolean {
+    return i >= 0 && i < ts.length && fwAt(this.d.kind, fwAt(ts, i)) === k;
+  }
+
+  /**
+   * clang-format's skipAttribute over entries of `ts` from `i`: past
+   * `__attribute__(...)`, `__declspec(...)`, `__capability` (LLVM's attribute
+   * macro) or a `[...]`; -1 past the end.
+   */
+  nsSkipAttribute(ts: i32[], i: i32): i32 {
+    const d = this.d;
+    const n = toI32(ts.length);
+    if (i < 0 || i >= n) {
+      return -1;
+    }
+    const t = fwAt(ts, i);
+    const k = fwAt(d.kind, t);
+    let open = 0;
+    let close = 0;
+    let j = i;
+    if (k === KW_ATTRIBUTE || (k === K_IDENT && (d.text(t) === "__declspec" || d.text(t) === "__capability"))) {
+      j = add32(i, 1);
+      open = P_LPAREN;
+      close = P_RPAREN;
+    } else if (k === P_LSQUARE) {
+      open = P_LSQUARE;
+      close = P_RSQUARE;
+    } else {
+      return i;
+    }
+    if (!this.nsIs(ts, j, open)) {
+      return j < n ? j : -1;
+    }
+    let nest = 0;
+    while (j < n) {
+      if (this.nsIs(ts, j, open)) {
+        nest = add32(nest, 1);
+      } else if (this.nsIs(ts, j, close)) {
+        nest = sub32(nest, 1);
+      }
+      j = add32(j, 1);
+      if (nest <= 0) {
+        break;
+      }
+    }
+    return j < n ? j : -1;
   }
 
   /** Whether comment `c` after a namespace's `}` names namespace `name` (clang-format's pattern). */
@@ -1751,6 +1881,31 @@ export class Formatter {
     return false;
   }
 
+  /**
+   * Whether clang-format keeps the empty block of a control statement split,
+   * for its line's first token `f` and first token past comments `fnc`.
+   */
+  splitsEmptyBlock(f: i32, fnc: i32): boolean {
+    const d = this.d;
+    const k = fwAt(d.kind, fnc);
+    if (k === KW_IF || k === KW_WHILE || k === KW_FOR || isForEachMacro(d, fnc)) {
+      return true;
+    }
+    const fk = fwAt(d.kind, f);
+    return (
+      fk === KW_IF ||
+      fk === KW_ELSE ||
+      fk === KW_WHILE ||
+      fk === KW_DO ||
+      fk === KW_FOR ||
+      isForEachMacro(d, f) ||
+      fk === KW_TRY ||
+      fk === KW_CATCH ||
+      fk === P_RBRACE ||
+      (fk === K_IDENT && (d.is(f, "__try") || d.is(f, "__finally") || d.is(f, "__except")))
+    );
+  }
+
   /** Joins `{` lines with their body and `}` where the result fits. */
   joinShortBlocks(head: i32, base: i32): void {
     const d = this.d;
@@ -1786,7 +1941,31 @@ export class Formatter {
           (fwAt(d.kind, lineStart) === KW_INLINE &&
             fwAt(d.nxt, lineStart) >= 0 &&
             fwAt(d.kind, fwAt(d.nxt, lineStart)) === KW_NAMESPACE);
-        const isControl = tt === TT_CONTROL_STATEMENT_LBRACE || tt === TT_ELSE_LBRACE;
+        // (The first token past leading comments: clang-format's FirstNonComment.)
+        let fnc = lineStart;
+        while (fnc !== last && fwAt(d.kind, fnc) === K_COMMENT) {
+          fnc = fwAt(d.nxt, fnc);
+        }
+        // A control statement's empty `{}` stays split where clang-format's
+        // tryFitMultipleLinesInOne sees one: by the first token past
+        // comments (if, while, for, a foreach macro) or, in
+        // tryMergeSimpleBlock's IsCtrlStmt, by the line's first token. Not
+        // `switch`, nor a statement after an attribute: `[[x]] for (;;) {}`.
+        // (Both by clang-format's own line, which an earlier join here may
+        // have put after another: `void f() try { x(); } catch (...) {`.)
+        let own = last;
+        while (own >= 0 && own !== lineStart && fwAt(this.ann.joined, own) === 0) {
+          own = fwAt(d.prv, own);
+        }
+        if (own < 0) {
+          own = lineStart;
+        }
+        let ownNc = own;
+        while (ownNc !== last && fwAt(d.kind, ownNc) === K_COMMENT) {
+          ownNc = fwAt(d.nxt, ownNc);
+        }
+        const ctrlSplit = this.splitsEmptyBlock(own, ownNc);
+        const isControl = (tt === TT_CONTROL_STATEMENT_LBRACE || tt === TT_ELSE_LBRACE) && ctrlSplit;
         const af = fwAt(d.lFirst, a);
         const emptyBody = fwAt(d.kind, af) === P_RBRACE && fwAt(d.lOpen, a) === l;
         const lineIsBlockOnly = lineStart === last;
@@ -1813,9 +1992,9 @@ export class Formatter {
           while (after >= 0 && fwAt(d.kind, after) === K_COMMENT) {
             after = fwAt(d.nxt, after);
           }
-          // `};` may carry a trailing comment.
+          // `};` may carry a trailing comment, and the lines continuing its section.
           let afterSemi = after >= 0 ? fwAt(d.nxt, after) : -1;
-          while (afterSemi >= 0 && fwAt(d.kind, afterSemi) === K_COMMENT && fwAt(d.nl, afterSemi) === 0) {
+          while (afterSemi >= 0 && fwAt(d.kind, afterSemi) === K_COMMENT) {
             afterSemi = fwAt(d.nxt, afterSemi);
           }
           if (after < 0 || (fwAt(d.kind, after) === P_SEMI && afterSemi < 0)) {
@@ -1825,11 +2004,6 @@ export class Formatter {
         }
         // clang-format's tryMergeSimpleBlock splits any block on a line that
         // starts with a control keyword, `try`, `catch` or `}`.
-        // (The first token past leading comments: clang-format's FirstNonComment.)
-        let fnc = lineStart;
-        while (fnc !== last && fwAt(d.kind, fnc) === K_COMMENT) {
-          fnc = fwAt(d.nxt, fnc);
-        }
         const fk0 = fwAt(d.kind, fnc);
         const ctrlFirst =
           fk0 === KW_IF ||
@@ -1864,7 +2038,7 @@ export class Formatter {
           fk === KW_CASE ||
           fk === KW_DEFAULT ||
           fk === KW_EXTERN;
-        const blockLike = tt === TT_UNKNOWN || (tt === TT_CONTROL_STATEMENT_LBRACE && fk === KW_SWITCH);
+        const blockLike = tt === TT_UNKNOWN || (tt === TT_CONTROL_STATEMENT_LBRACE && !ctrlSplit);
         // (Never a line starting with an Objective-C `@`, `-` or `+`.)
         const objcFirst =
           fwAt(d.kind, lineStart) === P_AT || fwAt(d.kind, lineStart) === P_MINUS || fwAt(d.kind, lineStart) === P_PLUS;
@@ -7481,6 +7655,7 @@ export class Formatter {
       this.cpcCol = newI32s(n);
       this.cpcLine = newI32s(n);
       this.cpcMax = newI32s(n);
+      this.cpcEnd = newI32s(n);
       this.cpcVal = newI64s(n);
       // (What was remembered went with the old array.)
       this.cpGen = add32(this.cpGen, 1);
@@ -7490,13 +7665,23 @@ export class Formatter {
     const ccol = this.cpcCol;
     const cline = this.cpcLine;
     const cmax = this.cpcMax;
+    const cend = this.cpcEnd;
     const cval = this.cpcVal;
-    if (t < 0 || t >= gen.length || t >= ccol.length || t >= cline.length || t >= cmax.length || t >= cval.length) {
+    if (
+      t < 0 ||
+      t >= gen.length ||
+      t >= ccol.length ||
+      t >= cline.length ||
+      t >= cmax.length ||
+      t >= cend.length ||
+      t >= cval.length
+    ) {
       fault();
       return 0;
     }
     if (gen[t] === this.cpGen && ccol[t] === col && cline[t] === ln) {
       this.cpMax = cmax[t];
+      this.cpEnd = cend[t];
       return cval[t];
     }
     const v = this.commentPenaltyAt(t, col);
@@ -7504,6 +7689,7 @@ export class Formatter {
     cppfSet(this.cpcCol, t, col);
     cppfSet(this.cpcLine, t, ln);
     cppfSet(this.cpcMax, t, this.cpMax);
+    cppfSet(this.cpcEnd, t, this.cpEnd);
     const vals = this.cpcVal;
     if (t >= vals.length) {
       fault();
@@ -7517,7 +7703,8 @@ export class Formatter {
     const d = this.d;
     const lim = d.opts.columnLimit;
     if (!d.opts.reflowComments || this.isPragma(t) || this.switchesFormatting(t) || fwAt0(d.multi, t) === 1) {
-      return excessPenalty(sub32(add32(col, fwAt0(d.width, t)), lim));
+      this.cpEnd = add32(col, fwAt0(d.width, t));
+      return excessPenalty(sub32(this.cpEnd, lim));
     }
     const a0 = fwAt0(d.start, t);
     const e0 = fwAt0(d.end, t);
@@ -7614,7 +7801,8 @@ export class Formatter {
       // before it: clang-format takes that break's penalty back.
       pen = cppfAddPen(pen, -300);
     }
-    return cppfAddPen(pen, excessPenalty(sub32(add32(csc, rem), lim)));
+    this.cpEnd = add32(csc, rem);
+    return cppfAddPen(pen, excessPenalty(sub32(this.cpEnd, lim)));
   }
 
   /** Whether commentPenalty prices line comment `t` with the rest of its section. */
@@ -7806,7 +7994,8 @@ export class Formatter {
       }
       cur = nx;
     }
-    return cppfAddPen(pen, excessPenalty(sub32(add32(csc, rem), lim)));
+    this.cpEnd = add32(csc, rem);
+    return cppfAddPen(pen, excessPenalty(sub32(this.cpEnd, lim)));
   }
 
   /**

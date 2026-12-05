@@ -9,6 +9,7 @@ import { GEngine } from "../gdoc/engine";
 import { JlEngine } from "./layout/engine";
 import { GInput } from "../gdoc/input";
 import { JTree } from "./ast";
+import { jxLexOk } from "./lexcheck";
 import { lexJava } from "./lexer";
 import { JParser } from "./parser";
 import { JVisitor } from "./visitor";
@@ -60,11 +61,25 @@ export const formatJava = (e: JavaEngine, path: string, src0: u8[], n0: i32, out
     out.n = 0;
     return true;
   }
+  // google-java-format reads the file as UTF-8 and writes U+FFFD for bytes
+  // that are not, which would change the program (tools/java/NOTES.md).
+  if (!jIsUtf8(src, n)) {
+    if (e.debug) {
+      console.error(`${path}: not UTF-8`);
+    }
+    return false;
+  }
   // Cleanups.apply: the passes Cleanups.enabledPasses turns on for the CLI,
   // in its order, each on the text the one before left.
   if (!lexJava(e.inp, src, n)) {
     if (e.debug) {
       console.error(`${path}: lex error`);
+    }
+    return false;
+  }
+  if (!jxLexOk(e.inp, src, n)) {
+    if (e.debug) {
+      console.error(`${path}: javac rejects a literal or a comment`);
     }
     return false;
   }
@@ -74,7 +89,14 @@ export const formatJava = (e: JavaEngine, path: string, src0: u8[], n0: i32, out
   // Whether a pass after the last parse changed the text.
   let changed = false;
   // REMOVE_UNUSED_IMPORTS.
-  if (e.imports.removeUnused(e.inp, e.tree, e.root, e.buf1)) {
+  const removed = e.imports.removeUnused(e.inp, e.tree, e.root, e.buf1);
+  if (removed < 0) {
+    if (e.debug) {
+      console.error(`${path}: cannot tell what a doc comment references`);
+    }
+    return false;
+  }
+  if (removed > 0) {
     src = sliceU8s(e.buf1.buf, 0, e.buf1.n);
     n = e.buf1.n;
     if (!lexJava(e.inp, src, n) || !parseJava(e, path)) {
@@ -227,6 +249,60 @@ const parseJava = (e: JavaEngine, path: string): boolean => {
       }
     }
     return false;
+  }
+  return true;
+};
+
+/**
+ * Whether bytes [0, n) of `src` are UTF-8 as Java's decoder takes it: no
+ * stray continuation byte, no overlong form, no surrogate, nothing past
+ * U+10FFFF, no sequence cut short.
+ */
+const jIsUtf8 = (src: u8[], n: i32): boolean => {
+  let i = 0;
+  while (i < n && i >= 0 && i < src.length) {
+    const b = toI32(src[i]);
+    if (b < 128) {
+      i++;
+      continue;
+    }
+    let len = 0;
+    let lo = 128;
+    let hi = 191;
+    if (b >= 194 && b <= 223) {
+      len = 2;
+    } else if (b >= 224 && b <= 239) {
+      len = 3;
+      if (b === 224) {
+        lo = 160;
+      } else if (b === 237) {
+        hi = 159;
+      }
+    } else if (b >= 240 && b <= 244) {
+      len = 4;
+      if (b === 240) {
+        lo = 144;
+      } else if (b === 244) {
+        hi = 143;
+      }
+    } else {
+      return false;
+    }
+    // (No file comes near 2 GB; under it, i plus a sequence's length fits.)
+    if (len > n - i || i > 2147483600) {
+      return false;
+    }
+    for (let k = 1; k < len; k++) {
+      const j = i + k;
+      if (j < 0 || j >= src.length) {
+        return false;
+      }
+      const c = toI32(src[j]);
+      if (c < (k === 1 ? lo : 128) || c > (k === 1 ? hi : 191)) {
+        return false;
+      }
+    }
+    i = i + len;
   }
   return true;
 };

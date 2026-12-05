@@ -115,6 +115,70 @@ Guards, all skipped by the base and current binaries:
 - `skip_block_comment_combining_space` (`/*! ` U+0301, whose second Character is not a
   space): fails with `swUniCheckPrefix(s, 2)` in the `/*` loop.
 
+## Nesting deeper than the compiler allows
+
+The Swift parser refuses a file nested more than 256 structures deep ("structure nesting
+level exceeded maximum of 256", as swiftlang/swift's `test/Parse/structure_overflow*.swift`
+check). SwiftFormat has no limit of its own, but its tokenizer and many rules scan back to
+the last operator or through the open scopes from each token, so on that test's 52,000
+nested `(_: ` it times out (30 s), and this port spent about 16 CPU-minutes on it. The
+tokenizer now ends a file with an error token, so the file is skipped, once more than 256
+brackets (`(`, `[`, `{`) are open on its scope stack (`swLxTooDeep`); the compiler's count
+includes declarations and statements too, so no file the compiler accepts is skipped. Up
+to that depth SwiftFormat and this port agree (it removes redundant parentheses at any
+depth); past it the port skips files SwiftFormat formats, all of them rejected by the compiler.
+
+- `skip_nesting_over_256` (257 nested parentheses): fails on the base binary, which formats it.
+- Guard `nesting_256` (256 nested parentheses, SwiftFormat 0.64.7's output): passes on the
+  base binary and this one; fails with the limit lowered to 255 (both `256`s in the tokenizer).
+
+## Byte order mark
+
+SwiftFormat reads a file into a String, which drops a leading UTF-8 byte order mark, and
+writes the file back only when its output differs from that text. So a file it leaves
+unchanged keeps its mark, and a file it changes loses it. `formatSwift` formats the text after
+the mark and answers the original bytes when nothing changed. (Through stdin SwiftFormat keeps
+the mark and tokenizes it as an identifier character; nishfmt follows file mode.)
+
+- `bom_changed` (a mark and a line SwiftFormat changes; the expected output has no mark):
+  fails on the base binary, which skips the file.
+- `bom_unchanged` (a mark and a formatted file): fails on the base binary, which formats the
+  mark as an identifier and inserts a space before the comment.
+
+## `$` as a parameter name
+
+`Token.unescaped()` drops a leading `$`, so a parameter named `$` has the label `""`, which
+is not nil. The port used `""` for nil (`_`) as well, so unusedArguments skipped `func f($:
+Int)` (SwiftFormat writes `$ _:`) and `init(x $: Int)` (`x _:`), and took `$ _:` for `_ _:`
+and deleted the `_`, changing the code. `SwFuncArg.hasExternalLabel` / `hasInternalLabel`
+now carry nil. Case `unused_dollar_argument` (from swiftlang/swift's
+`test/Parse/dollar_identifier.swift`) fails on the base binary.
+
+## Where SwiftFormat traps
+
+A range whose lower bound passes its upper bound traps in Swift ("Illegal instruction"), and
+SwiftFormat writes nothing. Where a ported decision forms such a range, the port calls
+`fatalError`, so the file is skipped. Found on swiftlang/swift's `test/Parse` and
+`validation-test/compiler_crashers_fixed` files:
+
+- wrapArguments' `-- wrapconditions` loop changes nothing with the default options, but its guard
+  calls conditionsAreWrapped, which traps when nothing stands between `if` / `while` and `{`,
+  or between `guard` and `else` (`swWrapConditionsGuard`). Skip cases
+  `skip_if_without_condition`, `skip_guard_without_condition` and
+  `skip_while_without_condition` fail on the base binary, which formats them.
+- parseConditionalStatement traps on an empty condition (`a, , b`). repeatedGuard and nestedIf
+  call it (`skip_guard_empty_condition`, `skip_nested_if_empty_condition`, both failing on the
+  base binary). nestedIf parsed only the first condition before; it now calls the full parser in
+  SwiftFormat's order, so a later `let` that does not parse leaves the ifs nested
+  (`nested_if_later_binding`, which fails on the base binary because it merged them).
+
+Guards, both passing on the base binary:
+
+- `conditions_after_keyword` (a condition after a linebreak or comment, `repeat {} while w`):
+  fails when swWrapConditionsGuard skips every keyword with an end (`last < endIndex`).
+- `repeated_guard_trailing_comma` (`guard a, else`, one-token conditions; SwiftFormat writes
+  `guard a,, b`): fails with `ce <= cs` in swParseConditionalStatement.
+
 ## Known differences
 
 - Other ASCII `hasPrefix`/`hasSuffix` checks are byte-wise; SwiftFormat's are Character-wise,

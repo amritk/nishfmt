@@ -20,6 +20,17 @@ against clang-format's behaviour and source.
   A `#` after code on the line is not a directive to either, and is
   formatted; `tests/cases/hash_after_code_and_comment.cpp` guards that, and
   fails on a lexer that skips every `#` not first on its line.
+- whole files with a comment, outside a directive and outside any
+  parentheses or brackets, that only line splices part from the code before
+  it (`int x = 1; \`, newline, `// b`): clang-format's `isOnNewLine` counts
+  unescaped newlines only, so it joins the comment to the line before as its
+  trailing comment, which nishfmt's parser does not model
+  (`tests/cases/cpp/skip_comment_after_escaped_newline.cpp`). Inside a
+  directive or inside parentheses or brackets the two agree, and two guards
+  hold that, each failing on a one-line mutation that was run:
+  `comment_after_escaped_newline_in_directive.cpp` (the `!inPP` test
+  dropped) and `comment_after_escaped_newline_in_parens.cpp` (the depth test
+  dropped).
 - whole files whose output still changes when formatted again after eight
   runs ("does not settle"): no output passes a clang-format check.
 - whole files on which a run would change the code, not only its layout
@@ -36,8 +47,41 @@ against clang-format's behaviour and source.
   `samecode_include_repeated.cpp` (includes counted as a multiset),
   `samecode_using_sorted.cpp` (no using-declaration taken out of the order)
   and `samecode_string_split.cpp` (adjacent string literals not joined).
+  Two marks go into the comparison that nishfmt's own tokens cannot show.
+  A token that only a line splice parts from the one before it, which
+  clang reads as one token with it (`0xffff\`, newline, `eeee_r`), is
+  marked, so a run that moves the two apart is caught
+  (`tests/cases/cpp/fault_splice_in_*`); one left as written, in an `#if 0`
+  branch, keeps its mark (`splice_in_token_if_zero.cpp`, a guard: it passes
+  on main 59bff4e and fails on an intermediate head that skipped every file
+  with such a token). And since the lexer splits `>>` and `<<`, a `>` or `<`
+  written right after another where whitespace stood between them, `> >`
+  closing up to `>>`, is a fault unless both are template closers
+  (`fault_greater_pair_glued.cpp`).
 - Objective-C beyond declarations: a header with literals, `@implementation`
   or method bodies is left untouched.
+- whole files that import a header unit (`import <vector>;`), whose tokens
+  clang-format keeps as an implicit string
+  (`tests/cases/cpp/skip_import_header_unit.cpp`).
+
+A C++20 module or import declaration is one line that never breaks, its
+partition colons unspaced, as clang-format's parseModuleDecl and
+parseImportDecl read it, where it reaches its `;` before a directive or the
+end of the file. Past either, clang-format's line runs on, and a line it
+finds no layout for is left as written; that is not ported, and such a
+declaration is read as any other statement, as before.
+`tests/cases/module_declaration_past_directive.cpp` guards that: it passes
+on main 59bff4e too, and fails on an intermediate head (ef1d8f6) that took
+every such declaration for a module line.
+
+An empty control-statement block closes up unless clang-format keeps it
+split: by the first token past comments of its own line (if, while, for, a
+foreach macro), or by that line's first token (tryMergeSimpleBlock's
+IsCtrlStmt). Its own line, not the line an earlier join made of it:
+`tests/cases/function_try_block_catch_body_split.cpp` guards a function try
+block's `catch`, which starts clang-format's line with `}`. It passes on
+main 59bff4e too, and fails on an intermediate head (ef1d8f6) that took the
+joined line's first token.
 
 `--width` and `--indent` change the column limit (120) and indent width (2)
 for C++ only; every other language uses its reference tool's defaults.

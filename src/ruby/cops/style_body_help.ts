@@ -34,6 +34,7 @@ import {
 import { add32, atI32, sub32 } from "../../core/arr";
 import { fault } from "../../core/fault";
 import { RbRewriter } from "../rewriter";
+import { rbEncReparseUnequal } from "../encoding";
 import { RbSource } from "../source";
 import { TK_tSEMI } from "../tables";
 import { rmlSpaces } from "./layout_multiline_help";
@@ -518,6 +519,9 @@ export class SbhReparse {
         return null;
       }
       return sbhTree(os.a, os.root, this.norm);
+    }
+    if (rbEncReparseUnequal(src, scope)) {
+      return null;
     }
     const key = scope === V_NIL ? -1 : scope;
     const got = this.origOf.get(key);

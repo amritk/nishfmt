@@ -139,6 +139,20 @@ const rbLlProcessArgs = (src: RbSource, n: i32): i32[] => {
   return out;
 };
 
+/** rbLlProcessArgs(src, n).length, without building the list. */
+const rbLlProcessArgsCount = (src: RbSource, n: i32): i32 => {
+  const nk = src.a.nKid(n);
+  if (nk <= 2) {
+    return 0;
+  }
+  const k = nk - 2;
+  const last = src.a.kid(n, nk - 1);
+  if (!rbLlType(src, last, NT_HASH) || rbLlBraces(src, last)) {
+    return k;
+  }
+  return toI32(toI64(k) - toI64(1) + toI64(src.a.nKid(last)));
+};
+
 /** CheckLineBreakable#breakable_collection? */
 const rbLlBreakableCollection = (src: RbSource, n: i32, count: i32): boolean => {
   const bracket = !rbLlType(src, n, NT_HASH) || rnHas(src, n, F_BEGIN);
@@ -178,7 +192,7 @@ const rbLlContainedSameLine = (src: RbSource, n: i32): boolean => {
     if (rbLlType(src, p, NT_HASH) || rbLlType(src, p, NT_ARRAY)) {
       count = src.a.nKid(p);
     } else if (rmlIsCall(src, p)) {
-      count = toI32(rbLlProcessArgs(src, p).length);
+      count = rbLlProcessArgsCount(src, p);
     }
     if (count >= 0 && rbLlBreakableCollection(src, p, count)) {
       return true;
@@ -192,16 +206,17 @@ const rbLlContainedSameLine = (src: RbSource, n: i32): boolean => {
 const rbLlContainedMultiline = (src: RbSource, n: i32): boolean => {
   let p = src.parent(n);
   while (p !== V_NIL) {
+    // The lists are built only for the collection that answers: a walk that
+    // built one per ancestor, for every node of a long line, made memory
+    // quadratic in the nesting.
     if (rbLlType(src, p, NT_HASH) || rbLlType(src, p, NT_ARRAY)) {
-      const kids = rmlKids(src, p);
-      if (rbLlBreakableCollection(src, p, toI32(kids.length))) {
-        return rbLlCouldBeBrokenUp(src, kids);
+      if (rbLlBreakableCollection(src, p, src.a.nKid(p))) {
+        return rbLlCouldBeBrokenUp(src, rmlKids(src, p));
       }
     }
     if (rmlIsCall(src, p)) {
-      const args = rbLlProcessArgs(src, p);
-      if (rbLlBreakableCollection(src, p, toI32(args.length))) {
-        return rbLlCouldBeBrokenUp(src, args);
+      if (rbLlBreakableCollection(src, p, rbLlProcessArgsCount(src, p))) {
+        return rbLlCouldBeBrokenUp(src, rbLlProcessArgs(src, p));
       }
     }
     p = src.parent(p);

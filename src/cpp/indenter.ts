@@ -2237,6 +2237,16 @@ export class Indenter {
     ) {
       // A line comment is split to fit, as clang-format's breakProtrudingToken.
       pen = indAdd64(pen, fmc.commentPenalty(cur, indSub(this.col, indAt(d.width, cur))));
+      // The comment is split within the column limit, but where its last
+      // line ends is priced against the line's own limit, two less in a
+      // directive (clang-format's handleEndOfLine after breakProtrudingToken).
+      // (A line comment on the next line may continue its section, which
+      // then ends that far on: left as it was.)
+      const end = fmc.cpEnd;
+      const cl = d.opts.columnLimit;
+      if (this.lim < cl && end > this.lim && !this.lineCommentFollows(cur)) {
+        pen = indAdd64(pen, PEN_EXCESS * toI64(indSub(end < cl ? end : cl, this.lim)));
+      }
     } else if (
       indAt(d.kind, cur) === K_COMMENT &&
       indAt(d.type, cur) === TT_BLOCK_COMMENT &&
@@ -2805,6 +2815,15 @@ export class Indenter {
    * Hashes everything a search of line `l` at `indent` reads; false when the
    * line has child blocks (their layout feeds in) and so is not cached by content.
    */
+  /** Whether a line comment starts the line after token `t`, in the source. */
+  lineCommentFollows(t: i32): boolean {
+    const d = this.d;
+    const nt = indAdd(t, 1);
+    return (
+      nt < d.ntok && indAt(d.kind, nt) === K_COMMENT && indAt(d.type, nt) === TT_LINE_COMMENT && indAt(d.nl, nt) === 1
+    );
+  }
+
   contentHash(l: i32, indent: i32): boolean {
     // What a line's annotation and search are computed from: its tokens'
     // bytes, roles, spacing, widths and bracket structure, and its line facts.
@@ -2815,12 +2834,18 @@ export class Indenter {
     this.mix(indent);
     this.mix(this.lim);
     this.mix(
-      indAt(d.lType, l) | (indAt(d.lMightFn, l) << 4) | (indAt(d.lMultiVar, l) << 5) | (indAt(d.lMustDecl, l) << 6),
+      indAt(d.lType, l) |
+        (indAt(d.lMightFn, l) << 4) |
+        (indAt(d.lMultiVar, l) << 5) |
+        (indAt(d.lMustDecl, l) << 6) |
+        (indAt(d.lModule, l) << 7),
     );
     const f = indLink(d.lFirst, l);
     // (`#pragma omp` clauses take their own indent: the word is read.)
     this.mix(isOmpPragmaLine(d, l) ? 1 : 0);
     const last = indLink(d.lLast, l);
+    // (So is what follows a directive's trailing comment: see endOfLine.)
+    this.mix(this.lineCommentFollows(last) ? 1 : 0);
     this.hlen = 0;
     const src = d.src;
     for (let t = f; ; t = indLink(d.nxt, t)) {

@@ -73,9 +73,29 @@ and their corpus refs are byte-identical.
 - Files that do not parse, or that the analyzer would reject in a way
   `dart format` reports, are left alone; so are files where dart_style would
   throw (a short-style rule index from another line, two solve states it
-  assumes cannot tie).
-- The output uses `\r\n` when the first line break in the file is `\r\n`,
-  else `\n`, as `dart format` does.
+  assumes cannot tie, its output check failing where it drops `covariant` on
+  a setter or `late` before `factory`). `dart format` fails only on
+  diagnostics of type SYNTACTIC_ERROR: those of fasta's parser (its
+  `ModifierContext`, `isModifier`, `DirectiveContext` and `LoopState` among
+  them) and those the analyzer's `AstBuilder` reports as it builds the tree
+  (`_isAssignable`, `reportErrorIfSuper`, a setter's one parameter, an
+  operator's type parameters, an external constructor's field formals).
+  The parser's checks name the diagnostic they port. Some parser errors are
+  not syntactic and `dart format` formats the file: `async* =>`
+  (generatorReturnsValue), an external method or factory with a body, a
+  const or final field without an initializer, a non-sync factory.
+- A fault after the parser has failed (it parses on a little, over a tree
+  with holes) is the failure's: the file is reported as not parsing, and
+  `run.ts` clears the flag, so a failed first parse cannot leave it set for
+  the plain-scan reparse either.
+- The output uses `\r\n` when the first `\n` in the file follows a `\r`,
+  else `\n`, as dart_style's `inferLineEnding` does. A bare `\r` is
+  whitespace that ends a `//` comment but no line: the analyzer's scanner
+  records line starts at `\n` only, so lines are counted as it counts them.
+- A file that starts with a byte order mark and is otherwise already
+  formatted is left as it is, mark included, as `dart format` leaves it; a
+  file that changes is written without the mark, and stdout (with no `-i`)
+  never has it (`dtSameButBom`, used by `src/main.ts`).
 - `// dart format off` / `on` and `// dart format width=N` are supported (the
   tall style only, as in dart_style).
 - Known quirks copied on purpose: `ConstructorPiece.forEachChild` visits the

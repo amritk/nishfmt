@@ -57,6 +57,8 @@ import {
   P_HASH,
   P_HASHHASH,
   PP_PRAGMA,
+  PP_DEFINE,
+  PP_NONE,
   P_LBRACE,
   P_LESS,
   P_LESSLESS,
@@ -110,6 +112,7 @@ import {
   TT_TRAILING_ANNOTATION,
   TT_SELECTOR_NAME,
   TT_OBJC_METHOD_EXPR,
+  TT_OBJC_SELECTOR,
   TT_OBJC_METHOD_SPECIFIER,
   TT_TRAILING_RETURN_ARROW,
   TT_TYPE_DECLARATION_PAREN,
@@ -531,6 +534,24 @@ export class Annot {
     return k === P_RPAREN || k === P_RBRACE || k === P_RSQUARE || annGet(this.d.type, t) === TT_TEMPLATE_CLOSER;
   }
 
+  /**
+   * Whether writing `>` or `<` token `t` right after the same token before
+   * it, where whitespace stood between them, makes one `>>` or `<<` of the
+   * two: the lexer splits `>>` and `<<`, so the code print cannot tell. Only
+   * two template closers may close up (`> >` is `>>` since C++11); clang-format
+   * writes any other pair together where it takes neither for a closer, a
+   * different program, and the file is left alone.
+   */
+  gluesNewToken(t: i32): boolean {
+    const d = this.d;
+    const k = annGet(d.kind, t);
+    const p = annGet(d.prv, t);
+    if ((k !== P_GREATER && k !== P_LESS) || p < 0 || annGet(d.kind, p) !== k || annGet(d.ws, t) !== 1) {
+      return false;
+    }
+    return !(annGet(d.type, t) === TT_TEMPLATE_CLOSER && annGet(d.type, p) === TT_TEMPLATE_CLOSER);
+  }
+
   isMemberAccess(t: i32): boolean {
     const d = this.d;
     const k = annGet(d.kind, t);
@@ -760,7 +781,11 @@ export class Annot {
         // its spaces from where the text really ends (see the emitter).
         annSet(d.spaces, t, 0);
       } else if (t !== a) {
-        annSet(d.spaces, t, spaceBefore(d, sl, t) ? 1 : 0);
+        const sp = spaceBefore(d, sl, t);
+        annSet(d.spaces, t, sp ? 1 : 0);
+        if (!sp && this.gluesNewToken(t)) {
+          fault();
+        }
       } else if (annGet(this.joined, t) > 0) {
         // An empty block's `}` hugs its `{`.
         const jp = annGet(d.prv, t);
@@ -877,7 +902,7 @@ export class Annot {
           }
         }
       }
-      if (annGet(d.kind, t) === KW_REQUIRES && this.isRequiresClause(t, a)) {
+      if (annGet(d.kind, t) === KW_REQUIRES && !this.requiresInDirective(l, t) && this.isRequiresClause(t, a)) {
         annSet(this.rqc, t, 1);
         const e = this.requiresClauseEnd(t, b);
         annSet(this.crc, e, 1);
@@ -925,6 +950,25 @@ export class Annot {
       return true;
     }
     return requiresIsClause(d, t);
+  }
+
+  /**
+   * Whether `requires` at `t` is a word of directive line `l` that
+   * clang-format's parser reads past (parsePPUnknown and the like, or a
+   * macro's name): never a requires clause. A macro's body is code.
+   */
+  requiresInDirective(l: i32, t: i32): boolean {
+    const d = this.d;
+    const f = annGet(d.lFirst, l);
+    if (f < 0 || annGet(d.kind, f) !== P_HASH || annGet(d.ppKind, f) === PP_NONE) {
+      return false;
+    }
+    if (annGet(d.ppKind, f) !== PP_DEFINE) {
+      return true;
+    }
+    // (The macro's name follows the `define` word.)
+    const w = annGet(d.nxt, f);
+    return w >= 0 && this.prevNonComment(t) === w;
   }
 
   /** The last token of the requires clause starting at `t`. */
@@ -1337,7 +1381,13 @@ export class Annot {
         fault();
         break;
       }
-      annSet(this.canB, t, annGet(this.mustB, t) === 1 || this.canBreakBefore(l, t) ? 1 : 0);
+      // (A module or import declaration never breaks: clang-format's
+      // IsModuleOrImportDecl.)
+      annSet(
+        this.canB,
+        t,
+        annGet(d.lModule, l) === 0 && (annGet(this.mustB, t) === 1 || this.canBreakBefore(l, t)) ? 1 : 0,
+      );
       if (annGet(d.type, t) === TT_CTOR_INITIALIZER_COLON) {
         inFnDecl = false;
       }
@@ -2028,7 +2078,7 @@ export class Annot {
     if (rk === P_COLON && rt !== TT_CTOR_INITIALIZER_COLON && rt !== TT_INLINE_ASM_COLON) {
       return false;
     }
-    if (lk === P_COLON && lt === TT_OBJC_METHOD_EXPR) {
+    if (lk === P_COLON && (lt === TT_OBJC_METHOD_EXPR || lt === TT_OBJC_SELECTOR)) {
       return true;
     }
     if (
@@ -2262,6 +2312,9 @@ export class Annot {
     }
     if (lk === P_COLON && lt === TT_OBJC_METHOD_EXPR) {
       return annGet(d.lMightFn, l) === 1 ? 50 : 500;
+    }
+    if (lk === P_COLON && lt === TT_OBJC_SELECTOR) {
+      return 500;
     }
     if (lk === P_LPAREN && inFnDecl) {
       return 100;

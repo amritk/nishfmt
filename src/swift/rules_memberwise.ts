@@ -239,7 +239,7 @@ export const swRuleRedundantMemberwiseInit = (f: SwFormatter): void => {
     const paramBuilder: string[] = [];
     let ok = true;
     for (const a of fd.args) {
-      if (a.internalLabel.length === 0) {
+      if (!a.hasInternalLabel) {
         ok = false;
         continue;
       }
@@ -253,7 +253,7 @@ export const swRuleRedundantMemberwiseInit = (f: SwFormatter): void => {
       if (swArgHasDefaultValue(f, a.internalLabelIndex)) {
         ok = false;
       }
-      if (a.externalLabel.length === 0 || a.externalLabel !== a.internalLabel) {
+      if (!a.hasExternalLabel || a.externalLabel !== a.internalLabel) {
         ok = false;
       }
       paramNames.push(a.internalLabel);

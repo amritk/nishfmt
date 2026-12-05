@@ -159,6 +159,9 @@ import {
   TT_OBJC_METHOD_SPECIFIER,
   TT_SELECTOR_NAME,
   TT_OBJC_METHOD_EXPR,
+  TT_OBJC_SELECTOR,
+  TT_MODULE_PARTITION_COLON,
+  CW_IMPORT,
   TT_LAMBDA_ARROW,
   TT_LAMBDA_LBRACE,
   TT_LAMBDA_LSQUARE,
@@ -312,7 +315,8 @@ export class Classifier {
   /**
    * `T *[A::k]`: clang-format starts an Objective-C message at a `[` after a
    * pointer `*` and keeps it when the brackets hold more than one token and
-   * no `(` follows; the `*` is then a binary operator (not after `new`).
+   * no `(` follows; the `*` is then a binary operator (not after `new`, nor
+   * after `new` and a placement).
    */
   objcStarBrackets(): void {
     const d = this.d;
@@ -347,6 +351,13 @@ export class Classifier {
         clAt(d.kind, q) !== KW_NEW
       ) {
         q = clAt(d.prv, q);
+      }
+      // (Past a placement's parentheses: `new (C) T *[n]`.)
+      if (q >= 0 && clAt(d.kind, q) === P_RPAREN && clAt(d.match, q) >= 0) {
+        const pm = clAt(d.prv, clAt(d.match, q));
+        if (pm >= 0 && clAt(d.kind, pm) === KW_NEW) {
+          q = pm;
+        }
       }
       if (q >= 0 && clAt(d.kind, q) === KW_NEW) {
         continue;
@@ -1907,6 +1918,11 @@ export class Classifier {
         invalid = true;
       }
     }
+    // clang-format's parsePreprocessorDirective never answers LT_Invalid:
+    // a directive's brackets need not balance.
+    if (lt === LT_PREPROCESSOR && pk !== PP_DEFINE) {
+      invalid = false;
+    }
     clSet(d.lInvalid, l, invalid ? 1 : 0);
     // A directive line is annotated as a directive: no function declaration
     // (clang-format's parsePreprocessorDirective never sets one).
@@ -2231,6 +2247,23 @@ export class Classifier {
         const n = this.next(t);
         if (n >= 0 && this.k(n) === K_NUMBER) {
           this.set(t, TT_BIT_FIELD_COLON);
+          return;
+        }
+      }
+      // clang-format's last kind for a colon in parentheses (in a pragma,
+      // in brackets too, which are no message there): an Objective-C
+      // selector's, after a word and before `)`, `,` or a word that a `:`
+      // follows (`f(a:b : c)`, `f(x:)`).
+      const pragma = clAt(d.lType, this.line) === LT_PREPROCESSOR && clAt(d.ppKind, this.first) === PP_PRAGMA;
+      if (this.k(o) === P_LPAREN || (this.k(o) === P_LSQUARE && pragma)) {
+        const p = this.prev(t);
+        const n = this.next(t);
+        if (p >= 0 && n >= 0 && isWordKind(this.k(p))) {
+          const nk = this.k(n);
+          const nn = clAt(d.nxt, n);
+          if (nk === P_RPAREN || nk === P_COMMA || (isWordKind(nk) && nn >= 0 && clAt(d.kind, nn) === P_COLON)) {
+            this.set(t, TT_OBJC_SELECTOR);
+          }
         }
       }
       return;
@@ -3385,6 +3418,13 @@ const spaceBeforeCode = (d: Doc, l: i32, r: i32): boolean => {
       return true;
     }
   }
+  // A module partition's colon: `import :b;`, `module a:b;`.
+  if (rt === TT_MODULE_PARTITION_COLON && (lk === CW_IMPORT || isIdentKind(lk))) {
+    return lk === CW_IMPORT;
+  }
+  if (lt === TT_MODULE_PARTITION_COLON && isIdentKind(rk)) {
+    return false;
+  }
   // `@class`, `@"str"`: Objective-C's `@` keeps the word after it.
   if (lk === P_AT && (isWordKind(rk) || rk === K_STRING)) {
     return false;
@@ -3416,10 +3456,10 @@ const spaceBeforeCode = (d: Doc, l: i32, r: i32): boolean => {
     return false;
   }
   // A selector's `:` hugs the part before it and the argument after it.
-  if (rt === TT_OBJC_METHOD_EXPR && rk === P_COLON) {
+  if ((rt === TT_OBJC_METHOD_EXPR || rt === TT_OBJC_SELECTOR) && rk === P_COLON) {
     return false;
   }
-  if (lt === TT_OBJC_METHOD_EXPR && lk === P_COLON && rk !== K_COMMENT) {
+  if ((lt === TT_OBJC_METHOD_EXPR || lt === TT_OBJC_SELECTOR) && lk === P_COLON && rk !== K_COMMENT) {
     return false;
   }
   // `Args &&...a`: nothing after a pack's `...` that follows `&`, `&&` or `*`.
@@ -3501,8 +3541,8 @@ const spaceBeforeCode = (d: Doc, l: i32, r: i32): boolean => {
   if (lk === P_COMMA && rt !== TT_OVERLOADED_OPERATOR_LPAREN) {
     return true;
   }
-  if (rk === P_COMMA || rk === P_SEMI) {
-    return lk === P_SEMI && rk === P_SEMI ? false : false;
+  if (rk === P_COMMA) {
+    return false;
   }
   if (
     rt === TT_CTOR_INITIALIZER_COLON ||
@@ -3590,6 +3630,11 @@ const spaceBeforeCode = (d: Doc, l: i32, r: i32): boolean => {
     ((lt === TT_BINARY_OPERATOR || lt === TT_ENUM_EQUAL || lt === TT_CONDITIONAL_EXPR) && rk !== P_RPAREN)
   ) {
     return true;
+  }
+  // (A `;` gets no space but after an operator: `int f = ;`, which
+  // clang-format's spaceRequiredBetween decides only after the rule above.)
+  if (rk === P_SEMI) {
+    return false;
   }
   if (rt === TT_TRAILING_UNARY_OPERATOR) {
     return false;

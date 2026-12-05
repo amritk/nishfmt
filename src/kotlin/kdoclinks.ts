@@ -731,3 +731,122 @@ const kdLinkFirstName = (src: u8[], a: i32, b: i32): string | null => {
   }
   return bytesText(src, p, q);
 };
+
+/**
+ * Whether the KDoc comment src[a, b) holds a link KDocLinkParser reports an
+ * error in: ktfmt's Parser rejects a file with any PsiErrorElement, and
+ * collecting them parses each MARKDOWN_LINK, `[A.]` or `@see A.` included.
+ */
+export const kdocHasLinkError = (src: u8[], a: i32, b: i32): boolean => {
+  if (!kdMayHaveLinkError(src, a, b)) {
+    return false;
+  }
+  const lx = new KDocLexer(src, a, b);
+  lx.run();
+  const kinds = lx.kinds;
+  for (let i = 0; i < kinds.length; i++) {
+    if (kinds[i] === KD_LINK && kdLinkError(src, atI32(lx.starts, i), atI32(lx.ends, i))) {
+      return true;
+    }
+  }
+  return false;
+};
+
+/**
+ * Whether src[a, b) has what a link with an error needs: a `$` (a KDoc
+ * identifier character that is none of Kotlin's), a non-ASCII character
+ * (which kdLinkError cannot class), `..` or `.]` (a dot with no name after
+ * it, in a `[...]` link), or a tag (whose subject may end in a dot before
+ * anything). Without one, the KDoc lexer need not run.
+ */
+const kdMayHaveLinkError = (src: u8[], a: i32, b: i32): boolean => {
+  if (a < 0 || b > src.length) {
+    fault();
+    return true;
+  }
+  let prevDot = false;
+  for (let i = a; i < b && i < src.length; i++) {
+    const c = toI32(src[i]);
+    if (c === 36 || c === 64 || c >= 0x80 || (prevDot && (c === 46 || c === 93))) {
+      return true;
+    }
+    prevDot = c === 46;
+  }
+  return false;
+};
+
+/**
+ * Kotlin.flex's LETTER, `[:letter:]|_`, in ASCII (no `$`, unlike KDoc's
+ * `[:jletter:]`). Past ASCII, KDoc's identifier characters are Java's
+ * (currency signs, connectors, marks) and Kotlin's are Character.isLetter
+ * and isDigit; nishfmt has no table to tell them apart, so kdLinkError
+ * counts any non-ASCII character in a link as an error and the file is
+ * skipped.
+ */
+const kdKotlinLetter = (c: i32): boolean => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95;
+
+/**
+ * KDocLinkParser over the link src[a, b), lexed by the Kotlin lexer: an
+ * optional `[`, then names (IDENTIFIER or a keyword) joined by DOT, then
+ * `]` or the end. The KDoc lexer made the link of identifiers, dots and
+ * brackets only, so those are the tokens to tell apart (`..` is RANGE).
+ */
+const kdLinkError = (src: u8[], a: i32, b: i32): boolean => {
+  // A token's range lies in the source.
+  if (a < 0 || b < a || b > src.length) {
+    fault();
+    return true;
+  }
+  let p = a;
+  const hasLBracket = a < b && toI32(src[a]) === 91;
+  if (hasLBracket && a < b) {
+    p = a + 1;
+  }
+  // parseQualifiedName
+  while (true) {
+    if (p < 0 || p >= b || p >= src.length) {
+      return true; // Identifier expected
+    }
+    const c = toI32(src[p]);
+    if (c === 96) {
+      // An escaped identifier: up to the next backquote, on one line.
+      let q = p + 1;
+      while (q < b && q < src.length && toI32(src[q]) !== 96 && toI32(src[q]) !== 10) {
+        q++;
+      }
+      if (q >= b || q >= src.length || q === p + 1 || toI32(src[q]) !== 96) {
+        return true;
+      }
+      p = q + 1;
+    } else if (kdKotlinLetter(c)) {
+      let q = p + 1;
+      while (q < b && q < src.length) {
+        const d = toI32(src[q]);
+        if (d >= 0x80) {
+          return true; // not classed: see kdKotlinLetter
+        }
+        if (kdKotlinLetter(d) || (d >= 48 && d <= 57)) {
+          q++;
+        } else {
+          break;
+        }
+      }
+      p = q;
+    } else {
+      return true; // Identifier expected
+    }
+    // DOT, but not the RANGE of `..`.
+    if (p >= 0 && p < b && p < src.length && toI32(src[p]) === 46) {
+      const n1 = p + 1;
+      if (!(n1 < b && n1 < src.length && toI32(src[n1]) === 46)) {
+        p = n1;
+        continue;
+      }
+    }
+    break;
+  }
+  if (hasLBracket) {
+    return p >= 0 && p < b && p < src.length && toI32(src[p]) !== 93; // Closing bracket expected
+  }
+  return p < b; // Expression expected
+};

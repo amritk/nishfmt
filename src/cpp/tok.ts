@@ -242,6 +242,8 @@ export const TT_SELECTOR_NAME: i32 = 61; // a part of an Objective-C selector (`
 export const TT_OBJC_METHOD_EXPR: i32 = 62; // the `:` after a selector part
 export const TT_CLASS_HEAD_NAME: i32 = 63; // the name of a record with a body (`class [[a]] Name {`)
 export const TT_ENUM_EQUAL: i32 = 64; // an enumerator's `=`: no binary operator
+export const TT_OBJC_SELECTOR: i32 = 65; // a `:` in parentheses between words (`f(a:b : c)`), clang-format's ObjCSelector
+export const TT_MODULE_PARTITION_COLON: i32 = 66; // `module a:b;`, `import :b;`
 
 // Brace kinds.
 export const BK_UNKNOWN: i32 = 0;

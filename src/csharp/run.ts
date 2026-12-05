@@ -5,7 +5,7 @@
 // (GetLineEnding for the style's end_of_line = crlf: always "\r\n").
 
 import { K_MultiLineCommentTrivia, K_SingleLineCommentTrivia } from "./kinds";
-import { copyU8s, sliceU8s } from "../core/arr";
+import { add32, copyU8s, sliceU8s } from "../core/arr";
 import { fault } from "../core/fault";
 import { Out } from "../core/out";
 import { CsDocs, CsPrinter } from "./doc";
@@ -152,6 +152,59 @@ const csMatchAt = (src: u8[], j: i32, b: i32, w: string): boolean => {
   return true;
 };
 
+/**
+ * Whether src[a, n) is well-formed UTF-8. CSharpier reads a file with a
+ * UTF8Encoding that turns each ill-formed sequence into U+FFFD, which then
+ * reaches its output (or, in an identifier, Roslyn's CS1056), so a file that
+ * is not UTF-8 is left alone rather than formatted from bytes CSharpier never
+ * sees.
+ */
+const csValidUtf8 = (src: u8[], a: i32, n: i32): boolean => {
+  let i = a;
+  while (i >= 0 && i < n && i < src.length) {
+    const c = toI32(src[i]);
+    if (c < 0x80) {
+      i++;
+      continue;
+    }
+    // the sequence's length and the range of its second byte
+    let len = 0;
+    let lo = 0x80;
+    let hi = 0xbf;
+    if (c >= 0xc2 && c <= 0xdf) {
+      len = 2;
+    } else if (c >= 0xe0 && c <= 0xef) {
+      len = 3;
+      if (c === 0xe0) {
+        lo = 0xa0;
+      } else if (c === 0xed) {
+        hi = 0x9f;
+      }
+    } else if (c >= 0xf0 && c <= 0xf4) {
+      len = 4;
+      if (c === 0xf0) {
+        lo = 0x90;
+      } else if (c === 0xf4) {
+        hi = 0x8f;
+      }
+    } else {
+      return false;
+    }
+    for (let k = 1; k < len; k++) {
+      const j = add32(i, k);
+      if (j >= n || j < 0 || j >= src.length) {
+        return false;
+      }
+      const d = toI32(src[j]);
+      if (k === 1 ? d < lo || d > hi : d < 0x80 || d > 0xbf) {
+        return false;
+      }
+    }
+    i = add32(i, len);
+  }
+  return true;
+};
+
 class CsParsed {
   lx: CsLexer;
   t: CsTree | null;
@@ -246,6 +299,12 @@ export const formatCSharp = (e: CSharpEngine, path: string, src: u8[], n: i32, o
     if (toI32(src[0]) === 0xef && toI32(src[1]) === 0xbb && toI32(src[2]) === 0xbf) {
       s = 3;
     }
+  }
+  if (!csValidUtf8(src, s, n)) {
+    if (e.debug) {
+      console.error(`${path}: not UTF-8`);
+    }
+    return false;
   }
   const none: string[] = [];
   const first = csParse(src, s, n, none);

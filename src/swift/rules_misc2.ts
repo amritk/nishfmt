@@ -164,7 +164,7 @@ const swIsFunctionParameter = (f: SwFormatter, name: string, index: i32): boolea
       continue;
     }
     for (const a of fd.args) {
-      if (a.internalLabel === name) {
+      if (a.hasInternalLabel && a.internalLabel === name) {
         return true;
       }
     }

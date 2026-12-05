@@ -262,6 +262,40 @@ const NP_EXTERNS: i32 = 1;
 const NP_USINGS: i32 = 2;
 const NP_GLOBAL_ATTRIBUTES: i32 = 3;
 const NP_MEMBERS: i32 = 4;
+const NP_TYPES: i32 = 5;
+
+/**
+ * adjustStateAndReportStatementOutOfOrder: the part a namespace body has
+ * reached after member `mem`, or -1 for a top-level statement after a type or
+ * namespace (ERR_TopLevelStatementAfterNamespaceOrType, CS8803).
+ */
+const cspAfterMember = (p: CsParser, seen: i32, mem: i32): i32 => {
+  const k = p.nodeKind(mem);
+  if (k === K_GlobalStatement) {
+    if (seen < NP_MEMBERS) {
+      return NP_MEMBERS;
+    }
+    if (seen === NP_TYPES) {
+      return -1;
+    }
+    return seen;
+  }
+  if (
+    k === K_NamespaceDeclaration ||
+    k === K_FileScopedNamespaceDeclaration ||
+    k === K_EnumDeclaration ||
+    k === K_StructDeclaration ||
+    k === K_UnionDeclaration ||
+    k === K_ClassDeclaration ||
+    k === K_InterfaceDeclaration ||
+    k === K_DelegateDeclaration ||
+    k === K_RecordDeclaration ||
+    k === K_RecordStructDeclaration
+  ) {
+    return seen < NP_TYPES ? NP_TYPES : seen;
+  }
+  return seen < NP_MEMBERS ? NP_MEMBERS : seen;
+};
 
 /**
  * Parses a namespace body and pushes its lists: for the compilation unit
@@ -280,8 +314,11 @@ const cspNamespaceBody = (p: CsParser, parentKind: i32): i32 => {
       const m0 = p.sp();
       p.push(p.list(p.sp()));
       p.push(p.list(p.sp()));
-      members.push(cspNamespaceDeclaration(p, m0));
-      seen = NP_MEMBERS;
+      const ns = cspNamespaceDeclaration(p, m0);
+      members.push(ns);
+      if (ns >= 0) {
+        seen = cspAfterMember(p, seen, ns);
+      }
       continue;
     }
     if (k === K_CloseBraceToken) {
@@ -342,7 +379,11 @@ const cspNamespaceBody = (p: CsParser, parentKind: i32): i32 => {
       break;
     }
     members.push(mem);
-    seen = NP_MEMBERS;
+    seen = cspAfterMember(p, seen, mem);
+    if (seen < 0) {
+      p.fail("top-level statements must precede namespace and type declarations");
+      break;
+    }
   }
   const lm = p.sp();
   for (const e of externs) {

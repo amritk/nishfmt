@@ -332,6 +332,73 @@ const rbOrdered = (a: RbAction, rs: i32[], re: i32[], rt: string[]): void => {
   }
 };
 
+/**
+ * Whether placing `a` among the sorted `kids` of an action appends it:
+ * rbPlace's left and right searches both answer kids.length, so `a` has no
+ * parent or child there and nothing fuses (the last child ends at or before
+ * a.s and starts before a.e).
+ */
+const rbAppends = (kids: RbAction[], a: RbAction): boolean => {
+  const k = toI32(kids.length) - 1;
+  if (k < 0) {
+    return true;
+  }
+  if (k >= kids.length) {
+    return false;
+  }
+  const last = kids[k];
+  return last.e <= a.s && last.s < a.e;
+};
+
+/** Whether each of `more` (sorted siblings) appends after the one before it, the first after `kids`. */
+const rbAllAppend = (kids: RbAction[], more: RbAction[]): boolean => {
+  let prev: RbAction | null = null;
+  for (const c of more) {
+    if (prev === null) {
+      if (!rbAppends(kids, c)) {
+        return false;
+      }
+    } else if (!(prev.e <= c.s && prev.s < c.e)) {
+      return false;
+    }
+    prev = c;
+  }
+  return prev !== null;
+};
+
+/**
+ * The children of a root that places each of `more` (sorted siblings) among
+ * `kids` (sorted siblings) in turn, as rbCombineChildren does, when every
+ * placement is a plain insertion (rbPlace's center 0: no parent, no child,
+ * nothing fused); null when one is not.
+ */
+const rbInterleave = (kids: RbAction[], more: RbAction[]): RbAction[] | null => {
+  const out: RbAction[] = [];
+  let i = 0;
+  const nk = toI32(kids.length);
+  for (const c of more) {
+    // What ends at or before c.s goes first (an earlier sibling of `more`
+    // ends there too), so rbPlace's left is the next of `kids`.
+    while (i >= 0 && i < nk && i < kids.length && kids[i].e <= c.s) {
+      out.push(kids[i]);
+      i++;
+    }
+    if (i >= 0 && i < nk && i < kids.length && kids[i].s < c.e) {
+      return null; // right > left: c holds, crosses or lies in kids[i]
+    }
+    const p = toI32(out.length) - 1;
+    if (p >= 0 && p < out.length && out[p].s >= c.e) {
+      return null; // right is left - 1: c merges with an empty action at its point
+    }
+    out.push(c);
+  }
+  while (i >= 0 && i < nk && i < kids.length) {
+    out.push(kids[i]);
+    i++;
+  }
+  return out;
+};
+
 export class RbRewriter {
   root: RbAction;
   n: i32;
@@ -356,6 +423,13 @@ export class RbRewriter {
   private combine(a: RbAction): boolean {
     if (a.s < 0 || a.e > this.n || a.s > a.e) {
       return false;
+    }
+    if (!a.empty() && rbAppends(this.root.children, a)) {
+      // rbPlace would answer the root with `a` appended to a copy of its
+      // children, an allocation the size of the tree per correction; the
+      // root's children list is this rewriter's own, so it grows in place.
+      this.root.children.push(a);
+      return true;
     }
     const r = rbCombine(this.root, a);
     if (!r.ok) {
@@ -400,6 +474,31 @@ export class RbRewriter {
 
   /** TreeRewriter#merge!: all of `other`'s actions, or none of them on clobbering. */
   merge(other: RbRewriter): boolean {
+    // The roots span the same range and carry no text of their own, so
+    // merging them places other's children one by one (rbMerge), each
+    // placement copying the root's children: with no GC, memory quadratic in
+    // the corrections. Two shapes that never clobber are done without the
+    // copies: children that all go after the last one (appended in place),
+    // and children that each fall between two of the root's (one sorted
+    // interleave). Anything else takes the general path.
+    const more = other.root.children;
+    if (more.length === 0) {
+      return true;
+    }
+    const kids = this.root.children;
+    if (other.root.s === this.root.s && other.root.e === this.root.e) {
+      if (rbAllAppend(kids, more)) {
+        for (const c of more) {
+          kids.push(c);
+        }
+        return true;
+      }
+      const woven = rbInterleave(kids, more);
+      if (woven !== null) {
+        this.root = new RbAction(this.root.s, this.root.e, "", false, "", "", woven);
+        return true;
+      }
+    }
     const r = rbCombine(this.root, other.root);
     if (!r.ok) {
       return false;

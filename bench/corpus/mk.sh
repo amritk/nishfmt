@@ -81,7 +81,9 @@ case $lang in
         'rubocop -a -c ../rubocop.yml --cache false --format quiet "$@" >/dev/null 2>&1; true' _
       # RuboCop exits 1 when offenses remain; a file it cannot parse is a failure.
       find . -type f -print0 | xargs -0 ruby -e 'ARGV.each { |f| system("ruby", "-c", f, out: File::NULL, err: File::NULL) or puts f }' >> ../failed.txt ;;
-  swift) "$SWIFTFORMAT" . --quiet 2> ../swiftformat.log; grep -o '[^ ]*\.swift' ../swiftformat.log | sed "s|^$PWD|.|" | sort -u >> ../failed.txt ;;
+  # An error line ends with the file's absolute path and a full stop; the path may hold spaces.
+  swift) "$SWIFTFORMAT" . --quiet 2> ../swiftformat.log
+         sed -n "s|^error: .* $PWD/\(.*\.swift\)\.\$|./\1|p" ../swiftformat.log | sort -u >> ../failed.txt ;;
   # Through stdin, so rustfmt formats only that file, not its out-of-line modules.
   rust) find . -type f -print0 | xargs -0 -P"$(nproc)" -I{} sh -c \
           '$RUSTFMT --edition 2024 --config style_edition=2024,max_width=120 < "$1" > "$1.o" 2>/dev/null && mv "$1.o" "$1" || { rm -f "$1.o"; echo "$1" >> ../failed.txt; }' _ {} ;;

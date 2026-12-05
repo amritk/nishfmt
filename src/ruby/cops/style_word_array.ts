@@ -88,6 +88,8 @@ export class CopStyleWordArray {
   run(src: RbSource): void {
     this.c.begin(src);
     const a = src.a;
+    // within_matrix_of_complex_content?, by parent array.
+    const matrix = new Map<i32, boolean>();
     for (const n of src.pre) {
       if (a.type(n) !== NT_ARRAY) {
         continue;
@@ -104,7 +106,11 @@ export class CopStyleWordArray {
         }
         // within_matrix_of_complex_content?
         const p = src.parent(n);
-        if (p !== V_NIL && a.type(p) === NT_ARRAY) {
+        if (p !== V_NIL && a.type(p) === NT_ARRAY && matrix.has(p)) {
+          if (matrix.get(p) ?? false) {
+            continue;
+          }
+        } else if (p !== V_NIL && a.type(p) === NT_ARRAY) {
           let allArrays = true;
           let anyComplex = false;
           for (let i = 0; i < a.nKid(p); i++) {
@@ -117,6 +123,9 @@ export class CopStyleWordArray {
               anyComplex = true;
             }
           }
+          // The answer is the parent's, the same for each of its rows: asked
+          // once per parent rather than once per row (quadratic in a table).
+          matrix.set(p, allArrays && anyComplex);
           if (allArrays && anyComplex) {
             continue;
           }

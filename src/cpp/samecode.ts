@@ -7,6 +7,7 @@
 // and compares the prints.
 
 import { Doc } from "./doc";
+import { splicedToPrevious } from "./lexer";
 import {
   CW_OVERRIDE,
   K_CHAR,
@@ -282,6 +283,12 @@ export const cppCodePrint = (d: Doc, p: CppCodePrint): void => {
     } else {
       h = cppFnvByte(h, opens ? 3 : pp ? 2 : 1);
       hf = cppFnvByte(hf, 1);
+      // A token clang reads as one with the one before, over a line splice,
+      // stays one only while the splice still joins them.
+      if (splicedToPrevious(d, t)) {
+        h = cppFnvByte(h, 5);
+        hf = cppFnvByte(hf, 5);
+      }
     }
     let to = e;
     // A literal that ends in its closing quote leaves it for the next to

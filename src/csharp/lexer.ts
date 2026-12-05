@@ -9,7 +9,7 @@
 // Foundation and Contributors), for CSharpier 1.4.0 (MIT License, Copyright
 // (c) 2021 Bela VanderVoort).
 
-import { add32, bytesText, growI32, newI32s, newU8s, sub32 } from "../core/arr";
+import { add32, atU8, bytesText, growI32, newI32s, newU8s, sub32 } from "../core/arr";
 import { fault } from "../core/fault";
 import {
   K_AmpersandAmpersandToken,
@@ -182,6 +182,111 @@ export const csIsWhitespaceCp = (c: i32): boolean => {
 
 /** SyntaxFacts.IsNewLine for a code point. */
 export const csIsNewLineCp = (c: i32): boolean => c === 13 || c === 10 || c === 0x85 || c === 0x2028 || c === 0x2029;
+
+/** The end of the line break starting at s[p] (\r\n counted as one), or p when none starts there before lim. */
+const csNewLineEnd = (s: u8[], p: i32, lim: i32): i32 => {
+  const c = csCodePoint(s, p, lim);
+  if (c === 13) {
+    const p1 = add32(p, 1);
+    return csCodePoint(s, p1, lim) === 10 ? add32(p1, 1) : p1;
+  }
+  if (c === 10) {
+    return add32(p, 1);
+  }
+  if (c === 0x85 || c === 0x2028 || c === 0x2029) {
+    return add32(p, csCpLen(atU8(s, p)));
+  }
+  return p;
+};
+
+/** ConsumeRemainingContentThroughNewLine: the position after the next line break in s[p, b), or b. */
+const csThroughNewLine = (s: u8[], p: i32, b: i32): i32 => {
+  let i = p;
+  while (i < b) {
+    const e = csNewLineEnd(s, i, b);
+    if (e > i) {
+      return e;
+    }
+    i = add32(i, csCpLen(atU8(s, i)));
+  }
+  return b;
+};
+
+/** The end of the run of SyntaxFacts.IsWhitespace code points at s[p], before b. */
+const csSkipWsCp = (s: u8[], p: i32, b: i32): i32 => {
+  let i = p;
+  while (i < b && csIsWhitespaceCp(csCodePoint(s, i, b))) {
+    i = add32(i, csCpLen(atU8(s, i)));
+  }
+  return i;
+};
+
+/** Whether s[x, x + xl) starts with s[y, y + yl), byte for byte (ordinal, as for UTF-16). */
+const csBytesStartWith = (s: u8[], x: i32, xl: i32, y: i32, yl: i32): boolean => {
+  if (xl < yl || x < 0 || y < 0 || yl < 0) {
+    return false;
+  }
+  for (let k = 0; k < yl; k++) {
+    if (atU8(s, add32(x, k)) !== atU8(s, add32(y, k))) {
+      return false;
+    }
+  }
+  return true;
+};
+
+/**
+ * Whether each line of a multi-line raw string's text chunk s[a, b) starts
+ * with the closing line's indentation s[ia, ib), as LanguageParser's
+ * makeContent requires (ERR_LineDoesNotStartWithSameWhitespace, CS8999, and
+ * ERR_LineContainsDifferentWhitespace): a blank line may instead hold a
+ * prefix of it. A chunk after an interpolation starts mid-line, so its text up
+ * to the first line break is not checked.
+ */
+const csRawChunkIndentOk = (s: u8[], a: i32, b: i32, ia: i32, ib: i32, isFirst: boolean, isLast: boolean): boolean => {
+  if (b <= a || ib <= ia) {
+    return true;
+  }
+  const il = sub32(ib, ia);
+  let i = a;
+  if (!isFirst) {
+    i = csThroughNewLine(s, i, b);
+  }
+  while (i < b) {
+    const ls = i;
+    i = csSkipWsCp(s, i, b);
+    const wl = sub32(i, ls);
+    if (!csBytesStartWith(s, ls, wl, ia, il)) {
+      const isBlank = (i >= b && isLast) || (i < b && csNewLineEnd(s, i, b) > i);
+      if (!isBlank || !csBytesStartWith(s, ia, il, ls, wl)) {
+        return false;
+      }
+    }
+    const end = add32(ls, il);
+    if (i > end) {
+      i = end;
+    }
+    i = csThroughNewLine(s, i, b);
+  }
+  return true;
+};
+
+/** Whether the code point just before s[p] (and at or after s[a]) is a line break. */
+const csNewLineBefore = (s: u8[], a: i32, p: i32): boolean => {
+  if (p <= a) {
+    return false;
+  }
+  const c = atU8(s, sub32(p, 1));
+  if (c === 10 || c === 13) {
+    return true;
+  }
+  // U+0085 is C2 85, U+2028 and U+2029 are E2 80 A8 and E2 80 A9
+  if (c === 0x85 && sub32(p, 2) >= a && atU8(s, sub32(p, 2)) === 0xc2) {
+    return true;
+  }
+  return (
+    (c === 0xa8 || c === 0xa9) && sub32(p, 3) >= a && atU8(s, sub32(p, 3)) === 0xe2 && atU8(s, sub32(p, 2)) === 0x80
+  );
+};
 
 const csIsIdentStartByte = (c: i32): boolean => (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c === 95 || c >= 0x80;
 const csIsIdentPartByte = (c: i32): boolean =>
@@ -359,6 +464,7 @@ export class CsLexer {
   src: u8[];
   lim: i32;
   pos: i32 = 0;
+  base: i32 = 0; // where the text starts, after a byte order mark
   err: boolean = false;
   errMsg: string = "";
 
@@ -393,6 +499,7 @@ export class CsLexer {
   constructor(src: u8[], start: i32, lim: i32, syms: string[]) {
     this.src = src;
     this.pos = start;
+    this.base = start;
     this.lim = lim;
     this.syms = syms;
     // Capacities only: a column past its capacity is pushed to.
@@ -1321,11 +1428,18 @@ export class CsLexer {
         if (this.isNewLineHere()) {
           const save = this.pos;
           this.advancePastNewLine();
+          const ia = this.pos;
           this.skipWs();
           const n = this.quoteRun();
           if (n >= qn) {
             if (n > qn) {
               this.fail("too many quotes");
+              return 0;
+            }
+            // the content [first, save) against the closing line's indentation
+            const ib = csSkipWsCp(this.src, ia, this.pos);
+            if (!csRawChunkIndentOk(this.src, first, save, ia, ib, true, true)) {
+              this.fail("raw string line does not start with the closing line's whitespace");
               return 0;
             }
             this.adv(n);
@@ -1440,6 +1554,10 @@ export class CsLexer {
       this.pos = save;
     }
     let textStart = this.pos;
+    // a multi-line raw string's text chunks and interpolation open braces, for the indentation check
+    const chunkA: i32[] = [];
+    const chunkB: i32[] = [];
+    const holeOpen: i32[] = [];
     while (!this.err) {
       if (this.pos >= this.lim || (kind !== IS_VERBATIM && kind !== IS_MULTI_RAW && this.isNewLineHere())) {
         this.fail("unterminated interpolated string");
@@ -1454,11 +1572,18 @@ export class CsLexer {
         if (n >= quotes) {
           // end of a multi-line raw string: the close range starts at the new line
           this.addText(textStart, this.pos);
+          chunkA.push(textStart);
+          chunkB.push(this.pos);
           const ea = this.pos;
           this.advancePastNewLine();
+          const ia = this.pos;
           this.skipWs();
           if (this.quoteRun() > quotes) {
             this.fail("too many quotes");
+            return;
+          }
+          if (!this.rawIndentOk(a, chunkA, chunkB, holeOpen, ia, csSkipWsCp(this.src, ia, this.pos))) {
+            this.fail("raw string line does not start with the closing line's whitespace");
             return;
           }
           this.adv(quotes);
@@ -1550,6 +1675,11 @@ export class CsLexer {
           openStart = sub32(openEnd, dollars);
         }
         this.addText(textStart, openStart);
+        if (kind === IS_MULTI_RAW) {
+          chunkA.push(textStart);
+          chunkB.push(openStart);
+          holeOpen.push(openStart);
+        }
         this.lexHole(kind, dollars, openStart, openEnd);
         if (this.err) {
           return;
@@ -1563,6 +1693,32 @@ export class CsLexer {
       }
       this.adv(csCpLen(c));
     }
+  }
+
+  /**
+   * Whether a multi-line raw interpolated string starting at a, with the text
+   * chunks [chunkA[k], chunkB[k]) and interpolations opening at holeOpen, has
+   * the closing line's indentation src[ia, ib) on each line
+   * (LanguageParser.ParseInterpolatedOrRawStringToken's makeContent and
+   * getInterpolationIndentationError).
+   */
+  rawIndentOk(a: i32, chunkA: i32[], chunkB: i32[], holeOpen: i32[], ia: i32, ib: i32): boolean {
+    const src = this.src;
+    const n = toI32(chunkA.length);
+    for (let k = 0; k < n && k < chunkA.length && k < chunkB.length; k++) {
+      if (!csRawChunkIndentOk(src, chunkA[k], chunkB[k], ia, ib, k === 0, k === n - 1)) {
+        return false;
+      }
+    }
+    if (ib > ia) {
+      for (const o of holeOpen) {
+        // an interpolation at the start of a line has no indentation before it
+        if (csNewLineBefore(src, a, o)) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   addText(a: i32, b: i32): void {
@@ -2313,7 +2469,8 @@ export class CsLexer {
       this.toEndOfLine();
     } else if (ka === hashEnd && this.peek(0) === 33) {
       kind = K_ShebangDirectiveTrivia;
-      if (isActive && a !== 0) {
+      // the position in the decoded text, whose byte order mark is gone
+      if (isActive && a !== this.base) {
         this.fail("shebang not on first line");
         return -1;
       }

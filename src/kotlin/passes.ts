@@ -94,11 +94,6 @@ export class KPasses {
     this.eStart = [];
     this.eEnd = [];
     this.eText = [];
-    this.mInStart = [];
-    this.mInEnd = [];
-    this.mOutStart = [];
-    this.mOutEnd = [];
-    this.mBuf = new Array<u8>(0);
     this.removed = new Array<u8>(0);
     this.nlSemis = [];
   }
@@ -967,111 +962,15 @@ export class KPasses {
     return this.apply(out);
   }
 
-  // Mapped mode: the tree is of the text before pretty printing, the commas
-  // go into its output. Code lexemes correspond one to one; `mIn` holds each
-  // one's input start and end, `mOut` its output start and end.
-  mapped: boolean = false;
-  mapFailed: boolean = false;
-  mInStart: i32[];
-  mInEnd: i32[];
-  mOutStart: i32[];
-  mOutEnd: i32[];
-  mBuf: u8[];
-  mN: i32 = 0;
-  mCount: i32 = 0;
-
-  /**
-   * addRedundantElements over the pretty printer's output `buf[0, n)`, read
-   * through the tree of the text it came from; answers -1 when a position
-   * does not map (the caller reparses), else 1 when commas went in, 0 when not.
-   */
-  addTrailingCommasMapped(
-    root: i32,
-    buf: u8[],
-    n: i32,
-    inStart: i32[],
-    inEnd: i32[],
-    outStart: i32[],
-    outEnd: i32[],
-    count: i32,
-    out: Out,
-  ): i32 {
-    this.mCount = count;
-    this.mapped = true;
-    this.mapFailed = false;
-    this.mInStart = inStart;
-    this.mInEnd = inEnd;
-    this.mOutStart = outStart;
-    this.mOutEnd = outEnd;
-    this.mBuf = buf;
-    this.mN = n;
-    this.suggest(root);
-    this.mapped = false;
-    if (this.mapFailed) {
-      return -1;
-    }
-    this.src = buf;
-    this.n = n;
-    return this.apply(out) ? 1 : 0;
-  }
-
-  /** The output offset of input offset `p`, a code lexeme's start (`end` false) or end. */
-  mapPos(p: i32, end: boolean): i32 {
-    const a = end ? this.mInEnd : this.mInStart;
-    const o = end ? this.mOutEnd : this.mOutStart;
-    const mc = this.mCount;
-    let lo = 0;
-    let hi = -1;
-    if (mc > 0) {
-      hi = mc - 1;
-    }
-    while (lo <= hi) {
-      // 0 <= lo <= hi, so the u32 sum is exact.
-      const mid = toI32((toU32(lo) + toU32(hi)) >> 1);
-      if (mid < 0 || mid >= a.length) {
-        fault();
-        return 0;
-      }
-      if (a[mid] < p) {
-        lo = mid + 1;
-      } else if (a[mid] > p) {
-        hi = mid - 1;
-      } else {
-        if (mid >= o.length) {
-          fault();
-          return 0;
-        }
-        return o[mid];
-      }
-    }
-    this.mapFailed = true;
-    return 0;
-  }
-
-  /** hasNewline of a bracketed list, measured in the output. */
+  /** hasNewline of a bracketed list, a dropped semicolon's line break included. */
   listHasNewline(n: i32): boolean {
-    if (!this.mapped) {
-      if (this.hasNewline(n)) {
-        return true;
-      }
-      // A dropped semicolon that became a line break inside the list.
-      for (let i = 0; i < toI32(this.nlSemis.length); i++) {
-        const p = this.nlSemis[i];
-        if (p >= this.t.st(n) && p < this.t.en(n)) {
-          return true;
-        }
-      }
-      return false;
+    if (this.hasNewline(n)) {
+      return true;
     }
-    const a = this.mapPos(this.t.st(n), false);
-    const b = this.mapPos(this.t.en(n), true);
-    const mb = this.mBuf;
-    for (let i = a; i < b; i++) {
-      if (i < 0 || i >= mb.length) {
-        fault();
-        return false;
-      }
-      if (toI32(mb[i]) === 10) {
+    // A dropped semicolon that became a line break inside the list.
+    for (let i = 0; i < toI32(this.nlSemis.length); i++) {
+      const p = this.nlSemis[i];
+      if (p >= this.t.st(n) && p < this.t.en(n)) {
         return true;
       }
     }
@@ -1149,7 +1048,7 @@ export class KPasses {
       return;
     }
     const leaf = this.leftLeaf(last);
-    const at = this.mapped ? this.mapPos(t.en(leaf), true) : t.en(leaf);
+    const at = t.en(leaf);
     this.edit(at, at, ",");
   }
 
