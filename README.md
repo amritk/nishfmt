@@ -8,7 +8,8 @@ CSharpier), and it is 4 to 76 times faster than that formatter, depending on
 the language and the number of cores. It uses each tool's default settings
 (for Kotlin, ktfmt's `--kotlinlang-style`; for C#, CRLF line endings) and
 reads no style configuration, except the language version and page width
-Dart takes from the project; see [Settings](#settings).
+Dart takes from the project and the `.rubocop.yml` RuboCop reads for each
+Ruby file; see [Settings](#settings).
 
 nishfmt is written in [Nish](https://github.com/amritk/nish), a static subset
 of TypeScript compiled ahead of time to a native binary. Each formatter
@@ -57,7 +58,9 @@ pinned to one core:
   over the directory.
 - nishfmt picks the language from the file name: `.cpp .cc .cxx .hpp .hh
   .hxx .h`, `.java`, `.kt .kts`, `.cs`, `.dart`, `.swift`, `.rs`, and
-  RuboCop's default `Include` for Ruby (`.rb`, `Gemfile`, `.gemspec`, ...).
+  for Ruby, the files RuboCop's own walk picks (its `AllCops` `Include` and
+  `Exclude`, `.rb`, `Gemfile`, `.gemspec`, ... by default), and a `.rbi` file
+  or a file with a Ruby shebang named on the command line.
 
 [Benchmarks](docs/benchmarks.md) says how each corpus was built and how to
 rerun every number.
@@ -68,10 +71,10 @@ nishfmt formats each language the way its reference tool does at one fixed
 setting: the tool's defaults, except for Kotlin, which follows ktfmt's
 `--kotlinlang-style` rather than its default (Meta) style, and C#, below.
 It reads no style configuration:
-`.clang-format`, `rustfmt.toml`, `.rubocop.yml`, `.swiftformat`,
-`.csharpierrc` and `.editorconfig` are all ignored. The one exception is
-Dart, whose language version and page width `dart format` takes from the
-project (below).
+`.clang-format`, `rustfmt.toml`, `.swiftformat`, `.csharpierrc` and
+`.editorconfig` are all ignored. The exceptions are Dart, whose language
+version and page width `dart format` takes from the project, and Ruby, which
+reads `.rubocop.yml` (both below).
 
 - **Java, Swift:** the tool's defaults: google-java-format's Google
   style and SwiftFormat's default rules. google-java-format 2.0.0 runs as on
@@ -123,8 +126,26 @@ project (below).
   skip message says which project file stopped it, and why. An `include: package:...` in
   `analysis_options.yaml` is one: it resolves only through
   `.dart_tool/package_config.json`, so run `dart pub get` first.
-- **Ruby:** `rubocop -a`: every cop RuboCop enables by default, with its safe
-  corrections only, targeting Ruby 3.3.
+- **Ruby:** `rubocop -a`, with the configuration RuboCop reads for each
+  file: the nearest `.rubocop.yml` (else the user's, else none) with its
+  `inherit_from` files and `inherit_mode`, departments, and each cop's
+  `Enabled`, `Include`, `Exclude`, `AutoCorrect`, `Safe` and `Severity`;
+  `TargetRubyVersion` (or `.ruby-version`, `.tool-versions`, `Gemfile.lock`
+  or a gemspec, as RuboCop finds it) and `NewCops`; and directive comments
+  that opt a cop in. A directory is walked as RuboCop walks it (its
+  `AllCops` `Include` and `Exclude`, hidden directories, Ruby shebangs;
+  `.gitignore` is not read). nishfmt matches RuboCop for Ruby 3.3 and the
+  cops RuboCop enables by default, with their default parameters. A file
+  whose configuration asks for more, such as another `TargetRubyVersion`
+  (RuboCop's default with no configuration is 2.7), a pending cop that
+  `NewCops: enable` turns on, or a changed parameter like `EnforcedStyle` or
+  `Max`, is left untouched with `skipped <path> (unsupported configuration:
+  ...)`, and fails the run, as a file RuboCop would format differently.
+  `RUBOCOP_OPTS` and `RUBOCOP_TARGET_RUBY_VERSION` are ignored. Where
+  `rubocop -a` reports an error, nishfmt prints the same line (`Infinite
+  loop detected in ...`) and leaves the file as RuboCop does; a file that
+  does not parse gets RuboCop's `Lint/Syntax` offense, and
+  `Lint/ScriptPermission`'s `chmod +x` is made in `-i` mode.
 - **C++:** the one exception. clang-format's own default is LLVM style at 80
   columns; nishfmt uses LLVM style at 120, and `--width` and `--indent`
   change the column limit and indent width.
@@ -215,12 +236,18 @@ stops changing, so that one clang-format run leaves it as it is; a file
 that never settles is skipped too. In C++, a `// nishfmt off` ...
 `// nishfmt on` region is left as written.
 
-Exit status: 0; 1 with --check when a file would change; 2 for a bad command
-line. A skipped file does not change it.
+Ruby follows the .rubocop.yml RuboCop reads for each file; a configuration
+nishfmt cannot follow leaves the file untouched.
+
+Exit status: 0; 1 with --check when a file would change; 1 without --check
+when `rubocop -a` would exit 1 for a Ruby file (an offense left, an error, or
+a file nishfmt left untouched); 2 for a bad command line. Other skipped
+files do not change it.
 ```
 
 Directories are walked recursively, skipping hidden entries and honouring
-basic `.gitignore` patterns. Each run ends with a summary line:
+basic `.gitignore` patterns, except for Ruby, whose files are the ones
+RuboCop's walk finds (see [Settings](#settings)). Each run ends with a summary line:
 
 ```text
 nishfmt: 30194 files, reformatted 30163, skipped 0; 108.8 MB in 2040 ms (53 MB/s, 4 workers)
@@ -230,8 +257,10 @@ A file whose formatter crashes (a nishfmt bug: please report it) takes down
 only the worker process formatting it. The rest of the run goes on, the file
 is left untouched with `nishfmt: skipped <path> (formatter crashed)` on
 stderr, even under `-q`, and the summary counts it among the skipped:
-`skipped 3 (1 crashed)`. Like any skipped file, it does not change the exit
-status, so one file nishfmt cannot handle never fails a run.
+`skipped 3 (1 crashed)`. Like any skipped file but a Ruby one, it does not
+change the exit status, so one file nishfmt cannot handle never fails a run;
+a Ruby file left untouched exits 1, since nishfmt cannot vouch that
+`rubocop -a` would pass it.
 
 A formatter that reaches a state its own checks rule out (also a bug)
 faults instead: the file is left untouched with

@@ -59,14 +59,25 @@ out.append('  // FFRBONLY: run only these cops (comma-separated names).')
 out.append('  only: string = "";')
 out.append('  // Run the detection-only cops too (the pass before RedundantCopDisableDirective).')
 out.append('  detect: boolean = false;')
+out.append('  // The cops the file\'s configuration runs (null: every cop), and of those')
+out.append('  // the ones whose corrections are not applied (AutoCorrect off, unsafe).')
+out.append('  cfgRun: Set<string> | null = null;')
+out.append('  cfgNoFix: Set<string> | null = null;')
+out.append('  // The cops whose offenses the last pass corrected, in registry order.')
+out.append('  corrected: string[];')
 out.append('')
 out.append('  constructor() {')
 for _, _, cls, _, _ in cops:
     out.append(f'    this.{field(cls)} = new {cls}();')
 out.append('    this.cops = [' + ', '.join(f'this.{field(c[2])}.c' for c in cops) + '];')
+out.append('    this.corrected = [];')
 out.append('  }')
 out.append('''
   private on(name: string): boolean {
+    const run = this.cfgRun;
+    if (run !== null && !run.has(name)) {
+      return false;
+    }
     if (this.only.length === 0) {
       return true;
     }
@@ -81,10 +92,16 @@ for _, name, cls, _, detect in cops:
     out.append(f'    if ({cond}) {{\n      this.{f}.run(src);\n    }} else {{\n      this.{f}.c.begin(src);\n    }}')
 out.append('''    const merged = new RbRewriter(src.n);
     const applied: string[] = [];
+    const noFix = this.cfgNoFix;
+    this.corrected = [];
     for (const c of this.cops) {
-      if (c.rw.empty()) {
+      // A cop whose correction is not applied leaves its offenses uncorrected.
+      if (c.rw.empty() || (noFix !== null && noFix.has(c.name))) {
         continue;
       }
+      // Its offenses count as corrected even when the team drops its
+      // corrections (Base#attempt_correction sets the status first).
+      this.corrected.push(c.name);
       let skip = false;
       for (const o of applied) {
         if (rbIncompatible(c.name, o)) {

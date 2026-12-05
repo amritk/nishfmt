@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Formats a copy of $CORPUS/<lang>/raw with nishfmt and compares it with the
 # reference output in $CORPUS/<lang>/ref, leaving out the files the reference
-# tool rejected.
+# tool rejected. (Ruby's copy reads $CORPUS/rb/rubocop.yml, the
+# configuration mk.sh ran RuboCop with, from $WORK/rb/.rubocop.yml.)
 #
 #   cmp.sh <nishfmt-binary> <lang> [nishfmt options...]
 #
@@ -16,6 +17,9 @@ CORPUS=${CORPUS:-$here/../work/corpus} WORK=${WORK:-$here/../work/out}
 CORPUS=$(cd "$CORPUS" && pwd) && mkdir -p "$WORK" && WORK=$(cd "$WORK" && pwd) || exit 2
 d=$CORPUS/$lang w=$WORK/$lang
 rm -rf "$w" && mkdir -p "$w" && cp -r "$d/raw" "$w/out"
+# Ruby: nishfmt reads the .rubocop.yml above each file as RuboCop does; this
+# one, above out/, is the configuration mk.sh gave RuboCop (with -c).
+[ "$lang" = rb ] && cp "$d/rubocop.yml" "$w/.rubocop.yml"
 s=$(date +%s.%N)
 "$bin" -i -q "$@" "$w/out"
 e=$(date +%s.%N)

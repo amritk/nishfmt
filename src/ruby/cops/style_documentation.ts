@@ -195,13 +195,6 @@ export class CopStyleDocumentation {
 
   run(src: RbSource): void {
     this.c.begin(src);
-    let path = src.p.st.path;
-    while (path.startsWith("./")) {
-      path = path.substring(2, toI32(path.length));
-    }
-    if (path.startsWith("spec/") || path.startsWith("test/")) {
-      return;
-    }
     let built = false;
     const a = src.a;
     for (const n of src.pre) {

@@ -260,12 +260,14 @@ const ldhSplitWs = (s: string): string[] => {
 };
 
 /**
- * CommentConfig#cop_opted_in?: a directive comment opts the cop in for this
+ * CommentConfig#opt_in_cops: the cops a directive comment opts in for this
  * file (`# rubocop:enable Name`, `enable-next`, or `+Name` in a push/next).
- * The Team then runs the cop whatever its configuration or
- * TargetRubyVersion support says (Team#roundup_relevant_cops).
+ * The Team then runs such a cop whatever its configuration or
+ * TargetRubyVersion support says, unless the file is excluded from it
+ * (Team#roundup_relevant_cops).
  */
-export const ldhOptedIn = (src: RbSource, reg: LdhRegistry, cop: string): boolean => {
+export const ldhOptedInNames = (src: RbSource, reg: LdhRegistry): Set<string> => {
+  const out = new Set<string>();
   for (let ci = 0; ci < toI32(src.commS.length); ci++) {
     const d = new LdhDirective(src, ci);
     if (!d.ok || !d.hasCops) {
@@ -280,9 +282,7 @@ export const ldhOptedIn = (src: RbSource, reg: LdhRegistry, cop: string): boolea
         const name = spec.substring(1, toI32(spec.length));
         const names: string[] = reg.isDept(name) ? reg.namesForDept(name) : [name];
         for (const n of names) {
-          if (reg.qualified(n) === cop) {
-            return true;
-          }
+          out.add(reg.qualified(n));
         }
       }
       continue;
@@ -292,10 +292,11 @@ export const ldhOptedIn = (src: RbSource, reg: LdhRegistry, cop: string): boolea
     }
     const names = d.mode === "enable-next" ? d.copNames(reg) : d.rawCopNames();
     for (const n of names) {
-      if (n === cop) {
-        return true;
-      }
+      out.add(n);
     }
   }
-  return false;
+  return out;
 };
+
+/** CommentConfig#cop_opted_in?. */
+export const ldhOptedIn = (src: RbSource, reg: LdhRegistry, cop: string): boolean => ldhOptedInNames(src, reg).has(cop);

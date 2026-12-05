@@ -20,7 +20,7 @@ export class CopStyleFrozenStringLiteralComment {
 
   run(src: RbSource): void {
     this.c.begin(src);
-    if (src.tokT.length === 0 || src.p.st.path.endsWith(".arb")) {
+    if (src.tokT.length === 0) {
       return;
     }
     // frozen_string_literal_comment_exists?: a leading comment line with a valid value.

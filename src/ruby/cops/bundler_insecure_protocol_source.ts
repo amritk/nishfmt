@@ -7,7 +7,6 @@
 import { NT_SEND, NT_SYM, V_NIL } from "../ast";
 import { RbCop } from "../cop";
 import { RbSource } from "../source";
-import { rbGemfileIncluded } from "./bundler_gem_help";
 
 export class CopBundlerInsecureProtocolSource {
   c: RbCop;
@@ -18,9 +17,6 @@ export class CopBundlerInsecureProtocolSource {
 
   run(src: RbSource): void {
     this.c.begin(src);
-    if (!rbGemfileIncluded(src.p.st.path)) {
-      return;
-    }
     const a = src.a;
     for (const n of src.pre) {
       if (a.type(n) !== NT_SEND || a.kid(n, 0) !== V_NIL || a.nKid(n) !== 3 || a.text(a.kid(n, 1)) !== "source") {

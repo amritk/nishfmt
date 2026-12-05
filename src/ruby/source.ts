@@ -51,6 +51,12 @@ export class RbSource {
   dirNames: string[];
   dirFrom: i32[];
   dirTo: i32[];
+  // Each registered cop's state under the file's configuration, for
+  // directive comments (RbFileConfig.state); null: RuboCop's defaults.
+  cfgState: Map<string, i32> | null = null;
+  // Whether Lint/ScriptPermission takes the file as executable: in every pass
+  // after the first, once that pass's correction has run chmod +x on it.
+  assumeExecutable: boolean = false;
 
   constructor(pts: i32[], path: string) {
     this.pts = pts;

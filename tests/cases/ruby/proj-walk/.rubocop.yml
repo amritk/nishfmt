@@ -1,0 +1,9 @@
+inherit_mode:
+  merge:
+    - Include
+AllCops:
+  TargetRubyVersion: 3.3
+  Include:
+    - "**/*.rbi"
+  Exclude:
+    - "skip/**/*"

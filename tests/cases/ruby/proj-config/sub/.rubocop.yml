@@ -1,0 +1,6 @@
+inherit_from: ../.rubocop.yml
+
+Style/RedundantSelf:
+  Enabled: false
+Layout/EmptyLinesAroundMethodBody:
+  AutoCorrect: true

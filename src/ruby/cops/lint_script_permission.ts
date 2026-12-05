@@ -1,6 +1,8 @@
 // Lint/ScriptPermission (detection only: its correction is a chmod, which
 // changes no source text): a file that starts with `#!` but that its user
-// cannot execute. The offense is the shebang comment.
+// cannot execute. The offense is the shebang comment. formatRuby decides the
+// chmod (RubyEngine.chmod) and the caller makes it; the passes after it take
+// the file as executable (RbSource.assumeExecutable).
 //
 // Ported from RuboCop 1.92.3 (MIT License, Copyright (c) 2012-24 Bozhidar
 // Batsov).
@@ -26,7 +28,7 @@ export class CopLintScriptPermission {
     // executable?: File.stat(path).executable? (as root: any execute bit). A
     // path that is not there (stdin) counts as executable.
     const path = src.p.st.path;
-    if (path.length === 0 || realpathSync(path) === null || isExecutableSync(path)) {
+    if (src.assumeExecutable || path.length === 0 || realpathSync(path) === null || isExecutableSync(path)) {
       return;
     }
     this.c.offense(atI32(src.commS, 0), atI32(src.commE, 0));

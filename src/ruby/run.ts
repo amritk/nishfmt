@@ -9,6 +9,9 @@ import { add32 } from "../core/arr";
 import { fault } from "../core/fault";
 import { Out } from "../core/out";
 import { rbSplitComma } from "./ast";
+import { RbFileConfig, rbConfigFor, rbConfigOptIn } from "./config";
+import { ldhOptedInNames } from "./cops/lint_detect_help";
+import { LdhRegistry } from "./cops/lint_directive_help";
 import { rbEncodingHandled } from "./encoding";
 import { RbSource } from "./source";
 import { RbTeam } from "./team";
@@ -101,12 +104,32 @@ const rbEncode = (s: string): i32[] => {
 
 export class RubyEngine {
   team: RbTeam;
+  // The registry's names and departments, for the directives that opt a cop in.
+  reg: LdhRegistry;
+  // What formatRuby found, for the caller to report: the configuration it
+  // read (null before), why it left the file alone ("" for a file that does
+  // not parse, or one it does not handle), the errors RuboCop prints for it,
+  // and whether `rubocop -a` would fail on the file (an offense left, an
+  // error, or a file nishfmt left alone).
+  cfg: RbFileConfig | null = null;
+  why: string = "";
+  errors: string[];
   debug: boolean = false;
   // FFRBOFFENSES: print the final pass's offenses (to check cops against RuboCop's).
   dumpOffenses: boolean = false;
+  failed: boolean = false;
+  // Whether `rubocop -a` runs chmod +x on the file: Lint/ScriptPermission's
+  // correction in the first pass, which the caller makes when it writes.
+  chmod: boolean = false;
+  // Whether the first pass ran that correction (rbScriptOffense).
+  scriptFix: boolean = false;
+  // The passes run so far over the file, for the ones after the chmod.
+  passes: i32 = 0;
 
   constructor() {
     this.team = new RbTeam();
+    this.reg = new LdhRegistry();
+    this.errors = [];
     this.dumpOffenses = getenv("FFRBOFFENSES") !== null;
     const only = getenv("FFRBONLY");
     if (only !== null) {
@@ -134,12 +157,13 @@ const rbDumpOffenses = (e: RubyEngine, path: string, src: RbSource): void => {
 
 /** The outcome of one inspection loop. */
 class RbLoopResult {
-  ok: boolean = true; // false: a source does not parse, or is read in an encoding this port does not match
-  changed: boolean = false;
   text: string = "";
   pts: i32[];
   last: RbSource | null = null; // the source of the pass that corrected nothing
+  ok: boolean = true; // false: a source does not parse, or is read in an encoding this port does not match
+  changed: boolean = false;
   looped: boolean = false; // stopped by the infinite-loop check
+  syntax: boolean = false; // a source did not parse (Lint/Syntax)
 
   constructor(pts: i32[]) {
     this.pts = pts;
@@ -206,11 +230,137 @@ const rbScriptParses = (pts: i32[], path: string): boolean => {
 /** The code point at `i`, or -1. */
 const rbAtPt = (pts: i32[], i: i32): i32 => (i >= 0 && i < pts.length ? pts[i] : -1);
 
+/** Whether `a` and `b` hold the same code points. */
+const rbSamePts = (a: i32[], b: i32[]): boolean => {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length && i < b.length; i++) {
+    if (a[i] !== b[i]) {
+      return false;
+    }
+  }
+  return true;
+};
+
+/**
+ * Sets the team's cops for one pass over `rs` (Team#roundup_relevant_cops):
+ * the configuration's, and any its directive comments opt in, which run
+ * whatever the configuration enables unless the file is excluded from them.
+ * Answers false when an opted-in cop is one nishfmt cannot run as RuboCop
+ * would, with the reason in `e.why`.
+ */
+const rbPassCops = (e: RubyEngine, rs: RbSource): boolean => {
+  const cfg = e.cfg;
+  if (cfg === null) {
+    return true;
+  }
+  rs.cfgState = cfg.state;
+  e.team.cfgRun = cfg.run;
+  e.team.cfgNoFix = cfg.noFix;
+  if (!rs.hasDirectiveText || rs.commS.length === 0) {
+    return true;
+  }
+  const extra: string[] = [];
+  const extraNoFix: string[] = [];
+  for (const name of ldhOptedInNames(rs, e.reg)) {
+    if (cfg.run.has(name)) {
+      continue;
+    }
+    const how = rbConfigOptIn(cfg, name);
+    if (how === 0) {
+      e.why = `unsupported configuration: ${name}, which a directive opts in`;
+      return false;
+    }
+    if (how === 1) {
+      extra.push(name);
+    } else if (how === 2) {
+      extraNoFix.push(name);
+    }
+  }
+  if (extra.length > 0 || extraNoFix.length > 0) {
+    const run = new Set<string>();
+    const noFix = new Set<string>();
+    for (const n of cfg.run) {
+      run.add(n);
+    }
+    for (const n of cfg.noFix) {
+      noFix.add(n);
+    }
+    for (const n of extra) {
+      run.add(n);
+    }
+    for (const n of extraNoFix) {
+      run.add(n);
+      noFix.add(n);
+    }
+    e.team.cfgRun = run;
+    e.team.cfgNoFix = noFix;
+  }
+  return true;
+};
+
+/**
+ * The cops the last pass names in InfiniteCorrectionLoop's message, in
+ * registry order, each once: the cops with an offense in it (the earlier
+ * passes' offenses are narrowed to the corrected ones, team.corrected).
+ * Team#investigate runs only the cops that may correct (Base#autocorrect?)
+ * while one corrects, so the cops that never correct under `-a`, and those
+ * whose AutoCorrect is off, are not named. Lint/ScriptPermission corrects (a
+ * chmod) but is detection-only here: `script` says whether it had an offense
+ * in this pass.
+ */
+const rbPassCauses = (e: RubyEngine, script: boolean): string[] => {
+  const out: string[] = [];
+  const noFix = e.team.cfgNoFix;
+  for (const c of e.team.cops) {
+    if (c.name === "Lint/ScriptPermission" ? script : c.offS.length > 0 && (noFix === null || !noFix.has(c.name))) {
+      out.push(c.name);
+    }
+  }
+  return out;
+};
+
+/**
+ * Whether Lint/ScriptPermission has an offense in the first pass over `rs`,
+ * when it runs; `e.scriptFix` says whether that pass runs its correction,
+ * FileUtils.chmod('+x'): the cop may correct and the offense is on a line it
+ * is not disabled on. Base#add_offense runs the correction at once, and the
+ * offense, which corrected no text, stays only while no later pass narrows
+ * the offenses to the corrected ones.
+ */
+const rbScriptOffense = (e: RubyEngine, rs: RbSource): boolean => {
+  const name = "Lint/ScriptPermission";
+  const run = e.team.cfgRun;
+  const noFix = e.team.cfgNoFix;
+  e.scriptFix = false;
+  if ((run !== null && !run.has(name)) || (noFix !== null && noFix.has(name))) {
+    return false;
+  }
+  const c = e.team.lintScriptPermission;
+  c.run(rs);
+  const offS = c.c.offS;
+  const offE = c.c.offE;
+  for (let i = 0; i < offS.length && i < offE.length; i++) {
+    if (rs.copEnabledAt(name, rs.line(offS[i]), rs.line(offE[i]))) {
+      e.scriptFix = true;
+    }
+  }
+  const any = offS.length > 0;
+  c.c.begin(rs);
+  return any;
+};
+
 /** Runner#do_inspection_loop from `pts`. */
 const rbInspectionLoop = (e: RubyEngine, path: string, pts0: i32[]): RbLoopResult => {
   const res = new RbLoopResult(pts0);
   let pts = pts0;
+  // Runner#iterate_until_no_changes: every source the loop has inspected,
+  // the first included, and the cops each pass names (rbPassCauses), for
+  // the error an infinite loop raises.
   const seen: string[] = [];
+  const causes: string[] = [];
+  let lastCauses = "";
   for (let it = 0; it < RB_MAX_ITERATIONS; it++) {
     const rs = new RbSource(pts, path);
     // A source that does not parse ends RuboCop's loop: the first one is
@@ -218,38 +368,123 @@ const rbInspectionLoop = (e: RubyEngine, path: string, pts0: i32[]): RbLoopResul
     // Either way the file is left as it is.
     if (!rs.valid || !rbEncodingHandled(rs)) {
       res.ok = false;
+      res.syntax = !rs.valid;
       return res;
     }
+    if (!rbPassCops(e, rs)) {
+      res.ok = false;
+      return res;
+    }
+    let script = false;
+    if (e.passes === 0) {
+      script = rbScriptOffense(e, rs);
+      e.chmod = script && e.scriptFix;
+    } else {
+      rs.assumeExecutable = e.chmod;
+    }
+    e.passes = add32(e.passes, 1);
     const rw = e.team.run(rs);
     if (rw === null) {
       res.last = rs;
       return res;
     }
+    causes.push(e.team.corrected.join(", "));
+    lastCauses = rbPassCauses(e, script).join(", ");
     res.text = rw.process(pts);
     res.changed = true;
+    const next = rbEncode(res.text);
     // Runner#check_for_infinite_loop: a source seen before ends the loop.
-    for (const s of seen) {
-      if (s === res.text) {
-        res.looped = true;
+    let start = -1;
+    if (rbSamePts(next, pts0)) {
+      start = 0;
+    }
+    for (let j = 0; j < seen.length && start < 0; j++) {
+      if (seen[j] === res.text) {
+        start = j + 1;
       }
     }
-    if (res.looped) {
+    if (start >= 0) {
+      res.looped = true;
+      rbLoopError(e, path, causes, start, lastCauses);
       return res;
     }
     seen.push(res.text);
-    pts = rbEncode(res.text);
+    pts = next;
     res.pts = pts;
   }
+  // Past MAX_ITERATIONS RuboCop names the last pass alone.
   res.looped = true;
+  rbLoopError(e, path, causes, causes.length, lastCauses);
   return res;
 };
 
-/** Formats one Ruby file into `out`; false leaves it alone (does not parse, or not handled). */
+/**
+ * InfiniteCorrectionLoop's message, from pass `start` on: each pass's cops
+ * joined with `, `, the passes with ` -> `; the last pass names `last`.
+ */
+const rbLoopError = (e: RubyEngine, path: string, causes: string[], start: i32, last: string): void => {
+  const parts: string[] = [];
+  for (let i = 0; i < causes.length; i++) {
+    if (i >= start && i + 1 < causes.length) {
+      parts.push(causes[i]);
+    }
+  }
+  parts.push(last);
+  const cfg = e.cfg;
+  const abs = cfg !== null && cfg.abs.length > 0 ? cfg.abs : path;
+  e.errors.push(`Infinite loop detected in ${abs} and caused by ${parts.join(" -> ")}`);
+};
+
+/**
+ * Whether an offense of the last pass over `rs` fails `rubocop -a`: one on
+ * a line its cop is not disabled on, from a cop whose Severity is above
+ * info (Runner#considered_failure? at the default fail level). The pass ran
+ * with the detection-only cops (team.detect).
+ */
+const rbOffenseFails = (e: RubyEngine, rs: RbSource): boolean => {
+  const cfg = e.cfg;
+  const run = e.team.cfgRun;
+  for (const c of e.team.cops) {
+    if (run !== null && !run.has(c.name)) {
+      continue;
+    }
+    if (cfg !== null && cfg.info.has(c.name)) {
+      continue;
+    }
+    const offS = c.offS;
+    const offE = c.offE;
+    for (let i = 0; i < offS.length && i < offE.length; i++) {
+      if (rs.copEnabledAt(c.name, rs.line(offS[i]), rs.line(offE[i]))) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
+/**
+ * Formats one Ruby file into `out` as `rubocop -a` would, with the
+ * configuration RuboCop reads for it; false leaves it alone (it does not
+ * parse, or nishfmt does not handle it or its configuration). Either way
+ * `e.failed` says whether `rubocop -a` would exit non-zero for it, and
+ * `e.errors` holds the errors RuboCop prints.
+ */
 export const formatRuby = (e: RubyEngine, path: string, src: u8[], n: i32, out: Out): boolean => {
+  e.why = "";
+  e.failed = true;
+  e.errors = [];
+  e.chmod = false;
+  e.passes = 0;
   if (n < 0 || n > src.length) {
     fault();
     return false;
   }
+  const cfg = rbConfigFor(path);
+  if (!cfg.ok) {
+    e.why = `unsupported configuration: ${cfg.why}`;
+    return false;
+  }
+  e.cfg = cfg;
   for (let i = 0; i < n && i < src.length; i++) {
     if (toI32(src[i]) === 13) {
       return false;
@@ -261,33 +496,54 @@ export const formatRuby = (e: RubyEngine, path: string, src: u8[], n: i32, out: 
   }
   let r = rbInspectionLoop(e, path, pts0);
   if (!r.ok) {
+    if (r.syntax) {
+      e.errors.push(`${path}: F: Lint/Syntax: the source does not parse`);
+    }
     return false;
   }
+  let fails = r.looped;
   // Runner#add_redundant_disables: one pass of Lint/RedundantCopDisableDirective
   // over the settled source, reading the last pass's offenses; when it
-  // corrects, the inspection loop runs again on the result.
+  // corrects, the inspection loop runs again on the result. The
+  // detection-only cops run once on the settled source: their offenses
+  // decide the exit status, and RedundantCopDisableDirective reads them.
   const last = r.last;
-  // (disabled_line_ranges is never empty: config-disabled cops count, so any
-  // file with a directive comment is checked.) The detection-only cops run
-  // once, on the settled source, when their offenses are wanted: for
-  // RedundantCopDisableDirective, or FFRBOFFENSES.
-  const wantRcdd = last !== null && e.team.only.length === 0 && last.hasDirectiveText;
-  if (last !== null && (wantRcdd || e.dumpOffenses)) {
+  if (last !== null) {
     e.team.detect = true;
     e.team.run(last);
     e.team.detect = false;
     if (e.dumpOffenses) {
       rbDumpOffenses(e, path, last);
     }
+    fails = fails || rbOffenseFails(e, last);
   }
-  if (last !== null && wantRcdd) {
+  // (disabled_line_ranges is never empty: config-disabled cops count, so any
+  // file with a directive comment is checked.)
+  const rcddName = "Lint/RedundantCopDisableDirective";
+  const run = e.team.cfgRun;
+  const noFix = e.team.cfgNoFix;
+  if (last !== null && e.team.only.length === 0 && last.hasDirectiveText && (run === null || run.has(rcddName))) {
     const rcdd = e.team.lintRedundantCopDisableDirective;
     rcdd.runWith(last, e.team.cops, true);
-    if (!rcdd.c.rw.empty()) {
+    if (noFix !== null && noFix.has(rcddName)) {
+      // Its offenses stay, uncorrected.
+      fails = fails || rcdd.c.offS.length > 0;
+    } else if (!rcdd.c.rw.empty()) {
       const text = rcdd.c.rw.process(last.pts);
       const r2 = rbInspectionLoop(e, path, rbEncode(text));
       if (!r2.ok) {
+        if (r2.syntax) {
+          e.errors.push(`${path}: F: Lint/Syntax: the source does not parse`);
+        }
         return false;
+      }
+      fails = fails || r2.looped;
+      const last2 = r2.last;
+      if (last2 !== null) {
+        e.team.detect = true;
+        e.team.run(last2);
+        e.team.detect = false;
+        fails = fails || rbOffenseFails(e, last2);
       }
       if (!r2.changed) {
         r2.text = text;
@@ -297,12 +553,14 @@ export const formatRuby = (e: RubyEngine, path: string, src: u8[], n: i32, out: 
     }
   }
   if (!r.changed) {
+    e.failed = fails;
     out.range(src, 0, n);
     return true;
   }
   if (!rbScriptParses(rbEncode(r.text), path)) {
     return false;
   }
+  e.failed = fails;
   out.str(r.text);
   return true;
 };

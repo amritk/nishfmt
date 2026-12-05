@@ -16,6 +16,8 @@ nishfmt is MIT licensed ([LICENSE](LICENSE)). Its formatters for Java, Kotlin, R
 | Ruby | racc 1.8.1 | Ruby License / BSD-2-Clause | Copyright (c) 1999-2006 Minero Aoki | `src/ruby/parser.ts` (the parser driver) |
 | Ruby | regexp_parser 2.13.4 | MIT | Copyright (c) 2010-2026 Ammar Ali | `src/ruby/` |
 | Ruby | unicode-display_width 3.3.0 | MIT | Copyright (c) 2011, 2015-2025 Jan Lelis | `src/ruby/` |
+| Ruby | Ruby 3.3.6's dir.c and file.c (File.fnmatch, brace expansion, File.expand_path) | Ruby License / BSD-2-Clause | Copyright (C) 1993-2013 Yukihiro Matsumoto | `src/ruby/cfgpath.ts` |
+| Ruby | Psych 5.1.2 (ScalarScanner: how YAML scalars become Ruby values) | MIT | Copyright 2009 Aaron Patterson, et al. | `src/ruby/cfgval.ts` |
 | Swift | SwiftFormat 0.64.7 | MIT | Copyright (c) 2016 Nick Lockwood | `src/swift/` |
 | Swift | the Unicode Character Database 15.0 and 15.1 | Unicode-3.0 | Copyright © Unicode, Inc. | `src/swift/unicode_data.ts` (generated tables) |
 | Rust | rustfmt 1.10.0 | MIT OR Apache-2.0 | Copyright The Rust Project Developers | `src/rust/` |
@@ -32,7 +34,7 @@ nishfmt uses the reference tools only to check its output. None of them is bundl
 
 ## MIT License
 
-Applies to RuboCop, rubocop-ast, the parser gem, regexp_parser, unicode-display_width, SwiftFormat, CSharpier and Roslyn, with the copyright lines in the table above, and to rustfmt, rustc, rustc-literal-escaper, unicode-ident, unicode-properties and unicode-width at the user's choice of MIT or Apache-2.0.
+Applies to RuboCop, rubocop-ast, the parser gem, regexp_parser, unicode-display_width, Psych, SwiftFormat, CSharpier and Roslyn, with the copyright lines in the table above, and to rustfmt, rustc, rustc-literal-escaper, unicode-ident, unicode-properties and unicode-width at the user's choice of MIT or Apache-2.0.
 
 ```text
 Copyright (c) <year> <copyright holders>
@@ -304,6 +306,35 @@ racc is distributed under the Ruby License or the following BSD-2-Clause terms; 
 
 ```text
 Copyright (C) 2019 Yukihiro Matsumoto. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in the
+documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+SUCH DAMAGE.
+```
+
+## Ruby
+
+Ruby is distributed under the Ruby License or the following BSD-2-Clause terms (its BSDL file); nishfmt uses dir.c and file.c under the latter.
+
+```text
+Copyright (C) 1993-2013 Yukihiro Matsumoto. All rights reserved.
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions

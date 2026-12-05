@@ -8,7 +8,6 @@
 import { NT_BLOCK, NT_CSEND, NT_NUMBLOCK, NT_SEND } from "../ast";
 import { RbCop } from "../cop";
 import { RbSource } from "../source";
-import { rbGemspecIncluded } from "./bundler_gem_help";
 import { RbLayLines } from "./layout_empty_help";
 import { mtxCheckCodeLength } from "./metrics_help";
 import { ssxClassConstructor } from "./style_syntax_help";
@@ -23,9 +22,6 @@ export class CopMetricsBlockLength {
 
   run(src: RbSource): void {
     this.c.begin(src);
-    if (rbGemspecIncluded(src.p.st.path)) {
-      return;
-    }
     const L = new RbLayLines(src);
     for (const n of src.pre) {
       const t = src.a.type(n);
