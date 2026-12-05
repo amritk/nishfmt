@@ -902,6 +902,7 @@ export const lex = (d: Doc): boolean => {
   let gtHalf = -1; // where the second `>` of a `>>` split in two stands
   // (The columns of token `t` are written once it is lexed, in one place
   // that checks they hold it.)
+  let depth = 0; // parentheses and brackets open outside directives
   let tNl = 0;
   let tWs = 0;
   let tUnesc = 0;
@@ -1603,6 +1604,23 @@ export const lex = (d: Doc): boolean => {
     ) {
       fault();
       return false;
+    }
+    // A comment outside a directive and outside any parentheses or
+    // brackets that only escaped newlines part from the token before:
+    // clang-format's isOnNewLine counts unescaped ones only, so it joins the
+    // line that token ends (after `;`, `{`, `}`, a label's `:`, an `if`'s
+    // `)`) as its trailing comment, which nishfmt's parser, reading any
+    // newline as a new line, does not model. (Within an expression the two
+    // agree.)
+    if (k === K_COMMENT && tNl > 0 && tUnesc === 0 && !inPP && depth === 0) {
+      ok = false;
+    }
+    if (!inPP) {
+      if ((k === P_LPAREN || k === P_LSQUARE) && depth < 1073741823) {
+        depth++;
+      } else if ((k === P_RPAREN || k === P_RSQUARE) && depth > 0) {
+        depth--;
+      }
     }
     nlA[t] = tNl;
     wsA[t] = tWs;

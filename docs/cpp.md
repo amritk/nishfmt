@@ -20,6 +20,17 @@ against clang-format's behaviour and source.
   A `#` after code on the line is not a directive to either, and is
   formatted; `tests/cases/hash_after_code_and_comment.cpp` guards that, and
   fails on a lexer that skips every `#` not first on its line.
+- whole files with a comment, outside a directive and outside any
+  parentheses or brackets, that only line splices part from the code before
+  it (`int x = 1; \`, newline, `// b`): clang-format's `isOnNewLine` counts
+  unescaped newlines only, so it joins the comment to the line before as its
+  trailing comment, which nishfmt's parser does not model
+  (`tests/cases/cpp/skip_comment_after_escaped_newline.cpp`). Inside a
+  directive or inside parentheses or brackets the two agree, and two guards
+  hold that, each failing on a one-line mutation that was run:
+  `comment_after_escaped_newline_in_directive.cpp` (the `!inPP` test
+  dropped) and `comment_after_escaped_newline_in_parens.cpp` (the depth test
+  dropped).
 - whole files whose output still changes when formatted again after eight
   runs ("does not settle"): no output passes a clang-format check.
 - whole files on which a run would change the code, not only its layout
