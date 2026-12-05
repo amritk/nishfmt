@@ -804,6 +804,12 @@ export class RbTeam {
   only: string = "";
   // Run the detection-only cops too (the pass before RedundantCopDisableDirective).
   detect: boolean = false;
+  // The cops the file's configuration runs (null: every cop), and of those
+  // the ones whose corrections are not applied (AutoCorrect off, unsafe).
+  cfgRun: Set<string> | null = null;
+  cfgNoFix: Set<string> | null = null;
+  // The cops whose offenses the last pass corrected, in registry order.
+  corrected: string[];
 
   constructor() {
     this.bundlerDuplicatedGem = new CopBundlerDuplicatedGem();
@@ -1594,9 +1600,14 @@ export class RbTeam {
       this.styleYodaCondition.c,
       this.styleZeroLengthPredicate.c,
     ];
+    this.corrected = [];
   }
 
   private on(name: string): boolean {
+    const run = this.cfgRun;
+    if (run !== null && !run.has(name)) {
+      return false;
+    }
     if (this.only.length === 0) {
       return true;
     }
@@ -3572,10 +3583,16 @@ export class RbTeam {
     }
     const merged = new RbRewriter(src.n);
     const applied: string[] = [];
+    const noFix = this.cfgNoFix;
+    this.corrected = [];
     for (const c of this.cops) {
-      if (c.rw.empty()) {
+      // A cop whose correction is not applied leaves its offenses uncorrected.
+      if (c.rw.empty() || (noFix !== null && noFix.has(c.name))) {
         continue;
       }
+      // Its offenses count as corrected even when the team drops its
+      // corrections (Base#attempt_correction sets the status first).
+      this.corrected.push(c.name);
       let skip = false;
       for (const o of applied) {
         if (rbIncompatible(c.name, o)) {

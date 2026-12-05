@@ -90,6 +90,19 @@ export class LdhRegistry {
     return this.state.has(name);
   }
 
+  /** The file's configuration in place of the defaults (RbFileConfig.state; null keeps them). */
+  useState(state: Map<string, i32> | null): void {
+    if (state === null) {
+      return;
+    }
+    for (const n of this.names) {
+      const v = state.get(n);
+      if (v !== undefined) {
+        this.state.set(n, v);
+      }
+    }
+  }
+
   /** Enabled under the configuration. */
   enabled(name: string): boolean {
     const v = this.state.get(name);
@@ -604,6 +617,7 @@ export class LdhConfig {
   index: Map<string, i32>;
 
   constructor(src: RbSource, reg: LdhRegistry) {
+    reg.useState(src.cfgState);
     this.src = src;
     this.reg = reg;
     this.dirs = [];

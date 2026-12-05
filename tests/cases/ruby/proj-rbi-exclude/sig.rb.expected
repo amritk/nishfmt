@@ -1,0 +1,11 @@
+# typed: strict
+
+class Foo
+  sig { returns(Integer) }
+  attr_accessor :bar
+
+  sig { params(bar: Integer).returns(Integer) }
+
+  sig { void }
+  def baz; end
+end

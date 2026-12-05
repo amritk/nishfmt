@@ -30,13 +30,6 @@ export class CopStyleNumericPredicate {
 
   run(src: RbSource): void {
     this.c.begin(src);
-    let path = src.p.st.path;
-    while (path.startsWith("./")) {
-      path = path.substring(2, toI32(path.length));
-    }
-    if (path.startsWith("spec/")) {
-      return;
-    }
     const a = src.a;
     for (const n of src.pre) {
       if (!ssxIs(src, n, NT_SEND) || a.nKid(n) !== 3) {

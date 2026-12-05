@@ -25,6 +25,24 @@ reads) are read from the RuboCop that is loaded:
     ruby genregistry.rb > ../../src/ruby/registry.ts
     npx biome format --write ../../src/ruby/registry.ts
 
+`src/ruby/config_table.ts` (RuboCop's default configuration, one JSON entry
+per section, each cop's defaults in short, and every registry name) is read
+from the RuboCop that is loaded the same way:
+
+    ruby genconfig.rb > ../../src/ruby/config_table.ts
+    npx biome format --write ../../src/ruby/config_table.ts
+
+`genproj.sh` writes the references of a project case,
+`tests/cases/ruby/proj-<name>/` (a directory with its own `.rubocop.yml`):
+`rubocop -a` on each file its `sources` lists, in a fresh copy, gives
+`<f>.expected`, `<f>.status`, the `Infinite loop detected` lines as `<f>.err`
+and a changed mode as `<f>.mode`; a case with a `walk` file runs
+`rubocop -a .` once instead. `tests/run.sh` says how each is checked. A
+`.gitignore` inside a case is part of it (RuboCop does not read it): add
+the files it names with `git add -f`.
+
+    bash genproj.sh ../../tests/cases/ruby/proj-<name>
+
 `src/ruby/builder.ts` (Builders::Default with RuboCop's flags) and
 `src/ruby/ast.ts` are hand-written. RuboCop parses TargetRubyVersion 3.3
 through Prism's parser-gem translation, so where Prism builds a different

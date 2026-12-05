@@ -1,0 +1,10 @@
+AllCops:
+  TargetRubyVersion: 3.3
+Style/RedundantReturn:
+  Enabled: false
+Layout/EmptyLinesAroundMethodBody:
+  AutoCorrect: false
+Style/Documentation:
+  Severity: info
+  Exclude:
+    - "sub/**/*"

@@ -16,6 +16,9 @@ bin=$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 fail=0 pass=0
+# A Ruby file copied to the scratch directory reads the configuration of
+# tests/cases/ruby/.rubocop.yml, as it did in its case directory.
+cp "$here/cases/ruby/.rubocop.yml" "$work/.rubocop.yml"
 
 # limited <cmd>...: runs it with a minute to finish, where timeout(1) exists
 # (macOS has none), so a formatter that never ends fails its case rather than
@@ -49,6 +52,8 @@ done
 
 # Other languages: each tests/cases/<lang>/<name>.<ext> with a <name>.expected
 # must format to it, and formatting the expected file must leave it unchanged.
+# (A Ruby file may exit 1 as well, as `rubocop -a` does on an offense it
+# leaves.)
 for src in "$here"/cases/*/*; do
   [ -f "$src" ] || continue
   file=$(basename "$src")
@@ -59,7 +64,12 @@ for src in "$here"/cases/*/*; do
   expected="$dir/$name.expected"
   [ -f "$expected" ] || continue
   label="$(basename "$dir")/$name"
-  if "$bin" "$src" > "$work/out" && cmp -s "$work/out" "$expected"; then
+  st=0
+  "$bin" "$src" > "$work/out" || st=$?
+  ok_st=0
+  [ "$ext" = rb ] && [ "$st" -eq 1 ] && ok_st=1
+  [ "$st" -eq 0 ] && ok_st=1
+  if [ "$ok_st" -eq 1 ] && cmp -s "$work/out" "$expected"; then
     pass=$((pass + 1))
   else
     echo "FAIL $label: output differs from $name.expected"
@@ -138,6 +148,81 @@ for pkg in "$here"/cases/dart/pkg-*/; do
     fi
     rm -f "$work/pkg/$base.idem.dart"
   done < <(cd "$work/pkg" && find . -name '*.dart' -type f | sort)
+done
+
+# Ruby projects: each tests/cases/ruby/proj-<name>/ is copied, without its
+# reference files, to a scratch directory, where `nishfmt -i <f>` runs on each
+# file <f> listed in its `sources`, as `rubocop -a <f>` ran there
+# (tools/ruby/genproj.sh writes the references). The file must become
+# <f>.expected, or, with an <f>.untouched, be left as it is and skipped with
+# the reason that file holds; the exit status must be <f>.status's; the
+# "Infinite loop detected" lines printed must be <f>.err's (none without
+# one), `$PROJ` standing for the copy's real path; and with an <f>.mode, the
+# file's mode must be that one. A case with a `walk` file runs `nishfmt -i .`
+# once instead: each source must become its .expected, every other file must
+# be left as it is, and the exit status must be walk's.
+rbproj_fresh() {
+  rm -rf "$work/proj" && mkdir "$work/proj"
+  (cd "$1" && tar cf - --exclude='*.expected' --exclude='*.status' --exclude='*.err' \
+    --exclude='*.untouched' --exclude='*.mode' .) | (cd "$work/proj" && tar xf -)
+}
+# rbproj_mode <f> <label>: the copy's <f> has the mode of <f>.mode, if any.
+rbproj_mode() {
+  [ -f "$case_dir/$1.mode" ] || return 0
+  local mode
+  mode=$(ls -l "$work/proj/$1" | cut -c1-10)
+  [ "$mode" = "$(cat "$case_dir/$1.mode")" ] && return 0
+  echo "FAIL $2: mode $mode, not $(cat "$case_dir/$1.mode")"
+  return 1
+}
+for case_dir in "$here"/cases/ruby/proj-*/; do
+  [ -d "$case_dir" ] || continue
+  case_dir=${case_dir%/}
+  pname=$(basename "$case_dir")
+  if [ -f "$case_dir/walk" ]; then
+    rbproj_fresh "$case_dir"
+    st=0
+    (cd "$work/proj" && limited "$bin" -i . > /dev/null 2>&1) || st=$?
+    ok=1
+    [ "$st" = "$(cat "$case_dir/walk")" ] || { ok=0; echo "FAIL ruby/$pname: exit status $st, not $(cat "$case_dir/walk")"; }
+    while IFS= read -r f; do
+      cmp -s "$work/proj/$f" "$case_dir/$f.expected" || { ok=0; echo "FAIL ruby/$pname/$f: differs from $f.expected"; diff "$work/proj/$f" "$case_dir/$f.expected" | head -10; }
+      rbproj_mode "$f" "ruby/$pname/$f" || ok=0
+    done < "$case_dir/sources"
+    while IFS= read -r f; do
+      f=${f#./}
+      grep -qxF "$f" "$case_dir/sources" && continue
+      cmp -s "$work/proj/$f" "$case_dir/$f" || { ok=0; echo "FAIL ruby/$pname/$f: changed"; }
+    done < <(cd "$work/proj" && find . -type f | sort)
+    if [ "$ok" -eq 1 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); fi
+    continue
+  fi
+  while IFS= read -r f; do
+    label="ruby/$pname/$f"
+    rbproj_fresh "$case_dir"
+    real=$(cd "$work/proj" && pwd -P)
+    st=0
+    (cd "$work/proj" && limited "$bin" -i "$f" > /dev/null 2> "$work/err") || st=$?
+    ok=1
+    want=$(cat "$case_dir/$f.status")
+    [ "$st" = "$want" ] || { ok=0; echo "FAIL $label: exit status $st, not $want"; }
+    if [ -f "$case_dir/$f.untouched" ]; then
+      reason=$(cat "$case_dir/$f.untouched")
+      cmp -s "$work/proj/$f" "$case_dir/$f" || { ok=0; echo "FAIL $label: not left untouched"; }
+      grep -qF "nishfmt: skipped $f ($reason)" "$work/err" || { ok=0; echo "FAIL $label: not skipped with the reason in $f.untouched"; head -3 "$work/err"; }
+    else
+      cmp -s "$work/proj/$f" "$case_dir/$f.expected" || { ok=0; echo "FAIL $label: differs from $f.expected"; diff "$work/proj/$f" "$case_dir/$f.expected" | head -10; }
+    fi
+    grep '^Infinite loop detected' "$work/err" | sort -u > "$work/loops" || true
+    if [ -f "$case_dir/$f.err" ]; then
+      sed "s|\$PROJ|$real|g" "$case_dir/$f.err" > "$work/want_loops"
+    else
+      : > "$work/want_loops"
+    fi
+    cmp -s "$work/loops" "$work/want_loops" || { ok=0; echo "FAIL $label: errors differ"; diff "$work/loops" "$work/want_loops" | head -5; }
+    rbproj_mode "$f" "$label" || ok=0
+    if [ "$ok" -eq 1 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); fi
+  done < "$case_dir/sources"
 done
 
 # State one file leaves for the next: the files of each

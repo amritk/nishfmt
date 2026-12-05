@@ -36,7 +36,6 @@ import {
 } from "../ast";
 import { RbCop } from "../cop";
 import { RbSource } from "../source";
-import { rbGemfileIncluded, rbGemspecIncluded } from "./bundler_gem_help";
 import { vfSameNode } from "./lint_variable_force";
 import { mcxLiteral } from "./metrics_complexity_help";
 import { scnBranches } from "./style_cond_help";
@@ -169,7 +168,7 @@ export class CopBundlerDuplicatedGem {
 
   run(src: RbSource): void {
     this.c.begin(src);
-    if (!rbGemfileIncluded(src.p.st.path) || src.root === V_NIL) {
+    if (src.root === V_NIL) {
       return;
     }
     const a = src.a;
@@ -288,7 +287,7 @@ export class CopBundlerDuplicatedGroup {
 
   run(src: RbSource): void {
     this.c.begin(src);
-    if (!rbGemfileIncluded(src.p.st.path) || src.root === V_NIL) {
+    if (src.root === V_NIL) {
       return;
     }
     const a = src.a;
@@ -336,9 +335,17 @@ export class CopBundlerGemFilename {
 
   run(src: RbSource): void {
     this.c.begin(src);
+    // EnforcedStyle Gemfile: every file the cop's Include lets in but a
+    // Gemfile or Gemfile.lock is an offense, a global one (expected_gemfile?).
     const path = src.p.st.path;
-    // Include **/Gemfile, **/gems.rb (and lock files, not Ruby); a `gems.rb` is the offense, a global one.
-    if (rbGemfileIncluded(path) && (path === "gems.rb" || path.endsWith("/gems.rb"))) {
+    let b = 0;
+    for (let i = 0; i < toI32(path.length); i++) {
+      if (path.charCodeAt(i) === 47) {
+        b = i + 1;
+      }
+    }
+    const base = path.substring(b, toI32(path.length));
+    if (base !== "Gemfile" && base !== "Gemfile.lock") {
       this.c.offense(0, 0);
     }
   }
@@ -419,7 +426,7 @@ export class CopGemspecDuplicatedAssignment {
 
   run(src: RbSource): void {
     this.c.begin(src);
-    if (!rbGemspecIncluded(src.p.st.path) || src.root === V_NIL) {
+    if (src.root === V_NIL) {
       return;
     }
     const a = src.a;
@@ -588,9 +595,6 @@ export class CopGemspecRequiredRubyVersion {
 
   run(src: RbSource): void {
     this.c.begin(src);
-    if (!rbGemspecIncluded(src.p.st.path)) {
-      return;
-    }
     const a = src.a;
     // on_new_investigation: required_ruby_version? (send _ :required_ruby_version= _)
     let found = false;
@@ -634,7 +638,7 @@ export class CopGemspecRubyVersionGlobalsUsage {
 
   run(src: RbSource): void {
     this.c.begin(src);
-    if (!rbGemspecIncluded(src.p.st.path) || src.root === V_NIL || bgdFirstSpecVar(src) === null) {
+    if (src.root === V_NIL || bgdFirstSpecVar(src) === null) {
       return;
     }
     const a = src.a;

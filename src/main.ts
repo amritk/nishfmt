@@ -11,6 +11,7 @@ import { Ignore, walk } from "./core/files";
 import { CppEngine, formatCpp, isCppName } from "./cpp/run";
 import { JavaEngine, formatJava, isJavaName } from "./java/run";
 import { KotlinEngine, formatKotlin, isKotlinName, kprofPrint } from "./kotlin/run";
+import { rbTargetsInDir } from "./ruby/config";
 import { RubyEngine, formatRuby, isRubyName } from "./ruby/run";
 import { SwiftEngine, formatSwift, isSwiftName } from "./swift/run";
 import { RustEngine, formatRust, isRustName } from "./rust/run";
@@ -71,6 +72,8 @@ class Cli {
   quiet: boolean = false;
   worker: string = "";
   stats: string = "";
+  // Every file is Ruby: the files RuboCop's walk of a directory found (rbTargetsInDir).
+  ruby: boolean = false;
   paths: string[];
   constructor() {
     this.paths = [];
@@ -100,6 +103,7 @@ class Stats {
   skipped: i64 = 0;
   crashed: i64 = 0; // of the skipped, files a worker died on
   faulted: i64 = 0; // of the skipped, files a formatter faulted on
+  failed: i64 = 0; // Ruby files `rubocop -a` exits non-zero on, or nishfmt left alone
   bytes: i64 = 0;
 }
 
@@ -149,8 +153,13 @@ const usage = (): string =>
     "that never settles is skipped too. In C++, a `// nishfmt off` ...",
     "`// nishfmt on` region is left as written.",
     "",
-    "Exit status: 0; 1 with --check when a file would change; 2 for a bad command",
-    "line. A skipped file does not change it.",
+    "Ruby follows the .rubocop.yml RuboCop reads for each file; a configuration",
+    "nishfmt cannot follow leaves the file untouched.",
+    "",
+    "Exit status: 0; 1 with --check when a file would change; 1 without --check",
+    "when `rubocop -a` would exit 1 for a Ruby file (an offense left, an error, or",
+    "a file nishfmt left untouched); 2 for a bad command line. Other skipped",
+    "files do not change it.",
   ].join("\n");
 
 /** Files formatted in one region: up to this many, or until this many bytes were read. */
@@ -158,6 +167,8 @@ const BATCH_FILES: i32 = 32;
 const BATCH_BYTES: i32 = 1048576;
 /** The length of Job.res, two slots a file: 2 * BATCH_FILES. */
 const BATCH_RES: i32 = 64;
+/** Added to a file's result (Job.res) when it fails the run, as a Ruby file `rubocop -a` exits non-zero on does. */
+const RES_FAILED: i32 = 16;
 
 /**
  * Files in one language to format in a region of their own: what goes in,
@@ -169,7 +180,9 @@ class Job {
   paths: string[];
   // The worker's progress log; `base` below is the list index of paths[0].
   log: string = "";
-  // Per file k: 2k the result (0 unchanged, 1 changed, 2 skipped, 3 unreadable), 2k+1 the bytes read.
+  // Per file k: 2k the result (0 unchanged, 1 changed, 2 skipped, 3 unreadable,
+  // 4 faulted; plus RES_FAILED for a Ruby file `rubocop -a` fails on), 2k+1
+  // the bytes read.
   res: i32[];
   count: i32 = 0;
   done: i32 = 0;
@@ -306,6 +319,10 @@ const runJob = (job: Job): JobRoot => {
     // Why a formatter that answered false did, when the reason is not the
     // file's text: a Dart project's settings that cannot be followed.
     let why = "";
+    // A Ruby file `rubocop -a` would exit non-zero on, and one it would run
+    // chmod +x on (Lint/ScriptPermission).
+    let fails = false;
+    let chmod = false;
     if (job.lang === LANG_CPP) {
       const c0 = engines.cpp;
       if (c0 !== null) {
@@ -345,6 +362,12 @@ const runJob = (job: Job): JobRoot => {
       const r = new RubyEngine();
       r.debug = getenv("FFDEBUG") !== null;
       ok = formatRuby(r, path, src, n, out);
+      why = r.why;
+      fails = r.failed;
+      chmod = r.chmod;
+      for (const err of r.errors) {
+        console.error(err);
+      }
     } else if (job.lang === LANG_SWIFT) {
       const sw = new SwiftEngine();
       sw.debug = getenv("FFDEBUG") !== null;
@@ -376,9 +399,12 @@ const runJob = (job: Job): JobRoot => {
     const fell = faulted();
     if (fell) {
       ok = false;
+      // A Ruby file nishfmt leaves alone is one it cannot vouch for.
+      fails = job.lang === LANG_RUBY;
     }
+    const failBit = fails ? RES_FAILED : 0;
     if (!ok) {
-      setRes(job.res, k, fell ? 4 : 2, n);
+      setRes(job.res, k, (fell ? 4 : 2) + failBit, n);
       if (job.mode === MODE_STDOUT) {
         writeBytes(src, 0, n);
       }
@@ -395,12 +421,12 @@ const runJob = (job: Job): JobRoot => {
         }
         console.error(`nishfmt: skipped ${path} (${reason})`);
       }
-      logEntry(job.log, at, 1, 0, 1, n, fell ? 1 : 0);
+      logEntry(job.log, at, 1, 0, 1, n, fell ? 1 : 0, fails ? 1 : 0);
     } else {
       // A Dart file whose text, after its byte order mark, is already
       // formatted is unchanged, as dart format decides it.
       const same = sameBytes(out.buf, out.n, src, n) || (job.lang === LANG_DART && dtSameButBom(src, n, out));
-      setRes(job.res, k, same ? 0 : 1, n);
+      setRes(job.res, k, (same ? 0 : 1) + failBit, n);
       if (job.mode === MODE_STDOUT) {
         writeBytes(out.buf, 0, out.n);
       } else if (!same && job.mode === MODE_WRITE) {
@@ -410,7 +436,10 @@ const runJob = (job: Job): JobRoot => {
       } else if (!same && job.mode === MODE_CHECK) {
         console.log(path);
       }
-      logEntry(job.log, at, 1, same ? 0 : 1, 0, n, 0);
+      if (chmod && job.mode === MODE_WRITE) {
+        chmodX(path, same ? src : out.buf, same ? n : out.n);
+      }
+      logEntry(job.log, at, 1, same ? 0 : 1, 0, n, 0, fails ? 1 : 0);
     }
     // 1048576 is BATCH_BYTES.
     if (n >= 0 && n < 1048576 && bytes >= 0 && bytes < 1048576) {
@@ -466,30 +495,149 @@ const batches = (lang: i32): boolean => lang === LANG_CPP || lang === LANG_KOTLI
 
 /**
  * The language a file is formatted as: its own, or C++ for a name no
- * language claims (a file named on the command line, say).
+ * language claims (a file named on the command line, say). A `.rbi` file is
+ * Ruby: RuboCop's default Include leaves it out of a directory walk, but
+ * inspects it as Ruby when it is named on the command line.
  */
 const langFor = (name: string): i32 => {
   const lang = langOf(name);
-  return lang > 0 ? lang : LANG_CPP;
+  if (lang > 0) {
+    return lang;
+  }
+  return name.endsWith(".rbi") || rubyShebang(name) ? LANG_RUBY : LANG_CPP;
+};
+
+/**
+ * Whether the file's first line is a Ruby shebang, as TargetFinder's
+ * ruby_executable? matches it with the default RubyInterpreters:
+ * `#!.*(ruby|macruby|rake|jruby|rbx)`. RuboCop inspects any file named on its
+ * command line as Ruby; nishfmt, which takes other names as C++, takes these.
+ */
+const rubyShebang = (name: string): boolean => {
+  const b = readFileBytesSync(name);
+  if (b === null || b.length < 2 || b[0] !== 35 || b[1] !== 33) {
+    return false;
+  }
+  let e = 0;
+  while (e < b.length && b[e] !== 10) {
+    e++;
+  }
+  const line = String.fromBytes(b, 0, e);
+  return line.indexOf("ruby") >= 0 || line.indexOf("rake") >= 0 || line.indexOf("rbx") >= 0;
+};
+
+/**
+ * The walk's languages but Ruby: the Ruby files of a directory are the ones
+ * RuboCop's own walk finds (rubyWalk), whatever .gitignore says.
+ */
+const langOfWalk = (name: string): i32 => {
+  const lang = langOf(name);
+  return lang === LANG_RUBY ? 0 : lang;
+};
+
+/** The walk's Ruby names alone, for a directory whose RuboCop configuration nishfmt cannot read. */
+const langOfRuby = (name: string): i32 => (langOf(name) === LANG_RUBY ? LANG_RUBY : 0);
+
+/**
+ * FileUtils.chmod('+x', path), which Lint/ScriptPermission's correction runs:
+ * the file's mode with every execute bit, written with `len` bytes of
+ * `data`, the text nishfmt leaves in it. A mode past 0o777 (set-id or sticky
+ * bits), which no write here can keep, is left alone with an error.
+ */
+const chmodX = (path: string, data: u8[], len: i32): void => {
+  const real = realpathSync(path);
+  const st: i64 = real === null ? toI64(-1) : lstatOwnerModeSync(real);
+  const mode = toI32(st & 0xffff);
+  if (real === null || st < 0 || (mode & 0o7000) !== 0 || len < 0 || len > data.length) {
+    console.error(`nishfmt: cannot chmod +x ${path}`);
+    return;
+  }
+  if (writeFileSyncMode(real, String.fromBytes(data, 0, len), (mode & 0o777) | 0o111) < 0) {
+    console.error(`nishfmt: cannot chmod +x ${path}`);
+  }
+};
+
+/**
+ * Adds to `out` the Ruby files `rubocop -a <dir>` inspects (TargetFinder),
+ * each named as the walk names a file: `dir`, then its path below it. When
+ * nishfmt cannot read the configuration that decides which they are, the
+ * walk's Ruby names stand in, and each of them is skipped as one whose
+ * configuration it cannot follow.
+ */
+const rubyWalk = (dir: string, out: string[], root: Ignore): void => {
+  const t = rbTargetsInDir(dir);
+  if (!t.ok) {
+    walk(dir, out, root, langOfRuby);
+    return;
+  }
+  let d = dir;
+  while (d.length > 1 && d.endsWith("/")) {
+    d = d.substring(0, toI32(d.length) - 1);
+  }
+  const abs = dirAbsolute(d, realpathSync("."));
+  for (const f of t.files) {
+    // f is absolute, under the directory's absolute path.
+    if (f.startsWith(`${abs}/`)) {
+      out.push(`${d}${f.substring(toI32(abs.length))}`);
+    } else {
+      out.push(f);
+    }
+  }
+};
+
+/** File.expand_path of a directory argument, lexically against the working directory `cwd`. */
+const dirAbsolute = (d: string, cwd: string | null): string => {
+  if (d.startsWith("/") || cwd === null) {
+    return d;
+  }
+  const parts: string[] = [];
+  const all = `${cwd}/${d}`;
+  let a = 0;
+  for (let i = 0; i <= toI32(all.length); i++) {
+    if (i === toI32(all.length) || all.charCodeAt(i) === 47) {
+      const part = all.substring(a, i);
+      a = i + 1;
+      if (part.length === 0 || part === ".") {
+        continue;
+      }
+      if (part === "..") {
+        if (parts.length > 0) {
+          parts.pop();
+        }
+        continue;
+      }
+      parts.push(part);
+    }
+  }
+  return `/${parts.join("/")}`;
 };
 
 /**
  * Appends one finished entry of the worker's list to its progress log
  * `cli.stats` (nothing when it is "", outside a worker): its index, then the
- * files, changed, skipped, bytes and faulted files it added to the counts. The parent sums
+ * files, changed, skipped, bytes, faulted and failed files it added to the counts. The parent sums
  * the counts from these lines, and an entry with no line was never finished:
  * its worker died.
  */
-const logEntry = (log: string, at: i32, files: i32, changed: i32, skipped: i32, bytes: i32, faulted: i32): void => {
+const logEntry = (
+  log: string,
+  at: i32,
+  files: i32,
+  changed: i32,
+  skipped: i32,
+  bytes: i32,
+  faulted: i32,
+  failed: i32,
+): void => {
   if (log.length !== 0) {
-    appendFileSync(log, `${at} ${files} ${changed} ${skipped} ${bytes} ${faulted}\n`);
+    appendFileSync(log, `${at} ${files} ${changed} ${skipped} ${bytes} ${faulted} ${failed}\n`);
   }
 };
 
-/** Entry `at`, `path`, is a directory: logged as `<at> 0 0 0 0 0 d`, and kept in `dirs`. */
+/** Entry `at`, `path`, is a directory: logged as `<at> 0 0 0 0 0 0 d`, and kept in `dirs`. */
 const logDir = (log: string, at: i32, path: string, dirs: string[]): void => {
   if (log.length !== 0) {
-    appendFileSync(log, `${at} 0 0 0 0 0 d\n`);
+    appendFileSync(log, `${at} 0 0 0 0 0 0 d\n`);
   }
   dirs.push(path);
 };
@@ -507,7 +655,7 @@ const formatFiles = (files: string[], a: i32, b: i32, cli: Cli, stats: Stats, en
   let i = a;
   // b is at most files.length (runWorker's chunks, formatInProcess's whole list).
   while (i >= 0 && i < b && i < files.length) {
-    const lang = langFor(files[i]);
+    const lang = cli.ruby ? LANG_RUBY : langFor(files[i]);
     const job = eng.job;
     const cap = batches(lang) ? BATCH_FILES : 1;
     // The batch: files[i, end) of one language, at most `cap` of them.
@@ -515,7 +663,7 @@ const formatFiles = (files: string[], a: i32, b: i32, cli: Cli, stats: Stats, en
     let end = i;
     while (end >= 0 && end < b && end < files.length && count >= 0 && count < cap) {
       const f = files[end];
-      if (langFor(f) !== lang) {
+      if (!cli.ruby && langFor(f) !== lang) {
         break;
       }
       // job.paths holds BATCH_FILES entries, and cap is at most that.
@@ -551,7 +699,8 @@ const formatFiles = (files: string[], a: i32, b: i32, cli: Cli, stats: Stats, en
       if (r < 0 || r >= res.length - 1) {
         break;
       }
-      const result = res[r];
+      const failed = res[r] >= RES_FAILED;
+      const result = failed ? res[r] - RES_FAILED : res[r];
       const read = res[r + 1];
       const f = files[at];
       if (result === 3) {
@@ -560,11 +709,14 @@ const formatFiles = (files: string[], a: i32, b: i32, cli: Cli, stats: Stats, en
         } else {
           console.error(`nishfmt: cannot read ${f}`);
           stats.skipped = plus(stats.skipped, 1);
-          logEntry(log, at, 0, 0, 1, 0, 0);
+          logEntry(log, at, 0, 0, 1, 0, 0, 0);
         }
       } else {
         stats.files = plus(stats.files, 1);
         stats.bytes = plus(stats.bytes, toI64(read));
+        if (failed) {
+          stats.failed = plus(stats.failed, 1);
+        }
         if (result === 2) {
           stats.skipped = plus(stats.skipped, 1);
         } else if (result === 4) {
@@ -628,6 +780,9 @@ const parseArgs = (cli: Cli): i32 => {
       cli.mode = MODE_CHECK;
     } else if (a === "-q" || a === "--quiet") {
       cli.quiet = true;
+    } else if (a === "--ruby") {
+      // (A worker's: its list is Ruby files, whatever their names.)
+      cli.ruby = true;
     } else if (a === "-h" || a === "--help") {
       console.log(usage());
       return 0;
@@ -789,14 +944,15 @@ const readLog = (path: string, files: string[], done: u8[], into: Stats, dirs: s
     return;
   }
   const s: string = text;
-  // A line's fields: the entry, then the files, changed, skipped, bytes and
-  // faulted files it added.
+  // A line's fields: the entry, then the files, changed, skipped, bytes,
+  // faulted and failed files it added.
   let v0 = 0;
   let v1 = 0;
   let v2 = 0;
   let v3 = 0;
   let v4 = 0;
   let v5 = 0;
+  let v6 = 0;
   let a = 0;
   for (let i = 0; i < s.length; i++) {
     if (s.charCodeAt(i) !== 10) {
@@ -804,9 +960,9 @@ const readLog = (path: string, files: string[], done: u8[], into: Stats, dirs: s
     }
     let f = 0;
     let w = a;
-    for (let j = a; j >= 0 && j <= i && j < s.length && f < 7; j++) {
+    for (let j = a; j >= 0 && j <= i && j < s.length && f < 8; j++) {
       if (j === i || s.charCodeAt(j) === 32) {
-        if (f < 6) {
+        if (f < 7) {
           const num = parseNum(s, w, j);
           if (f === 0) {
             v0 = num;
@@ -818,8 +974,10 @@ const readLog = (path: string, files: string[], done: u8[], into: Stats, dirs: s
             v3 = num;
           } else if (f === 4) {
             v4 = num;
-          } else {
+          } else if (f === 5) {
             v5 = num;
+          } else {
+            v6 = num;
           }
         }
         f++;
@@ -828,10 +986,10 @@ const readLog = (path: string, files: string[], done: u8[], into: Stats, dirs: s
     }
     a = i + 1;
     const at = v0;
-    if (f >= 6 && at >= 0 && at < toI32(done.length) && done[at] === 0) {
+    if (f >= 7 && at >= 0 && at < toI32(done.length) && done[at] === 0) {
       done[at] = 1;
       // done has an entry for each of files.
-      if (f === 7 && at < files.length) {
+      if (f === 8 && at < files.length) {
         dirs.push(files[at]);
       }
       // parseNum's numbers are at least 0.
@@ -840,6 +998,7 @@ const readLog = (path: string, files: string[], done: u8[], into: Stats, dirs: s
       into.skipped = plus(into.skipped, toI64(v3));
       into.bytes = plus(into.bytes, toI64(v4));
       into.faulted = plus(into.faulted, toI64(v5));
+      into.failed = plus(into.failed, toI64(v6));
     }
   }
 };
@@ -884,6 +1043,9 @@ const startWorker = (run: Run, listPath: string, logs: string[], jobs: i32): i32
   }
   if (cli.quiet) {
     argv.push("-q");
+  }
+  if (cli.ruby) {
+    argv.push("--ruby");
   }
   return spawn(run.tunables ? withMallocTunables(argv) : argv);
 };
@@ -986,7 +1148,7 @@ const runRound = (run: Run, files: string[], jobs: i32): void => {
   if (dirs.length > 0) {
     const sub: string[] = [];
     for (const d of dirs) {
-      walk(d, sub, new Ignore(), langOf);
+      walk(d, sub, new Ignore(), langOfWalk);
     }
     runRound(run, sub, jobs);
   }
@@ -1022,7 +1184,7 @@ const formatInProcess = (run: Run, files: string[]): void => {
   formatFiles(files, 0, toI32(files.length), run.cli, run.stats, engineFor(run.cli), dirs);
   for (const d of dirs) {
     const sub: string[] = [];
-    walk(d, sub, new Ignore(), langOf);
+    walk(d, sub, new Ignore(), langOfWalk);
     formatInProcess(run, sub);
   }
 };
@@ -1036,6 +1198,9 @@ const crashed = (run: Run, path: string): void => {
   stats.files = plus(stats.files, 1);
   stats.skipped = plus(stats.skipped, 1);
   stats.crashed = plus(stats.crashed, 1);
+  if (run.cli.ruby || langFor(path) === LANG_RUBY) {
+    stats.failed = plus(stats.failed, 1);
+  }
   const src = readFileBytesSync(path);
   if (src !== null) {
     stats.bytes = plus(stats.bytes, toI64(src.length));
@@ -1064,22 +1229,25 @@ export const main = (): i32 => {
     return 2;
   }
   const files: string[] = [];
+  // The Ruby files of the directories, as `rubocop -a <dir>` finds them.
+  const rubyFiles: string[] = [];
   const root = new Ignore();
   for (const p of cli.paths) {
     if (isDirectorySync(p)) {
-      walk(p, files, root, langOf);
+      walk(p, files, root, langOfWalk);
+      rubyWalk(p, rubyFiles, root);
     } else {
       files.push(p);
     }
   }
-  if (cli.mode === MODE_STDOUT && files.length !== 1) {
+  if (cli.mode === MODE_STDOUT && files.length + rubyFiles.length !== 1) {
     console.error("nishfmt: several files: pass -i to rewrite them or --check to list changes");
     return 2;
   }
   const stats = new Stats();
   const tWalk = monotonicNanos();
   let jobs = cli.jobs > 0 ? cli.jobs : availableParallelism();
-  if (cli.mode === MODE_STDOUT || files.length < 64) {
+  if (cli.mode === MODE_STDOUT || files.length + rubyFiles.length < 64) {
     jobs = 1;
   }
   // Files are formatted in worker processes, even one file, so that a
@@ -1091,6 +1259,12 @@ export const main = (): i32 => {
   const run = new Run(cli, stats, self, `${tmp}/nishfmt-${wallClockNanos()}`);
   run.tunables = files.length >= 64;
   runRound(run, files, jobs);
+  if (rubyFiles.length > 0) {
+    cli.ruby = true;
+    run.tunables = rubyFiles.length >= 64;
+    runRound(run, rubyFiles, jobs);
+    cli.ruby = false;
+  }
   if (getenv("FFPROF") !== null) {
     const tFormat = nsBetween(tWalk, monotonicNanos());
     console.error(`walk ${nsBetween(t0, tWalk) / toI64(1000000)} ms, format ${tFormat / toI64(1000000)} ms`);
@@ -1117,6 +1291,11 @@ export const main = (): i32 => {
     );
   }
   if (cli.mode === MODE_CHECK && stats.changed > 0) {
+    return 1;
+  }
+  // Formatting Ruby exits as `rubocop -a` does: 1 when a file has an offense
+  // left or an error, which a file nishfmt leaves alone counts as.
+  if (cli.mode !== MODE_CHECK && stats.failed > 0) {
     return 1;
   }
   return 0;

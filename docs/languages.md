@@ -107,3 +107,16 @@ a 2000-file sample of Rails, Discourse, Homebrew, RuboCop, the parser gem,
 Jekyll, Sinatra, Devise and rspec-core, less the one file RuboCop rejects;
 earlier samples of 739 and 1500 files matched on every file as well.
 [`tools/ruby/README.md`](../tools/ruby/README.md) lists the generators.
+
+Around the cops, it ports what `rubocop -a` does with a project:
+ConfigLoader and ConfigFinder (`src/ruby/config.ts`, with RuboCop's
+default configuration generated into `config_table.ts`; Psych's reading of
+the YAML in `cfgval.ts`; Ruby's `File.fnmatch` for `Include` and `Exclude`
+in `cfgpath.ts`), Team#roundup_relevant_cops (which cops run on a file, and
+which a directive opts in), TargetFinder (the files a directory holds), the
+Runner's infinite-loop error and its exit status, and Lint/ScriptPermission's
+chmod. A configuration that asks for what the port does not hold (a Ruby
+other than 3.3, a cop RuboCop does not enable by default, a parameter off
+its default) leaves the file untouched. Project cases, each a directory
+with its own `.rubocop.yml`, are in `tests/cases/ruby/proj-*`
+(`tools/ruby/genproj.sh` writes their references).

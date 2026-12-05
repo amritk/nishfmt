@@ -6,7 +6,7 @@
 import { NT_SEND, NT_STR, V_NIL } from "../ast";
 import { RbCop } from "../cop";
 import { RbSource } from "../source";
-import { rbGemConsecutive, rbGemName, rbGemOutOfOrder, rbGemRegister, rbGemfileIncluded } from "./bundler_gem_help";
+import { rbGemConsecutive, rbGemName, rbGemOutOfOrder, rbGemRegister } from "./bundler_gem_help";
 
 export class CopBundlerOrderedGems {
   c: RbCop;
@@ -17,7 +17,7 @@ export class CopBundlerOrderedGems {
 
   run(src: RbSource): void {
     this.c.begin(src);
-    if (!rbGemfileIncluded(src.p.st.path) || src.root === V_NIL) {
+    if (src.root === V_NIL) {
       return;
     }
     const a = src.a;

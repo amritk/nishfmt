@@ -1,0 +1,8 @@
+AllCops:
+  TargetRubyVersion: 3.3
+Style/StringLiterals:
+  EnforcedStyle: double_quotes
+Layout/SpaceInsideHashLiteralBraces:
+  EnforcedStyle: no_space
+Layout/LineLength:
+  Max: 110

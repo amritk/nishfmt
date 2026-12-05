@@ -57,7 +57,10 @@ WORK=bench/work/out2 bash bench/corpus/cmp.sh dist/nishfmt java
 ```
 
 `mk.sh rb` runs RuboCop under `LC_ALL=C.UTF-8`: under US-ASCII, Style/WordArray
-writes the non-ASCII words of a `%w[]` array as escapes.
+writes the non-ASCII words of a `%w[]` array as escapes. It gives RuboCop
+`$CORPUS/rb/rubocop.yml` (`TargetRubyVersion: 3.3`) with `-c`; nishfmt, which
+reads the `.rubocop.yml` above each file, gets the same file from `cmp.sh`,
+as `$WORK/rb/.rubocop.yml` above the copy it formats.
 
 The harder corpora are built from a language's `raw/`:
 

@@ -83,9 +83,6 @@ export class CopNamingFileName {
   run(src: RbSource): void {
     this.c.begin(src);
     const path = src.p.st.path;
-    if (path === "Rakefile.rb" || path === "./Rakefile.rb") {
-      return;
-    }
     const bs = nfnBaseStart(path);
     const base = path.substring(bs, toI32(path.length));
     // allowed_camel_case_file?

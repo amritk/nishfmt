@@ -12,51 +12,6 @@ import { add32 } from "../../core/arr";
 import { RbCop } from "../cop";
 import { RbSource } from "../source";
 
-/** The part of `path` after its last `/`. */
-const rbGemBase = (path: string): string => {
-  let i = toI32(path.length) - 1;
-  while (i >= 0 && path.charCodeAt(i) !== 47) {
-    i--;
-  }
-  return path.substring(i + 1, toI32(path.length));
-};
-
-/**
- * Whether a directory of a relative `path` starts with `.`: `**` does not
- * enter hidden directories (`File.fnmatch?` without FNM_DOTMATCH). `.` and
- * `..` are left out (RuboCop matches the expanded path too). An absolute path
- * is taken as matching: RuboCop matches it relative to the configuration's
- * directory, which this port does not know.
- */
-const rbGemHiddenDir = (path: string): boolean => {
-  const n = toI32(path.length);
-  if (path.length > 0 && path.charCodeAt(0) === 47) {
-    return false;
-  }
-  let a = 0;
-  for (let i = 0; i < n; i++) {
-    if (path.charCodeAt(i) !== 47) {
-      continue;
-    }
-    const part = path.substring(a, i);
-    if (part.length > 0 && part !== "." && part !== ".." && part.charCodeAt(0) === 46) {
-      return true;
-    }
-    a = i + 1;
-  }
-  return false;
-};
-
-/** The Bundler cops' Include: a `Gemfile`, `gems.rb` or `*.gemfile` in any directory. */
-export const rbGemfileIncluded = (path: string): boolean => {
-  const b = rbGemBase(path);
-  return !rbGemHiddenDir(path) && (b === "Gemfile" || b === "gems.rb" || b.endsWith(".gemfile"));
-};
-
-/** The Gemspec cops' Include: a `*.gemspec` in any directory. */
-export const rbGemspecIncluded = (path: string): boolean =>
-  !rbGemHiddenDir(path) && rbGemBase(path).endsWith(".gemspec");
-
 /** OrderedGemNode#gem_canonical_name: without `-` and `_`, downcased. */
 const rbGemCanonical = (name: string): string => {
   const out: string[] = [];
