@@ -48,11 +48,12 @@ import {
   VIS_IN,
   VIS_RESTRICTED,
 } from "./ast";
-import { add32, atI32, bytesText, sub32 } from "../core/arr";
+import { add32, atI32, atU8, bytesText, sub32 } from "../core/arr";
 import { fault } from "../core/fault";
 import { rsTrimmedLastLineWidth } from "./comment";
 import { RsCtx } from "./context";
 import { T_RSTR } from "./lexer";
+import { rsStrContentOk } from "./litcheck";
 import { rsFirstLineOpt, rsHasByte, rsIndexOfByte, rsLastLineOpt, rsLines, rsWsLenAt } from "./str";
 
 /** rewrite_ident: the snippet of the ident token `tok`. */
@@ -251,7 +252,29 @@ export const rsFormatExtern = (ctx: RsCtx, isExtern: boolean, abi: i32): string 
   if (abi < 0) {
     return 'extern "C" ';
   }
+  if (!rsAbiLitOk(ctx, abi)) {
+    // parse_abi drops an ABI string the lexer rejects (an invalid escape),
+    // so rustfmt would write none: no file with this token formats so.
+    ctx.unsupported("an ABI string with a literal error");
+    return "";
+  }
   return `extern "${rsAbiStr(ctx, abi)}" `;
+};
+
+/** Whether ABI string token `tok` (no suffix: parse_abi takes none) holds no literal error. */
+const rsAbiLitOk = (ctx: RsCtx, tok: i32): boolean => {
+  const src = ctx.f.src;
+  const lo = atI32(ctx.f.t.lo, tok);
+  const hi = atI32(ctx.f.t.hi, tok);
+  if (atI32(ctx.f.t.kind, tok) !== T_RSTR) {
+    return rsStrContentOk(src, add32(lo, 1), sub32(hi, 1), false);
+  }
+  // r, the hashes and `"`, the text, then `"` and the hashes again.
+  let h = 0;
+  while (add32(add32(lo, 1), h) < hi && atU8(src, add32(add32(lo, 1), h)) === 35) {
+    h = add32(h, 1);
+  }
+  return rsStrContentOk(src, add32(add32(lo, 2), h), sub32(sub32(hi, 1), h), true);
 };
 
 /** FnSig::to_str for N_FN or N_TY_FN flags. */

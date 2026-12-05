@@ -271,8 +271,10 @@ bash bench/corpus/verify-rust.sh
 `verify-rust.sh` checks nishfmt's output with rustfmt 1.10.0 itself, file by
 file through stdin: what passes, what rustfmt would still change (split into
 files nishfmt skipped and files it formatted), and any file rustfmt rejects
-that nishfmt changed although rustfmt rejects its source too, which must be
-none. On 2026-12-02, at 7926cf8, nishfmt's output is identical to rustfmt's
+that nishfmt changed although rustfmt rejects its source too. nishfmt may
+format such a file where rustc goes on from the error with the tree of a file
+rustfmt formats (see "Errors rustc goes on from" in `tools/rust/NOTES.md`):
+each one listed must then hold rustfmt's output for that file. On 2026-12-02, at 7926cf8, nishfmt's output is identical to rustfmt's
 on all 38,126 files rustfmt formats, and nishfmt skips none of them but
 the nested closures file (rustfmt does not finish it either). Of those,
 38,065 pass; 36 rustfmt would change again (it is not idempotent on them);

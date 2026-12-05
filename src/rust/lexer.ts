@@ -8,9 +8,8 @@
 // Rust Project Developers), for rustfmt 1.10.0 (MIT OR Apache-2.0, Copyright
 // The Rust Project Developers).
 
-import { add32, growI32, newI32s, newU8s, sub32 } from "../core/arr";
+import { growI32, newI32s, newU8s, sub32 } from "../core/arr";
 import { fault } from "../core/fault";
-import { LM_BSTR, LM_BYTE, LM_CHAR, LM_CSTR, LM_RBSTR, LM_RCSTR, LM_RSTR, LM_STR, rsLitContentOk } from "./litcheck";
 import { RS_UIDENT_NRUNS, RS_UIDENT_RUNS } from "./uident_table";
 
 export const T_EOF: i32 = 0;
@@ -759,54 +758,15 @@ const eatSq = (src: u8[], n: i32, i0: i32): i32 => {
   return -1;
 };
 
-/** The number of `#` from `i`. */
-const hashesAt = (src: u8[], n: i32, i: i32): i32 => {
-  let j = i;
-  while (at(src, n, j) === 35 && j < n) {
-    j++;
-  }
-  return sub32(j, i);
-};
-
 /**
- * cook_lexer_literal's checks of a quoted literal [a, b) (`b` before the
- * suffix) of token kind `k`, and the lexer's rejection of a `_` suffix that
- * ends at `s`: whether rustc reports no error for it.
+ * The lexer's UnderscoreLiteralSuffix: a quoted literal whose suffix, from
+ * `b` to `s`, is `_`. rustc reports it and drops the suffix from the token,
+ * and `format_extern` would then drop it from an ABI string: no file with
+ * the same tokens formats the same way, so the lex fails. The other literal
+ * errors (cook_lexer_literal's escapes and char counts) leave the token as
+ * it is and only make rustfmt reject the file, so they are not checked.
  */
-const quotedLitOk = (src: u8[], n: i32, k: i32, a: i32, b: i32, s: i32): boolean => {
-  if (sub32(s, b) === 1 && at(src, n, b) === 95) {
-    return false; // UnderscoreLiteralSuffix
-  }
-  const close = sub32(b, 1);
-  if (k === T_CHAR) {
-    return rsLitContentOk(src, add32(a, 1), close, LM_CHAR);
-  }
-  if (k === T_BYTE) {
-    return rsLitContentOk(src, add32(a, 2), close, LM_BYTE);
-  }
-  if (k === T_STR) {
-    return rsLitContentOk(src, add32(a, 1), close, LM_STR);
-  }
-  if (k === T_BSTR || k === T_CSTR) {
-    return rsLitContentOk(src, add32(a, 2), close, k === T_BSTR ? LM_BSTR : LM_CSTR);
-  }
-  // Raw strings: r#"..."#, br#"..."#, cr#"..."#.
-  const pre = k === T_RSTR ? 1 : 2;
-  const h = hashesAt(src, n, add32(a, pre));
-  const mode = k === T_RSTR ? LM_RSTR : k === T_RBSTR ? LM_RBSTR : LM_RCSTR;
-  return rsLitContentOk(src, add32(add32(add32(a, pre), h), 1), sub32(close, h), mode);
-};
-
-/** Whether [a, b) holds a decimal digit (eat_decimal_digits' answer). */
-const hasDecDigit = (src: u8[], n: i32, a: i32, b: i32): boolean => {
-  for (let i = a; i < b; i++) {
-    const c = at(src, n, i);
-    if (c >= 48 && c <= 57) {
-      return true;
-    }
-  }
-  return false;
-};
+const underscoreSuffix = (src: u8[], n: i32, b: i32, s: i32): boolean => sub32(s, b) === 1 && at(src, n, b) === 95;
 
 const suffixEnd = (src: u8[], n: i32, i: i32): i32 => {
   const k = rsIdCharLen(src, n, i, true);
@@ -1116,7 +1076,7 @@ export const rsLex = (t: RsTokens): void => {
           return;
         }
         const s = suffixEnd(src, n, b);
-        if (!quotedLitOk(src, n, T_RSTR, a, b, s)) {
+        if (underscoreSuffix(src, n, b, s)) {
           t.failed = true;
           return;
         }
@@ -1132,7 +1092,7 @@ export const rsLex = (t: RsTokens): void => {
             return;
           }
           const s = suffixEnd(src, n, b);
-          if (!quotedLitOk(src, n, T_BYTE, a, b, s)) {
+          if (underscoreSuffix(src, n, b, s)) {
             t.failed = true;
             return;
           }
@@ -1147,7 +1107,7 @@ export const rsLex = (t: RsTokens): void => {
             return;
           }
           const s = suffixEnd(src, n, b);
-          if (!quotedLitOk(src, n, c === 98 ? T_BSTR : T_CSTR, a, b, s)) {
+          if (underscoreSuffix(src, n, b, s)) {
             t.failed = true;
             return;
           }
@@ -1164,7 +1124,7 @@ export const rsLex = (t: RsTokens): void => {
               return;
             }
             const s = suffixEnd(src, n, b);
-            if (!quotedLitOk(src, n, c === 98 ? T_RBSTR : T_RCSTR, a, b, s)) {
+            if (underscoreSuffix(src, n, b, s)) {
               t.failed = true;
               return;
             }
@@ -1174,13 +1134,10 @@ export const rsLex = (t: RsTokens): void => {
           }
         }
       }
+      // An identifier before `#`, `"` or `'` is rustc_lexer's UnknownPrefix,
+      // reserved syntax from edition 2021: rustc reports it and makes it the
+      // identifier it would be before 2021, so it is one here.
       const b = eatIdent(src, n, i + idLen);
-      const e = at(src, n, b);
-      if (e === 35 || e === 34 || e === 39) {
-        // An unknown prefix: reserved syntax in edition 2021.
-        t.failed = true;
-        return;
-      }
       if (rsIsEmojiAt(src, n, b)) {
         // An identifier running into an emoji: an invalid identifier.
         const bi = eatInvalidIdent(src, n, b);
@@ -1198,13 +1155,14 @@ export const rsLex = (t: RsTokens): void => {
       continue;
     }
     if (c >= 48 && c <= 57) {
-      // rustc_lexer's number, with cook_lexer_literal's errors: no digits
-      // after a base prefix, a digit outside the base, a float in another
-      // base, an exponent with no digits.
+      // rustc_lexer's number. cook_lexer_literal's errors (no digits after a
+      // base prefix, a digit outside the base, a float in another base, an
+      // exponent with no digits) keep the token's kind and span, so they are
+      // not checked: they only make rustfmt reject the file.
       let j = i + 1;
       let isFloat = false;
       let base = 10;
-      let bad = false;
+      let emptyInt = false;
       const d = at(src, n, j);
       if (c === 48 && (d === 98 || d === 111 || d === 120)) {
         base = d === 120 ? 16 : d === 111 ? 8 : 2;
@@ -1214,21 +1172,12 @@ export const rsLex = (t: RsTokens): void => {
           fault();
           return;
         }
-        let any = false;
+        // No digit but `_`: rustc_lexer's `empty_int`, which ends the number.
+        emptyInt = true;
         for (let q = st; q < j; q++) {
-          const ch = at(src, n, q);
-          if (ch === 95) {
-            continue;
+          if (at(src, n, q) !== 95) {
+            emptyInt = false;
           }
-          any = true;
-          // eatDigits took only `_` and 0-9 here: past `1` or `7` is outside the base.
-          if (base !== 16 && ch > (base === 8 ? 55 : 49)) {
-            bad = true; // InvalidDigitLiteral
-          }
-        }
-        if (!any) {
-          t.failed = true; // NoDigitsLiteral
-          return;
         }
       } else {
         j = eatDigits(src, n, j, false);
@@ -1239,7 +1188,7 @@ export const rsLex = (t: RsTokens): void => {
         return;
       }
       const e = at(src, n, j);
-      if (e === 46 && at(src, n, j + 1) !== 46 && !rsIsIdStartAt(src, n, j + 1)) {
+      if (!emptyInt && e === 46 && at(src, n, j + 1) !== 46 && !rsIsIdStartAt(src, n, j + 1)) {
         isFloat = true;
         j++;
         const f = at(src, n, j);
@@ -1251,29 +1200,14 @@ export const rsLex = (t: RsTokens): void => {
           }
           const g = at(src, n, j);
           if (g === 101 || g === 69) {
-            const x = j + 1;
-            j = eatExponent(src, n, x);
-            if (!hasDecDigit(src, n, x, j)) {
-              bad = true; // EmptyExponentFloat
-            }
+            j = eatExponent(src, n, j + 1);
           }
         }
-      } else if (base !== 16 && (e === 101 || e === 69)) {
+      } else if (!emptyInt && base !== 16 && (e === 101 || e === 69)) {
         // Any `e` after the digits starts an exponent: `1e` alone is a float
         // whose exponent is empty.
         isFloat = true;
-        const x = j + 1;
-        j = eatExponent(src, n, x);
-        if (!hasDecDigit(src, n, x, j)) {
-          bad = true;
-        }
-      }
-      if (isFloat && base !== 10) {
-        bad = true; // FloatLiteralUnsupportedBase
-      }
-      if (bad) {
-        t.failed = true;
-        return;
+        j = eatExponent(src, n, j + 1);
       }
       const s = suffixEnd(src, n, j);
       t.add(isFloat ? T_FLOAT : T_INT, a, s, 0, j);
@@ -1302,7 +1236,7 @@ export const rsLex = (t: RsTokens): void => {
           return;
         }
         const s = suffixEnd(src, n, b);
-        if (!quotedLitOk(src, n, T_CHAR, a, b, s)) {
+        if (underscoreSuffix(src, n, b, s)) {
           t.failed = true;
           return;
         }
@@ -1333,7 +1267,7 @@ export const rsLex = (t: RsTokens): void => {
       const b = eatIdent(src, n, i + 1);
       if (b >= 0 && b < n && at(src, n, b) === 39) {
         const s = suffixEnd(src, n, b + 1);
-        if (!quotedLitOk(src, n, T_CHAR, a, b + 1, s)) {
+        if (underscoreSuffix(src, n, b + 1, s)) {
           t.failed = true;
           return;
         }
@@ -1341,10 +1275,8 @@ export const rsLex = (t: RsTokens): void => {
         i = s;
         continue;
       }
-      if (d >= 48 && d <= 57) {
-        t.failed = true; // lifetimes cannot start with a number
-        return;
-      }
+      // A lifetime that starts with a number (`'1`) is an error rustc reports
+      // and goes on from, with the token as it is.
       let k = 0;
       if (rsEq(src, a, b, "'static")) {
         k = KW_STATIC_LT;
@@ -1370,7 +1302,7 @@ export const rsLex = (t: RsTokens): void => {
         return;
       }
       const s = suffixEnd(src, n, b);
-      if (!quotedLitOk(src, n, T_STR, a, b, s)) {
+      if (underscoreSuffix(src, n, b, s)) {
         t.failed = true;
         return;
       }
@@ -1417,12 +1349,9 @@ export const rsLex = (t: RsTokens): void => {
     } else if (c === 64) {
       k = T_AT;
     } else if (c === 35) {
-      // rustc_lexer's GuardedStrPrefix, `#"` or `##`: reserved syntax from
-      // edition 2024 (maybe_report_guarded_str), separate tokens before it.
-      if (t.edition >= 2024 && (d === 34 || d === 35)) {
-        t.failed = true;
-        return;
-      }
+      // rustc_lexer's GuardedStrPrefix, `#"` or `##`, is reserved syntax from
+      // edition 2024: maybe_report_guarded_str reports it and rolls back to
+      // the `#`, which leaves the tokens of an earlier edition.
       k = T_POUND;
     } else if (c === 126) {
       k = T_TILDE;

@@ -30,9 +30,12 @@ measured against rustfmt 1.9.0 at the default configuration and edition
 Both corpora leave out the 28 files rustfmt itself rejects (`failed.txt`):
 unstable syntax rustc's parser does not take, `gen` used as an identifier
 (reserved in 2024), and the trailing whitespace rustfmt leaves on a
-frontmatter fence (`format_lines`). nishfmt leaves every one of them
-untouched; `cmp.sh` does not look at them, so check it with
-`nishfmt --check` over each path in `failed.txt`.
+frontmatter fence (`format_lines`). nishfmt formats one of them,
+regex-automata's `tests/lib.rs`, whose only error is `mod gen;` (an error
+rustc goes on from: see "Errors rustc goes on from" below), as rustfmt
+formats it with another name there, and leaves the rest untouched; `cmp.sh`
+does not look at them, so check it with `nishfmt --check` over each path in
+`failed.txt`.
 
 `rust2` is built by `tools/rust/mk2.sh`: each file of `rust/raw` is first
 formatted with one of five non-default rustfmt configurations (narrow and
@@ -225,25 +228,20 @@ restrictions, `gen fn`, postfix match, unsafe binders, …), almost all in
 `cmp.sh` leaves out the files rustfmt rejects, so it cannot see nishfmt
 formatting one. Formatting rust-lang/rust with nishfmt and then running
 rustfmt 1.10.0 over every file through stdin found 32 that rustfmt rejects
-and nishfmt had formatted. Each rejection is ported from rustc 1.99.1, with a
-`skip_*` case:
+and nishfmt had formatted. Each rejection was ported from rustc 1.99.1, with
+a `skip_*` case. Those that only mirror rustc's strictness were taken out
+again later (the next section); these stay, since rustc builds another tree
+for the file, or none, or its tokens differ:
 
-- `cook_lexer_literal` and rustc-literal-escaper 0.0.8's `check_for_errors`
-  (`litcheck.ts`, from `lexer.ts`): every escape and char of a char, byte,
-  string, byte string and C string literal, raw ones included; a `_` suffix;
-  no digits after `0x`, `0o`, `0b`; a digit outside the base; a float in
-  another base; an exponent with no digits (any `e` after a decimal int
-  starts one, so `1e` is a float);
-- lifetimes: `'1` (a number first), a raw lifetime that cannot be raw
-  (`'r#_`) or that a `'` follows; `expect_lifetime`'s KeywordLifetime
-  (`'let`, checked as the parser bumps a lifetime: one inside a token tree is
-  never bumped) and `eat_label`'s KeywordLabel (`'static:`, `'_:` too), and
-  `break 'l: loop {}` without parentheses;
-- `parse_ident` and its kin: `_` or a keyword as a generic param, a field
-  (`fn: u8`), a variant (`Self`; `_` is allowed there), a `ref`/`mut`
-  binding, after `.` (a path segment keyword is allowed), or an `as` rename
-  (`_` is allowed); `self` past the first param, or in parenthesized args;
-  `...` inside a type (NestedCVariadicType); `where<T>`
+- a `_` suffix on a quoted literal, which rustc drops from the token (and
+  `format_extern` would then drop from an ABI string);
+- a raw lifetime that cannot be raw (`'r#_`, which rustc makes `'_`) or that
+  a `'` follows (a char literal then), and `break 'l: loop {}` without
+  parentheses;
+- `parse_ident` where rustc does not recover: a field (`fn: u8`), a variant
+  (`Self`; `_` is allowed there), a `ref`/`mut` binding, a shorthand field
+  in a pattern or a struct expression; `self` past the first param, or in
+  parenthesized args; `...` inside a type (NestedCVariadicType); `where<T>`
   (`choose_generics_over_qpath`, now exactly rustc's); a suffix on an ABI
   string.
 
@@ -257,6 +255,63 @@ holds the forms beside the new rejections that rustc takes. It failed on two
 intermediate heads: one that read a variant name with `parse_ident` (a `_`
 variant, which corpus2's rust-analyzer files have, was skipped) and one that
 rejected every reserved word after `.` (`.use`, `.yield`).
+
+### Errors rustc goes on from
+
+rustfmt rejects a file when rustc reports any error, one it goes on from
+included. Where rustc goes on with the tree it builds for the same file with
+a valid token of the same width in place of the bad one, rustfmt's output
+for that file is defined, and nishfmt writes it: the objective is that
+rustfmt finds nothing to change once nishfmt has run, and its only complaint
+about the result is the one it had about the source. These checks are gone:
+
+- the lexer's (`lexer.ts`): `cook_lexer_literal`'s escapes and char counts
+  of every quoted literal, raw ones included; no digits after `0x`, `0o`,
+  `0b`, a digit outside the base, a float in another base, an exponent with
+  no digits (any `e` after a decimal int starts one, so `1e` is a float);
+  `'1` (a lifetime with a number first); an unknown prefix (`f"x"`,
+  `return"y"`, from edition 2021, which rustc makes the identifier it was
+  before); a guarded string prefix (`#"x"#`, `##`, from edition 2024, where
+  `maybe_report_guarded_str` rolls back to the `#`, leaving the tokens of
+  2021). An ABI string with a literal error stays skipped, from `utils.ts`
+  `rsFormatExtern` (`litcheck.ts`, now for strings only): `parse_abi` drops
+  it, so rustfmt would write no ABI;
+- the parser's, in the file's own parse only (`RsParser.lenient`, which
+  `rsFormatSource` sets for the file): KeywordLifetime (`'let`), KeywordLabel
+  (`'fn:`, `'static:`, `'_:`), `parse_ident`'s recovery of a reserved word
+  as an item or generic param name (`fn match`, `struct S<_>`,
+  `macro_rules! try`, `const for`), as a rename (`use a as self`,
+  `extern crate a as fn`, a delegation's), after `.` (`42._`, `x.fn()`) and
+  as a field name before `:` in a struct expression or pattern; and
+  `ban_pat_range_if_ambiguous` for `..=` after `&` or `box`, laid out as
+  `...` is (`..` there has no form of its width that rustc takes, so it
+  stays skipped).
+
+rustfmt takes any reported error in a macro argument (`parse_macro_arg`
+asks `has_errors`) or a `macro_rules!` body (`format_snippet`'s
+`parse_crate`) as a parse failure and keeps the code as written, so those
+parses keep every check. A reserved word as a path segment (`a::fn`) is an
+error rustc goes on from too, but the parser's lookahead before `::` does
+not take it: such a file stays skipped.
+
+Cases: `lexer_errors` and `recovered_parse_errors`, each `.expected`
+rustfmt's output for the input with each bad token replaced by a valid one
+of the same width, the bad ones put back. Each fails on the base binary,
+which skipped them; `recovered_parse_errors` also fails when macro
+arguments or `macro_rules!` bodies are parsed leniently (both mutations
+run). Guard cases (they pass on the base binary; each failed under a
+one-line mutation that was run): `skip_abi_literal_error` (no ABI check),
+`skip_ref_dotdot_range_pat` (any range op after `&`),
+`skip_expr_field_shorthand_reserved` (a reserved shorthand field taken) and
+`skip_pat_field_reserved` (a reserved shorthand binding taken).
+
+Checked beyond the cases, against the corpus: every `\n` made `\q` in the
+1037 files that hold one, and every `'a` made `'1` in 1279, gave rustfmt's
+output with the same replacement for each file. Every identifier `id` made
+`if` in 966 files: 488 stay skipped (a binding or a struct field named
+`if`), and each of the 478 formatted equals rustfmt's output, for the file
+itself when rustfmt takes it (`if` only inside macro arguments) or with the
+`if`s outside macro arguments renamed.
 
 ## Fn delegation
 
@@ -282,12 +337,14 @@ cases pass on the base binary, which took no `reuse`: they guard the new
 acceptance, each failing under a one-line mutation that was run: dropping
 the inherent-impl check (`skip_delegation_inherent_impl`), the body's
 inner attribute check (`skip_delegation_inner_attr`), looking three tokens
-ahead (`skip_delegation_impl_three_quals`), taking any identifier as a
-rename (`skip_delegation_rename_reserved`), and not flagging the impl as a
+ahead (`skip_delegation_impl_three_quals`), and not flagging the impl as a
 reuse impl in `rsFormatImpl`, which then wrote `impl Trait for S {}`
 (`skip_delegation_impl_block`). The delegation forms in an extern block and
 an impl were left without cases: a second check (the formatter takes no
-such item there) rejects them too, so no one-line change shows them.
+such item there) rejects them too, so no one-line change shows them. A
+reserved word as a rename (`skip_delegation_rename_reserved` then) is an
+error rustc goes on from, which the file's parse now takes
+(`recovered_parse_errors`).
 
 Trait aliases now take rustc's rejections: `auto`, `unsafe`, and any `:`
 before the `=`, with bounds or none (`skip_trait_alias_*`; the base binary
@@ -434,9 +491,8 @@ each is ported now except the one rustfmt hangs on.
 
 - `&1...2` and `box a...b`: `parse_pat_with_range_pat` parses a range after
   `&` and `box` too, and `ban_pat_range_if_ambiguous` exempts the `...`
-  form. Case `ref_dotdotdot_range_pat`; guard case
-  `skip_ref_dotdoteq_range_pat` (the base binary skipped every range there;
-  it failed under a mutation that let `..=` through instead).
+  form. Case `ref_dotdotdot_range_pat`. (`..=` there, an error rustc goes
+  on from, is now taken too: see "Errors rustc goes on from".)
 - `safe fn()` and `safe extern "C" fn()` types (`parse_safety` in the fn
   pointer front matter; rustc rejects them only in AST validation). Case
   `safe_fn_ptr_types`.
@@ -580,7 +636,9 @@ byte.
   reports an error, including the errors rustc recovers from (chained
   comparisons, `...` ranges, let chains before 2024, bad frontmatter), since
   rustfmt treats any reported error as a parse failure — and, for macro
-  arguments, as "not an expression".
+  arguments, as "not an expression". The exceptions are the errors rustc
+  goes on from with the tree of a file it takes, which the file's own parse
+  takes (see "Errors rustc goes on from").
 - `visitor.ts` (visitor.rs, missed_spans.rs), `items.ts`, `expr.ts`,
   `chains.ts`, `closures.ts`, `matches.ts`, `patterns.ts`, `types.ts`,
   `pairs.ts`, `overflow.ts`, `lists.ts`, `comment.ts`, `attr.ts`,
@@ -670,9 +728,11 @@ edition 2024 branch group (`style2024_*`), let chains
 is a fixed point of the reference; `tests/run.sh` formats each `.rs` and
 each `.expected` and compares (`unicode_idents` and
 `macro_unicode_trailing_ws` cover the Unicode tables). Each `skip_*.rs` (no
-`.expected`) is a file
-the reference rejects, which nishfmt must report skipped and leave byte for
-byte as it is.
+`.expected`) is a file nishfmt cannot format as the reference would, which
+it must report skipped and leave byte for byte as it is: one the reference
+rejects with no file of the same tokens that it formats the same way
+(`lexer_errors` and `recovered_parse_errors` hold the rejected files that do
+have one), or one it panics on or rejects its own output for.
 
 ## Iterating
 
