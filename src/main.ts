@@ -539,13 +539,6 @@ const langOfWalk = (name: string): i32 => {
 const langOfRuby = (name: string): i32 => (langOf(name) === LANG_RUBY ? LANG_RUBY : 0);
 
 /**
- * Adds to `out` the Ruby files `rubocop -a <dir>` inspects (TargetFinder),
- * each named as the walk names a file: `dir`, then its path below it. When
- * nishfmt cannot read the configuration that decides which they are, the
- * walk's Ruby names stand in, and each of them is skipped as one whose
- * configuration it cannot follow.
- */
-/**
  * FileUtils.chmod('+x', path), which Lint/ScriptPermission's correction runs:
  * the file's mode with every execute bit, written with `len` bytes of
  * `data`, the text nishfmt leaves in it. A mode past 0o777 (set-id or sticky
@@ -564,6 +557,13 @@ const chmodX = (path: string, data: u8[], len: i32): void => {
   }
 };
 
+/**
+ * Adds to `out` the Ruby files `rubocop -a <dir>` inspects (TargetFinder),
+ * each named as the walk names a file: `dir`, then its path below it. When
+ * nishfmt cannot read the configuration that decides which they are, the
+ * walk's Ruby names stand in, and each of them is skipped as one whose
+ * configuration it cannot follow.
+ */
 const rubyWalk = (dir: string, out: string[], root: Ignore): void => {
   const t = rbTargetsInDir(dir);
   if (!t.ok) {

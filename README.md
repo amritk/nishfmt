@@ -144,7 +144,9 @@ reads `.rubocop.yml` (both below).
   `RUBOCOP_OPTS` and `RUBOCOP_TARGET_RUBY_VERSION` are ignored. Where
   `rubocop -a` reports an error, nishfmt prints the same line (`Infinite
   loop detected in ...`) and leaves the file as RuboCop does; a file that
-  does not parse gets RuboCop's `Lint/Syntax` offense, and
+  does not parse is left untouched with `<path>: F: Lint/Syntax: the source
+  does not parse` on stderr (RuboCop's own line also gives the position and
+  the parser's message), and
   `Lint/ScriptPermission`'s `chmod +x` is made in `-i` mode.
 - **C++:** the one exception. clang-format's own default is LLVM style at 80
   columns; nishfmt uses LLVM style at 120, and `--width` and `--indent`
