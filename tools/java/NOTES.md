@@ -179,81 +179,104 @@ overlong form, no surrogate, nothing past U+10FFFF, no sequence cut short.
 ## javac's lexical and parse rejections
 
 google-java-format parses with javac 21 (preview features on) and refuses a
-file javac reports an error in. nishfmt must skip those files too.
+file javac reports an error in. nishfmt need not: what matters is that gjf
+finds nothing to change once nishfmt has run, so a file gjf rejects is
+formatted as gjf formats the same file with the error fixed, wherever that
+fix changes no layout (CLAUDE.md, "A file the reference rejects may be
+formatted"). nishfmt skips a file only where javac reads a different
+program than nishfmt's parser, or no fix of the same shape gives a file gjf
+formats the way nishfmt would.
 
-`src/java/lexcheck.ts` (`jxLexOk`) checks each number, char, string, text
+### Formatted
+
+Each of these is a check javac makes on a token or a tree it reads as
+nishfmt does; the check's outcome decides no layout. The cases'
+`.expected` files are gjf's output for the same file with each error fixed
+by tokens of the same kind and width (`0b` as `02`, `var` as `vax`, `_` as
+`z`), with the errors put back.
+
+- **Literals** (`javac_literal_errors`): a hex or binary literal without
+  digits, a misplaced underscore, a malformed exponent, an integer out of
+  range, a floating-point literal that rounds to infinity or to zero, an
+  illegal escape, a broken unicode escape (javac reads it as a backslash up
+  to its first bad digit), JDK 21's surrogate lookahead
+  (`"\ud800\\u1234"`), and an empty or unclosed character literal. The
+  literal's text stays as it is.
+- **Restricted names** (`javac_restricted_names`, `implicit_restricted_names`):
+  `var`, `yield` and `permits` as a type; `var`, `yield`, `record`, `sealed`
+  and `permits` as a declared class, type parameter or constructor-shaped
+  member name; `(var x[]) ->`; an unqualified `yield(1)` call.
+- **Names** (`javac_misplaced_names`): `_` wherever javac's ident() reads
+  it as a name (a field, a parameter, an expression, `_[]`, a local without
+  an initializer, `case _`), and `this` as a declared name.
+- **Declarations** (`javac_declaration_checks`): an interface field without
+  an initializer, an initializer in an interface, an instance field or
+  instance initializer in a record, `permits` on a class or interface that
+  is not `sealed`, a sealed or non-sealed local class, and varargs before
+  the last parameter or record component.
+
+### Skipped
+
+`src/java/lexcheck.ts` (`jxLexOk`) reads each number, char, string, text
 block and comment the way javac's JavaTokenizer and UnicodeReader scan it,
 and requires that javac's token end where nishfmt's lexer ended it. It is
-nishfmt's own code, written to make javac's decisions, not a port. It covers:
+nishfmt's own code, written to make javac's decisions, not a port. Where
+javac ends a token elsewhere, it reads a different program, and the file is
+skipped:
 
-- **Number literals:** hex and binary need a digit, underscores may not lead
-  or trail, octal literals are rescanned, a non-ASCII byte after a number is
-  an error.
-- **Char, string and text block literals:** an empty or unclosed char
-  literal, illegal escapes, a text block with text after its opening `"""`.
-- **Unicode escapes:** a broken escape is an error. An escape's digits
-  are the ones Character.digit takes, as in the doc comments above:
-  `"\uＡＡＡＡ"` is a valid escape on JDK 21. The reader's
-  wasBackslash and wasUnicodeEscape state is emulated, including JDK 21's
-  surrogate lookahead, which keeps the state the lookahead left
-  (`skip_javac_unicode_surrogate_backslash`). A `\u000a` in a line comment
-  ends the comment, and gjf then fails.
-
-`JavacParser.literal`'s range checks are in `jxIntegerOk` and `jxFloatOk`,
-which `literalAfter(neg)` in `src/java/parser.ts` calls:
-
-- **Integers:** a decimal int or long is signed, with one more allowed after
-  a unary minus. A hex, octal or binary one may use the full unsigned width.
-- **Floats and doubles:** a value is too large if it rounds to infinity, and
-  too small if it rounds to zero though some digit is not zero.
-- **The undecidable float:** a float literal whose double value is
-  2^128 - 2^103 or 2^-150 could round differently straight to f32, so the
-  file is skipped.
+- **Numbers:** `08` is `0` and `8` to javac (an octal literal is rescanned
+  from its `0`); a non-ASCII character after a number is not modelled.
+- **Strings and comments:** a unicode escape that ends a string, a comment
+  or a line early (`\u0022`, `*\u002f`, `\u000a` in a line comment), also
+  after an error earlier in the token (`skip_javac_escape_error_then_quote`,
+  `skip_javac_escape_error_then_newline`). An escape's digits are the ones
+  Character.digit takes, as in the doc comments above: `"\uＡＡＡＡ"` is a
+  valid escape on JDK 21. The reader's wasBackslash and wasUnicodeEscape
+  state is emulated, including JDK 21's surrogate lookahead, which keeps the
+  state the lookahead left.
+- **Character literals** are the exception: javac's ends after one
+  character, so any other end is an error in the literal, and nishfmt
+  formats it as one malformed token.
+- A string that escapes its line break, a string template (`\{`), and a
+  text block with text after its opening `"""` (gjf would drop trailing
+  blanks there, and no fix of the same shape keeps the text).
 
 The parse-time rejections are ported at JavacParser's own sites in
 `src/java/parser.ts`. Each sets `rejected` where javac reports and parses
-on.
+on, or `fail()` where nishfmt's parser cannot follow. What stays skipped:
 
-- **Identifiers:**
-  - `ident()` rejects keywords, `assert` and `enum` as names.
-  - `_` is allowed only where javac's `identOrUnderscore` takes it: locals,
-    lambda, catch and resource parameters, and patterns. A local named `_`
-    needs an initializer, unless it is a `for (var _ : xs)` variable. `_[]`
-    is an error.
-  - `declIdent()` rejects `this`, `super`, `class` and `new` as declared
-    names.
-- **Members:**
-  - An interface or annotation field needs `=`.
-  - A record may not have an instance field or an instance initializer, and
-    an interface may not have an initializer.
-  - A `void` field, or a field with type parameters, is an error.
-- **Parameters:**
-  - Only the first parameter may be a receiver.
-  - Varargs must come last, and may not take legacy `[]` or be a receiver.
-  - A receiver may not take `[]`, and neither may a record component.
-- **Statements:**
-  - A `try` needs a catch, a finally or resources, and `try ()` is an error.
-  - A resource expression must be a name or a field access.
-  - A class declaration may not be a sub-statement (parseStatementAsBlock).
-  - A switch rule's body must be an expression statement, a block or a
-    throw.
-  - `isYieldStatement` and `analyzePattern` are exact ports of javac's
-    lookaheads. `analyzePattern` reads nishfmt's split tokens through
-    `javacTokenAt`, which groups `>>`, `->`, `...` and the like as javac's
-    tokens.
-- **Lambdas:** var, explicitly typed and implicit parameters do not mix
-  (LambdaClassifier).
-- **Creators:**
-  - An inner creator (`x.new`) takes a simple name.
-  - A diamond takes no select after it, and there is no diamond or
-    `new <T>` before an array.
-  - `new int[]` needs an initializer, dims and an initializer do not mix,
-    and `new int()` is an error.
-- **Selectors:**
-  - `.class` and `.this` follow only a plain qualified name.
-  - `X.super` needs `(`, `::` or `.` after it.
-  - A bare `super` needs `(`, `.` or `::`.
-- **Imports:** an import needs a qualified name.
+- **Syntax errors**, where javac's tree is not the one nishfmt builds:
+  - A keyword as a name (`ident()`), and `super`, `class` and `new` as a
+    declared name (`declIdent()`). `assert` and `enum` too, though javac
+    reads them as names: ImportOrderer and the visitor read them as
+    keywords (`import a.enum.B;` stops the import sort).
+  - A `void` field or a field with type parameters.
+  - Not a statement (`x;`, `int[].class;`, a switch rule's `-> 1;`, `for`
+    updates), a class as a sub-statement, a switch rule that is not an
+    expression, a block or a throw.
+  - A `try` without catch, finally or resources, and a resource that is not
+    a name or a field access.
+  - Creators: an inner creator (`x.new`) with a qualified name, a diamond
+    with a select after it or on an array, `new int()`, `new int[]` without
+    an initializer, dims with an initializer.
+  - Selectors: `.class` and `.this` after anything but a plain name,
+    `X.super` without `(`, `::` or `.`, a bare `super`, `o.this()`, and
+    type arguments that are a wildcard or `<>` in an expression.
+  - Annotations before an expression that is not a method reference, and on
+    a class literal's dims.
+  - An import without a qualified name.
+- **Restricted names as types that change the parse or a pass:** `record`
+  (where an identifier follows it, javac reads a record declaration:
+  `skip_javac_record_field_type`), and `sealed`, which ModifierOrderer reads
+  as a modifier (`final sealed x;` would become `sealed final x;`,
+  `skip_javac_sealed_ctor`). `var` with brackets where the visitor
+  writes the `var` keyword (`var[] x`, a local `var x[]`, `var...`) fails
+  the layout, and a compound `var` local is a parse error.
+- **No fix of the same shape:** a repeated modifier (what ModifierOrderer
+  does with one is not checked against gjf), varargs on a receiver,
+  brackets on a receiver, legacy `[]` on varargs or a record component,
+  mixed lambda parameter kinds, a top-level field list, constructor or
+  initializer in an implicitly declared class.
 
 ## Where each class went
 
@@ -296,26 +319,33 @@ skipped and leaves it byte for byte as it is.
 
 `var_variable_name` is a control: it passes on 275573b (the 1.28 port) as
 well and pins no 2.0.0 change. It has `var` as a parameter and variable name,
-which javac 21 allows, so the restricted-type-name rejections must not skip
-it.
+which javac 21 allows.
 
 `empty_file`, `javadoc_leading_block` and `javadoc_moe_strip` are files gjf
 2.0.0 accepts and leaves as they are, so their `.expected` is their input and
 they pass whether nishfmt formats them or skips them.
 
 `javac_*` and `skip_javac_*` pin javac 21's parse-time rejections (#28),
-ported at JavacParser's own sites in `src/java/parser.ts`: `typeName()` for
-declared class, interface, enum, record, annotation and type parameter names;
-`permitsClause` (a class or interface that is not `sealed`) and its
+ported at JavacParser's own sites in `src/java/parser.ts`: `permitsClause`'s
 `qualidentList`, which takes names, so `permits var` is valid but `permits
-B<T>` and `permits @A B` are not; `isInvalidUnqualifiedMethodIdentifier` for
-`yield(1)` (`this.yield(1)` and `A.yield(1)` are calls); the explicit lambda
-parameter check on `var x[]`; and `variableDeclaratorRest` for `var x[]` and
-`var x = 1, y = 2`, which crashed the visitor before. A type in expression
-position (`var[].class`, `record[]::new`) has no restricted-name check, as in
-javac's term3. Most rejections set the parser's `rejected` flag rather than
-failing at once, because javac reports them and parses on, and a lookahead
-that parses past them must still succeed.
+B<T>` and `permits @A B` are not; and `variableDeclaratorRest` for `var x[]`
+and `var x = 1, y = 2`, which crashed the visitor before. Most rejections set
+the parser's `rejected` flag rather than failing at once, because javac
+reports them and parses on, and a lookahead that parses past them must still
+succeed.
+
+The checks whose outcome decides no layout are no longer ported (see "javac's
+lexical and parse rejections" above), and these cases format files gjf
+rejects for them. Each `.expected` is gjf's output for the input with every
+error replaced by tokens of the same kind and width, then put back:
+
+| Case | What it formats |
+| --- | --- |
+| `javac_literal_errors` | literals javac's scanner reports: no digits, misplaced underscores, out of range, illegal and broken escapes, empty and unclosed char literals |
+| `javac_restricted_names` | `var`, `yield` and `permits` as a type; restricted names as declared class, type parameter and constructor-shaped names; `(var x[]) ->`; `yield(1)` |
+| `implicit_restricted_names` | the same in an implicitly declared class |
+| `javac_misplaced_names` | `_` as a name, `this` as a declared name |
+| `javac_declaration_checks` | interface fields without initializers, interface and record initializers, record instance fields, `permits` without `sealed`, sealed local classes, varargs before the last parameter |
 
 Expressions follow term3's modes. After an expression's leading type
 annotations the type is read in EXPR mode, so `@A Outer.@B Inner::new` is
@@ -326,8 +356,7 @@ arguments before `this(...)` or `super(...)` make an explicit constructor
 call, and before anything else an illegal start; after `o.` they take
 `super` but not `this`. Type arguments read in EXPR mode (a call's, a method
 reference's, a creator's) are types, never a wildcard or `<>`
-(`exprTypeArgs`), and a name in a type or an expression is never `_`
-(`refIdent`), which javac allows only in declarations and patterns. After
+(`exprTypeArgs`). After
 an identifier only dims take annotations, `String @A []::new`, and
 bracketsSuffix rejects an annotated dim on a class literal. `isUnboundMemberRef` decides whether `<`
 after a name starts a method reference's type: its type arguments must close
@@ -370,34 +399,44 @@ The `unused_import_*` cases pin the doc comment references:
 `javac_unicode_escape_nonascii` pins escapes whose digits are not ASCII:
 two in strings, and one in a doc comment that keeps an import. It fails on
 59bff4e, whose import removal does not read the escape.
-`skip_javac_unicode_escape_nonascii_quote` is its rejected neighbour: an
-escaped `'` in a char literal, written with Arabic-Indic digits, which gjf
-rejects and 59bff4e formats.
+An escaped `'` in a char literal written with Arabic-Indic digits, which gjf
+rejects (javac reads `'\'` and an unclosed literal), was its skipped
+neighbour; it is one malformed char literal to nishfmt and is now formatted
+in `javac_literal_errors`.
 
 The `skip_javac_*` cases each pin one kind of javac rejection from the
 section above, and all of them fail on main's binary at 59bff4e, which
-formats them.
+formats them, except three guards that hold the line the formatted rejections
+moved (they pass on the binary before it, which skipped them for the error
+nishfmt now formats):
 
-The `javac_literal_edges`, `javac_unicode_escape_edges` and
-`javac_accepts_*` cases are guards. gjf formats each of them, and each
+| Guard | Fails when |
+| --- | --- |
+| `skip_javac_escape_error_then_quote` | `jxLexOk`'s string test `rd.stringEnd(a) !== e` becomes `rd.stringEnd(a) !== e && !rd.err` (`src/java/lexcheck.ts`) |
+| `skip_javac_escape_error_then_newline` | the same for the comment test |
+| `skip_javac_record_field_type` | `type()` no longer rejects `record` |
+| `skip_javac_sealed_ctor` | `type()` no longer rejects `sealed` (it fails on 59bff4e too) |
+
+`javac_unicode_escape_edges`, `javac_accepts_underscore_ok`,
+`javac_accepts_interface_fields` and `javac_accepts_record` were guards for
+rejections that are no longer ported; they stay as ordinary cases.
+
+The `javac_literal_edges` and `javac_accepts_*` cases are guards. gjf
+formats each of them, and each
 passes on 59bff4e. They sit next to the new rejections, so a binary that
 over-rejects skips them and fails. Each fails under the one-line mutation
 listed for it (in `src/java/parser.ts` unless another file is named):
 
 | Guard | Fails when |
 | --- | --- |
-| `javac_literal_edges` | the unary-minus fold calls `literalAfter(false)` instead of `literalAfter(true)` |
-| `javac_unicode_escape_edges` | `lexcheck.ts` `nextInputCharacter` drops `\|\| this.wasEscape` |
-| `javac_accepts_underscore_ok` | `varIdent()`'s `if (this.is("_"))` becomes `if (false)` |
-| `javac_accepts_interface_fields` | `declarators`' `} else if (reqInit ...` becomes `} if (reqInit ...` |
+| `javac_literal_edges` | `lexcheck.ts` `JxNum`'s `} else if (digitRadix === 10 && c === 46) {` becomes `radix === 10` |
 | `javac_accepts_inner_creator` | `creator`'s `(encl >= 0 && (primitive \|\| array \|\| !this.isSimpleClassName(ty)))` becomes `(encl >= 0)`, or `diamond > 1` becomes `diamond > 0` |
 | `javac_accepts_super` | `selectors`' `const pure = this.isPureName(e)` becomes `false` |
 | `javac_accepts_yield` | `isYieldStatement`'s `return (!hasComma && i !== 3) \|\| this.op2At(i, "-", ">")` drops the `->` test |
 | `javac_accepts_try` | `tryStatement`'s `&& !resources` is dropped |
 | `javac_accepts_lambda` | `lambda`'s mixing test also fires on one category (`nVar > 0 && (...)` becomes `nVar > 0 \|\| (...)`) |
-| `javac_accepts_record` | `member`'s `(ck === CK_RECORD && !this.is("static"))` becomes `(ck === CK_RECORD)` |
 | `javac_accepts_statements` | `blockStatement`'s `if (this.isClassStart())` becomes `if (false)` |
-| `javac_accepts_params` | `method`'s `this.formalParameter(first)` becomes `this.formalParameter(false)` |
+| `javac_accepts_params` | `formalParameter`'s receiver test `(jtGet(t.flags, v) & FL_VARARGS) !== 0 \|\| this.is("[")` becomes `=== 0 \|\|` |
 | `javac_accepts_case_patterns` | `isPatternStart`'s `>` case answers `nk === JT_LPAREN` alone |
 | `javac_accepts_keywords_near` | `ident()` also counts `record` as a keyword |
 

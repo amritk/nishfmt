@@ -73,18 +73,105 @@ came with, and hold the line it moved:
   encoding but UTF-8.
 - `encoding_us_ascii_regexp_utf8_escape.rb` (same change): regexp escapes
   past ASCII that spell UTF-8 characters, or sit in a binary (`n`) regexp,
-  are read by Prism, so RuboCop formats the file; only bytes that are not
-  UTF-8 make it skip (`skip_encoding_us_ascii_regexp_escape.rb`,
-  `skip_encoding_us_ascii_regexp_split_char.rb`). It fails on a mutation
-  where `rbEncRegexp` answers RB_RX_INVALID for every escape past ASCII.
-- `encoding_us_ascii_emacs_suffix.rb` (with `skip_encoding_binary_emacs_suffix.rb`):
-  Ruby's parser rejects `binary-mac` and `ascii-8bit-dos` but takes the
-  other names with an emacs suffix, so a suffixed `us-ascii` formats. It
-  fails on a mutation where `rbEncMagicName` answers an unknown name for
-  every suffixed name.
+  are read by Prism, so RuboCop formats the file. It failed on a mutation
+  where `rbEncRegexp` answers RB_RX_INVALID for every escape past ASCII,
+  until a source in another encoding stopped checking its regexps
+  (`encoding_us_ascii_regexp_escapes.rb`).
+- `encoding_us_ascii_emacs_suffix.rb`: Ruby's parser takes a name with an
+  emacs suffix, so a suffixed `us-ascii` formats.
 - `encoding_binary_reparse_scope.rb` (with
   `skip_encoding_binary_high_escape.rb`): a binary source with string
   values past ASCII still formats; only one that interpolates such a
   literal (`"#{"\xe9"}"`, which Lint/LiteralInInterpolation writes as a raw
   byte) is skipped. It fails on an intermediate head that skipped every
   binary source with a value past ASCII.
+
+## Files RuboCop refuses
+
+nishfmt's objective is that RuboCop finds nothing to change once it has run,
+not that it refuses what RuboCop refuses, so `src/ruby/encoding.ts` formats
+these as RuboCop formats the nearest file it accepts. Each case fails on the
+base binary (main 814ca57), which skipped it.
+
+- `encoding_unknown.rb`: a magic comment naming an encoding Ruby does not
+  know (`# coding: foo`; Lint/Syntax). An ASCII source reads as in any other
+  ASCII-compatible encoding; the expected output is RuboCop's for
+  `iso-8859-1`. A non-ASCII source in such an encoding is still skipped.
+- `encoding_binary_emacs_suffix.rb`: `binary-mac`, which Ruby's parser
+  rejects though `Buffer.recognize_encoding` reads the source as binary. It
+  reads as binary (RuboCop's output for `binary`), so a scope whose string
+  holds a byte past ASCII keeps its parentheses (rbEncReparseUnequal).
+- `encoding_us_ascii_regexp_escapes.rb`: regexps in a US-ASCII source whose
+  escapes are not UTF-8 (`/\x9F/`, `/\xc2 \xa1/`, `/\xff/s`, `/\M-a/`),
+  which Prism refuses as it does in a UTF-8 source, where this port already
+  formatted them, and an EUC-JP (`e`) regexp and an interpolated one, which
+  RuboCop formats. The expected output is RuboCop's for the same file with
+  ASCII escapes of the same width.
+
+Still skipped, since nishfmt could not write what RuboCop writes, or RuboCop
+writes code that no longer parses: a binary source that interpolates a
+literal past ASCII (`skip_encoding_binary_high_escape.rb`, written as a raw
+byte) or holds non-ASCII text (`skip_encoding_binary_non_ascii_string.rb`,
+transcoded to escapes), a non-ASCII source in another encoding, a US-ASCII
+source a correction makes non-ASCII (`skip_encoding_us_ascii_word_array.rb`),
+a regexp in a binary source whose reading is not decided here (an encoding
+flag, `\M-`, interpolation; RuboCop formats it), and a correction that
+breaks the file: an empty heredoc terminator indented
+(`skip_closing_heredoc_indentation_empty_identifier.rb`), parentheses
+removed before a brace block (`skip_def_with_parentheses_brace_block.rb`),
+a `-x` script's `#!ruby` line commented out (`skip_shebang_other_interpreter.rb`).
+
+### Parser errors
+
+The parser gem's builder and grammar, and Prism, report errors on code whose
+tree is otherwise the one a valid file of the same shape builds. The port
+does not raise these, so nishfmt formats the file as RuboCop formats that
+file (with a token of the same width: `def f(&)` for `def f`, `*b` for `&b`,
+`class F` for `def f`, `@v` for `@1`, `/xm` for `/xz`), with the construct
+put back. The diagnostics the grammar does not raise are `FORMATTED_DIAGNOSTICS`
+in `genparser.py` (and `check_kwarg_name`); the builder's and lexer's are
+gone. Each case fails on the base binary (main 814ca57), which skipped it:
+
+- `syntax_anonymous_arguments.rb`: `...`, `&`, `*` or `**` passed on in a
+  method that declares none.
+- `syntax_definitions.rb`: a class or module defined in a method body, a
+  constant assigned in one (dynamic constant assignment), a keyword argument
+  named like a constant.
+- `syntax_block_arguments.rb`: a block argument and a literal block on one
+  call, a block argument to `yield`.
+- `syntax_patterns_and_names.rb`: a pattern variable or hash pattern key
+  repeated, a string key that is not a local variable name, `_1` to `_9` as
+  a variable or parameter name, `@1` and `@@2`, an unknown regexp option.
+
+Still refused, each because a cop reads the construct, so the output for it
+differs from RuboCop's for any fixed file. Each `skip_` case below is a guard
+that passes on the base binary too, and fails once its check is taken out
+(the mutation's output in parentheses):
+
+- `skip_endless_setter.rb`: an endless setter, which Style/TrivialAccessors
+  rewrites as `attr_writer` (`attr_writer :name`).
+- `skip_circular_argument.rb`: `def f(a = a)`, where the default reads the
+  argument, so Lint/UnusedMethodArgument leaves `a` (`def f(a = a)`, where
+  RuboCop writes `_a` for `a = b`).
+- `skip_duplicate_argument.rb`: `def f(a, a)`; which name is used decides
+  Lint/UnusedMethodArgument (`a, a`; RuboCop writes `a, _b` for `a, b`). The
+  same holds for block parameters.
+- `skip_numbered_and_ordinary_parameters.rb`: `{ |y| _1 }`, where
+  Lint/UnusedBlockArgument leaves `y` (RuboCop writes `_y` for `_z`).
+- `skip_return_in_class_body.rb`: `return 1` in a class body, whose value
+  Lint/TopLevelReturnWithArgument removes (`return if x`; in a method
+  RuboCop keeps `return 1`).
+- `skip_else_without_rescue.rb`: `else` without `rescue`, whose body
+  Style/RedundantReturn reads as the method's value (`3`; RuboCop keeps
+  `return 3` under `ensure`).
+
+Also still refused: a numbered parameter in a block nested in one that uses
+them, `...` after a rest argument, an anonymous argument a block declares
+too (ambiguous), a pinned name that is not a local variable (the tree has a
+method call there), a trailing `_` in a number (Style/NumericLiterals reads
+the digits), `def 1.foo`, `$0abc`, `a? = 1` and `yield` with a literal block
+(the port refuses those elsewhere too), assignments to `self`, `nil` or
+`$1`, `BEGIN` in a method, `alias $a $1`, `a&.b, c = ...`, `class foo`,
+positional arguments named like constants or variables, and invalid escapes
+and numbers: the grammar builds no tree for them, or its value is not one
+a fixed file has.

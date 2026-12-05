@@ -1,2 +1,0 @@
-# coding: foo
-puts "a"

@@ -1211,7 +1211,6 @@ export class RbStrings {
     let token = -1;
     let line = "";
     let interp_var_kind = 0;
-    let unknown_options = false;
     let state = -1;
     let _trans = 0;
     let _wide = 0;
@@ -2451,10 +2450,6 @@ export class RbStrings {
                 p = pc;
                 this.te = p;
                 p = p - 1;
-                unknown_options = rbUnknownRegexpOptions(this.tok2(this.ts, this.te));
-                if (unknown_options) {
-                  this.lexer.diagError();
-                }
                 this.lexer.emit4(TK_tREGEXP_OPT, this.tok2(this.ts, this.te), this.ts, this.te);
                 this.rootState = RL_LEX_EN_EXPR_END;
                 p += 1;
@@ -3063,19 +3058,11 @@ export class RbLexer {
   }
 
   emit_class_var(ts: i32, te: i32): void {
-    const t = this.tok2(ts, te);
-    if (t.length > 2 && t.charCodeAt(2) >= 48 && t.charCodeAt(2) <= 57) {
-      this.diagError();
-    }
-    this.emit4(TK_tCVAR, t, ts, te);
+    this.emit4(TK_tCVAR, this.tok2(ts, te), ts, te);
   }
 
   emit_instance_var(ts: i32, te: i32): void {
-    const t = this.tok2(ts, te);
-    if (t.length > 1 && t.charCodeAt(1) >= 48 && t.charCodeAt(1) <= 57) {
-      this.diagError();
-    }
-    this.emit4(TK_tIVAR, t, ts, te);
+    this.emit4(TK_tIVAR, this.tok2(ts, te), ts, te);
   }
 
   emit_rbrace_rparen_rbrack(): void {
@@ -7969,16 +7956,6 @@ const rbHeredocOpener = (t: string): RbHeredoc => {
 /** `_1`..`_9`. */
 const rbIsNumberedParam = (t: string): boolean =>
   t.length === 2 && t.charCodeAt(0) === 95 && t.charCodeAt(1) >= 49 && t.charCodeAt(1) <= 57;
-
-/** Whether a regexp's options include one Ruby does not know. */
-const rbUnknownRegexpOptions = (t: string): boolean => {
-  for (let i = 0; i < toI32(t.length); i++) {
-    if ("imxouesn".indexOf(t.substring(i, i + 1)) < 0) {
-      return true;
-    }
-  }
-  return false;
-};
 
 /** String#rstrip. */
 const rbRstrip = (s: string): string => {

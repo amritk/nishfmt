@@ -35,8 +35,18 @@ export class RsFormatted {
   }
 }
 
-/** Lexes, parses and formats `src[0, n)` (already normalized: LF, no BOM), whose text is `text`. */
-export const rsFormatSource = (src: u8[], n: i32, text: string, cfg: RsConfig, isMacroDef: boolean): RsFormatted => {
+/**
+ * Lexes, parses and formats `src[0, n)` (already normalized: LF, no BOM), whose text is `text`:
+ * the whole file (`isFile`, see RsParser.lenient) or a snippet.
+ */
+export const rsFormatSource = (
+  src: u8[],
+  n: i32,
+  text: string,
+  cfg: RsConfig,
+  isMacroDef: boolean,
+  isFile: boolean,
+): RsFormatted => {
   const r = new RsFormatted();
   const t = new RsTokens(src, n, cfg.edition);
   rsLex(t);
@@ -47,6 +57,7 @@ export const rsFormatSource = (src: u8[], n: i32, text: string, cfg: RsConfig, i
   }
   const ast = new RsAst(t.nt);
   const p = new RsParser(t, ast);
+  p.lenient = isFile;
   const root = p.parseCrate();
   if (p.failed || root < 0) {
     r.parseFailed = true;
@@ -182,7 +193,7 @@ export const rsHasTrailingWhitespaceError = (r: RsFormatted, errorOnUnformatted:
 /** format_snippet: null when the snippet does not parse or formats with errors. */
 export const rsFormatSnippet = (parent: RsCtx, code: string, cfg: RsConfig, isMacroDef: boolean): RsSnippet | null => {
   const n = toI32(code.length);
-  const r = rsFormatSource(strBytes(code), n, code, cfg, isMacroDef);
+  const r = rsFormatSource(strBytes(code), n, code, cfg, isMacroDef, false);
   if (r.unsupported) {
     parent.unsupported(r.why);
     return null;

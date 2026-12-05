@@ -34,6 +34,21 @@ OVERRIDES = {
     520: "return this.a.list2(this.a.scalar(1), this.va(v, 0));",
 }
 
+# Diagnostics the port does not raise: RuboCop refuses the file (Lint/Syntax),
+# but the action builds the tree a valid file of the same shape builds, and
+# RuboCop formats that file the same way (tools/ruby/README.md, "Files RuboCop
+# refuses"), so nishfmt formats it: `...` (:unexpected_token, tBDOT3) or an
+# anonymous `&`, `*` or `**` argument where the method declares none, and a
+# class or module defined in a method body.
+FORMATTED_DIAGNOSTICS = {
+    ":unexpected_token",
+    ":no_anonymous_blockarg",
+    ":no_anonymous_restarg",
+    ":no_anonymous_kwrestarg",
+    ":class_in_def",
+    ":module_in_def",
+}
+
 # Ruby builder method -> RbBuilder method, and leading arguments the TS takes.
 BUILDER_NAMES = {
     "true": "true_",
@@ -401,11 +416,6 @@ class Translator:
             else:
                 arg = a.s()
             return E(f"this.st.arg{'Push' if name == 'push' else 'Set'}({arg})", "v")
-        if t in ("@pattern_variables", "@pattern_hash_keys"):
-            self.take(".")
-            name = self.take()[1]
-            keys = "true" if t == "@pattern_hash_keys" else "false"
-            return E(f"this.st.vars{name.capitalize()}({keys})", "v")
         if t == "@lexer":
             self.take(".")
             name = self.take()[1]
@@ -430,7 +440,7 @@ class Translator:
             return E("this.localPop()", "v")
         if t == "yyerrok":
             return E("V_NIL", "v")
-        if t in ("endless_method_name", "check_kwarg_name"):
+        if t == "endless_method_name":
             (_, a), = self.args()
             return E(f"this.{camel(t)}({a.h()})", "v")
         if t == "result":
@@ -549,6 +559,8 @@ def translate(n, body):
     for line in join_lines(body):
         if line.startswith("diagnostic "):
             level = line.split()[1].rstrip(",")
+            if line.split()[2].rstrip(",") in FORMATTED_DIAGNOSTICS:
+                continue
             if level == ":error":
                 emit("return this.fail();")
                 if ind[0] == "":
@@ -619,8 +631,24 @@ def translate(n, body):
             else:
                 emit(f"{name} = {e.code};")
             continue
+        # check_kwarg_name raises :argument_const (`def f(A: 1)`), which is not
+        # raised here, as with FORMATTED_DIAGNOSTICS.
+        if line.startswith("check_kwarg_name("):
+            continue
+        # @pattern_variables and @pattern_hash_keys only serve the duplicate
+        # pattern variable and key errors, which are not raised either.
+        if line.startswith("@pattern_variables.") or line.startswith("@pattern_hash_keys."):
+            continue
         e = tr.parse_expr(line)
         emit((e.code if e.idx is None else e.h()) + ";")
+    # An `if` left empty by a diagnostic in FORMATTED_DIAGNOSTICS goes too.
+    i = 0
+    while i + 1 < len(out):
+        if out[i].lstrip().startswith("if (") and out[i].endswith("{") and out[i + 1].strip() == "}":
+            del out[i : i + 2]
+            i = 0
+            continue
+        i += 1
     return tr, out, returned[0]
 
 

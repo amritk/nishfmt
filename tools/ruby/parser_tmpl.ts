@@ -40,12 +40,9 @@ import {
   RbContext,
   RbStaticEnv,
   SE_BLOCKARG_CURRENT,
-  SE_BLOCKARG_INHERITED,
   SE_FORWARD_ARGS,
   SE_KWRESTARG_CURRENT,
-  SE_KWRESTARG_INHERITED,
   SE_RESTARG_CURRENT,
-  SE_RESTARG_INHERITED,
 } from "./env";
 import { RbLexer } from "./lexer";
 import {
@@ -388,13 +385,6 @@ export class RbParser {
     }
   }
 
-  checkKwargName(nameT: i32): void {
-    const n = this.a.tokValue(nameT);
-    if (n.length > 0 && n.charCodeAt(0) >= 65 && n.charCodeAt(0) <= 90) {
-      this.fail();
-    }
-  }
-
   extendStatic(): boolean {
     this.env.extendStatic();
     return true;
@@ -415,17 +405,9 @@ export class RbParser {
     return true;
   }
 
-  declaredForwardArgsP(): boolean {
-    return this.env.declared(SE_FORWARD_ARGS);
-  }
-
   declareAnonymousBlockarg(): boolean {
     this.env.declare(SE_BLOCKARG_CURRENT);
     return true;
-  }
-
-  declaredAnonymousBlockargP(): boolean {
-    return this.env.declared(SE_BLOCKARG_CURRENT) || this.env.declared(SE_BLOCKARG_INHERITED);
   }
 
   declaredAnonymousBlockargInCurrentScpeP(): boolean {
@@ -441,10 +423,6 @@ export class RbParser {
     return true;
   }
 
-  declaredAnonymousRestargP(): boolean {
-    return this.env.declared(SE_RESTARG_CURRENT) || this.env.declared(SE_RESTARG_INHERITED);
-  }
-
   declaredAnonymousRestargInCurrentScopeP(): boolean {
     return this.env.declared(SE_RESTARG_CURRENT);
   }
@@ -456,10 +434,6 @@ export class RbParser {
   declareAnonymousKwrestarg(): boolean {
     this.env.declare(SE_KWRESTARG_CURRENT);
     return true;
-  }
-
-  declaredAnonymousKwrestargP(): boolean {
-    return this.env.declared(SE_KWRESTARG_CURRENT) || this.env.declared(SE_KWRESTARG_INHERITED);
   }
 
   declaredAnonymousKwrestargInCurrentScopeP(): boolean {

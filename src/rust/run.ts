@@ -92,6 +92,7 @@ export const formatRust = (e: RustEngine, path: string, src0: u8[], n0: i32, out
     }
     const ast = new RsAst(t.nt);
     const p = new RsParser(t, ast);
+    p.lenient = true;
     const root = p.parseCrate();
     if (p.failed || root < 0) {
       return false;
@@ -105,7 +106,7 @@ export const formatRust = (e: RustEngine, path: string, src0: u8[], n0: i32, out
   const cfg = rsConfigWithMaxWidth(e.maxWidth);
   cfg.edition = e.edition;
   cfg.styleEdition = e.styleEdition;
-  const r = rsFormatSource(src, n, text, cfg, false);
+  const r = rsFormatSource(src, n, text, cfg, false, true);
   if (r.parseFailed || r.unsupported || r.broken) {
     if (e.debug) {
       let line = 1;

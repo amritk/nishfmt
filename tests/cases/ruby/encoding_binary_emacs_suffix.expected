@@ -1,0 +1,15 @@
+# encoding: binary-mac
+
+data = ["\xff", "\x00"]
+puts(data.join(',')) if data.size > 0
+x = /\xff\xfe/
+puts x
+
+def t
+  f((-0x11), 1)
+  g("\xFF")
+end
+
+def v
+  f(-0x11, 1)
+end

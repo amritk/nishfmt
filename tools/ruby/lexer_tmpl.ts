@@ -1391,19 +1391,11 @@ export class RbLexer {
   }
 
   emit_class_var(ts: i32, te: i32): void {
-    const t = this.tok2(ts, te);
-    if (t.length > 2 && t.charCodeAt(2) >= 48 && t.charCodeAt(2) <= 57) {
-      this.diagError();
-    }
-    this.emit4(TK_tCVAR, t, ts, te);
+    this.emit4(TK_tCVAR, this.tok2(ts, te), ts, te);
   }
 
   emit_instance_var(ts: i32, te: i32): void {
-    const t = this.tok2(ts, te);
-    if (t.length > 1 && t.charCodeAt(1) >= 48 && t.charCodeAt(1) <= 57) {
-      this.diagError();
-    }
-    this.emit4(TK_tIVAR, t, ts, te);
+    this.emit4(TK_tIVAR, this.tok2(ts, te), ts, te);
   }
 
   emit_rbrace_rparen_rbrack(): void {

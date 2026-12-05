@@ -1,1 +1,0 @@
-final mixin class A { }

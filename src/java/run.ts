@@ -79,7 +79,7 @@ export const formatJava = (e: JavaEngine, path: string, src0: u8[], n0: i32, out
   }
   if (!jxLexOk(e.inp, src, n)) {
     if (e.debug) {
-      console.error(`${path}: javac rejects a literal or a comment`);
+      console.error(`${path}: javac reads a literal or a comment differently`);
     }
     return false;
   }

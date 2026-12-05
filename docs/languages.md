@@ -76,7 +76,9 @@ style-guide changes) and `max_width = 120`, and measures width as rustfmt
 does, with unicode-width 0.1.14. The corpus is cargo, tokio, serde, ripgrep,
 clap, hyper, alacritty, diesel, bevy, regex, fd, bat and nushell: 8321 of its
 8349 files match, and the 28 rustfmt rejects (unstable syntax, mostly) are
-left out of the comparison and left untouched by nishfmt. `rust2`, the same
+left out of the comparison; nishfmt leaves all but one untouched, and
+formats that one (`mod gen;`, an error rustc goes on from) as rustfmt
+formats it under another name. `rust2`, the same
 files first formatted with five other rustfmt configs, also matches on all
 8321.
 

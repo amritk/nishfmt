@@ -421,6 +421,14 @@ export class RsParser {
   end: i32 = 0;
   ph: i32 = 0; // the end of the previous token
   failed: boolean = false;
+  // The file's own parse, as against a macro argument's or a macro_rules
+  // body's (format_snippet). Some errors rustc reports and goes on from with
+  // the tree it would build for the same file with an identifier or a
+  // lifetime of the same width there (a reserved word as a name or a label,
+  // `..=` after `&`): they only make rustfmt reject the file, so the file's
+  // parse takes them. rustfmt takes any reported error in a macro argument
+  // or a snippet as a parse failure, so those parses still fail on them.
+  lenient: boolean = false;
   stk: i32[];
   sp: i32 = 0;
   res: i32 = 0;
@@ -544,8 +552,9 @@ export class RsParser {
     if (p < this.end) {
       const his = this.t.hi;
       // expect_lifetime: a lifetime the parser reads (never one inside a
-      // token tree, which is skipped whole) may not be a reserved word.
-      if (atI32(this.t.kind, p) === T_LIFETIME && atI32(this.t.kw, p) === KW_RESERVED_LT) {
+      // token tree, which is skipped whole) may not be a reserved word
+      // (KeywordLifetime, an error rustc goes on from).
+      if (!this.lenient && atI32(this.t.kind, p) === T_LIFETIME && atI32(this.t.kw, p) === KW_RESERVED_LT) {
         this.failed = true;
       }
       if (p >= 0 && p < his.length) {
@@ -563,10 +572,13 @@ export class RsParser {
     return -1;
   }
 
-  /** eat_label's KeywordLabel: a label may not be a reserved word, `'_` and `'static` included. */
+  /**
+   * eat_label's KeywordLabel: a label may not be a reserved word, `'_` and
+   * `'static` included. rustc goes on from it, so the file's parse takes it.
+   */
   isKeywordLabel(): boolean {
     const p = this.p;
-    if (this.off >= 0 || p >= this.end || atI32(this.t.kind, p) !== T_LIFETIME) {
+    if (this.lenient || this.off >= 0 || p >= this.end || atI32(this.t.kind, p) !== T_LIFETIME) {
       return false;
     }
     const k = atI32(this.t.kw, p);
@@ -609,6 +621,14 @@ export class RsParser {
   /** Whether the current token is an identifier (not a reserved word, unless raw). */
   isIdent(): boolean {
     return this.tk() === T_IDENT && !rsIsReserved(this.kw());
+  }
+
+  /**
+   * parse_ident's check: an identifier, or in the file's parse any reserved
+   * word, which parse_ident_common reports and takes as the name.
+   */
+  identOk(): boolean {
+    return this.tk() === T_IDENT && (this.lenient || !rsIsReserved(this.kw()));
   }
 
   laIsIdent(k: i32): boolean {
@@ -1422,9 +1442,9 @@ export class RsParser {
     return i;
   }
 
-  /** An item name: an identifier that is not a reserved word. */
+  /** An item or generic param name (parse_ident): see identOk. */
   itemIdent(): i32 {
-    if (!this.isIdent()) {
+    if (!this.identOk()) {
       return this.fail();
     }
     return this.identTok();
@@ -1496,7 +1516,7 @@ export class RsParser {
       rsPrPut(this.ast.fl, n, UT_SIMPLE);
       if (this.eatKw(KW_AS)) {
         // parse_rename: parse_ident_or_underscore.
-        if (!this.isIdent() && this.kw() !== KW_UNDERSCORE) {
+        if (!this.identOk() && this.kw() !== KW_UNDERSCORE) {
           return this.fail();
         }
         rsPrPut(this.ast.d, n, this.identTok());
@@ -1516,7 +1536,7 @@ export class RsParser {
     const orig = this.identTok();
     if (this.eatKw(KW_AS)) {
       // parse_rename: parse_ident_or_underscore.
-      if (!this.isIdent() && this.kw() !== KW_UNDERSCORE) {
+      if (!this.identOk() && this.kw() !== KW_UNDERSCORE) {
         return this.fail();
       }
       rsPrPut(this.ast.d, n, this.identTok());
@@ -2732,7 +2752,7 @@ export class RsParser {
           }
           this.bump();
           if (this.eatKw(KW_AS)) {
-            if (!this.isIdent()) {
+            if (!this.identOk()) {
               return this.fail();
             }
             this.bump();
@@ -2746,7 +2766,7 @@ export class RsParser {
         }
       }
     } else if (this.eatKw(KW_AS)) {
-      if (!this.isIdent()) {
+      if (!this.identOk()) {
         return this.fail();
       }
       this.bump();
@@ -2808,7 +2828,8 @@ export class RsParser {
   parseConst(lo: i32): i32 {
     const n = this.nd(N_CONST, lo);
     this.bump(); // const
-    if (this.tk() !== T_IDENT || (rsIsReserved(this.kw()) && this.kw() !== KW_UNDERSCORE)) {
+    // parse_ident_or_underscore.
+    if (!this.identOk() && this.kw() !== KW_UNDERSCORE) {
       return this.fail();
     }
     rsPrPut(this.ast.d, n, this.identTok());
@@ -3673,6 +3694,16 @@ export class RsParser {
   }
 
   /**
+   * A range op after `&` or `box`, where ban_pat_range_if_ambiguous makes any
+   * range but the `...` form an error. rustc goes on from it with the range,
+   * so the file's parse takes `..=` too (see `lenient`): it is laid out as
+   * `...` is. `..` has no form of the same width that rustc takes.
+   */
+  rangeAfterRefOk(): boolean {
+    return this.is(T_DOTDOTDOT) || (this.lenient && this.is(T_DOTDOTEQ));
+  }
+
+  /**
    * parse_pat_with_range_pat. Without `allowRange` (after `&` or `box`) a
    * range is ban_pat_range_if_ambiguous's error, except the `...` form.
    */
@@ -3787,7 +3818,7 @@ export class RsParser {
     }
     if (kk === KW_CONST && this.la(1) === T_LBRACE) {
       const e = this.parseRangeEnd();
-      if (this.isRangeOp() && (allowRange || this.is(T_DOTDOTDOT))) {
+      if (this.isRangeOp() && (allowRange || this.rangeAfterRefOk())) {
         return this.parsePatRangeRest(lo, e);
       }
       pat = this.nd(N_PAT_LIT, lo);
@@ -3796,7 +3827,7 @@ export class RsParser {
     }
     if ((k >= T_INT && k <= T_RCSTR) || k === T_MINUS || kk === KW_TRUE || kk === KW_FALSE) {
       const e = this.parseLitMaybeNeg();
-      if (this.isRangeOp() && (allowRange || this.is(T_DOTDOTDOT))) {
+      if (this.isRangeOp() && (allowRange || this.rangeAfterRefOk())) {
         return this.parsePatRangeRest(lo, e);
       }
       pat = this.nd(N_PAT_LIT, lo);
@@ -3849,7 +3880,7 @@ export class RsParser {
       if (this.is(T_LBRACE)) {
         return this.parsePatStruct(lo, q, pa);
       }
-      if (this.isRangeOp() && (allowRange || this.is(T_DOTDOTDOT))) {
+      if (this.isRangeOp() && (allowRange || this.rangeAfterRefOk())) {
         const e = this.nd(N_EX_PATH, lo);
         rsPrPut(this.ast.a, e, q);
         rsPrPut(this.ast.b, e, pa);
@@ -3952,9 +3983,10 @@ export class RsParser {
       const na = this.outerAttrs();
       const flo = this.lo();
       const f = this.nd(N_PATFIELD, flo);
-      // parse_pat_field: the field name (parse_field_name) and a shorthand binding
-      // (parse_ident_common) are identifiers that are not reserved words.
-      if ((this.isIdent() || this.tk() === T_INT) && this.la(1) === T_COLON) {
+      // parse_pat_field: the field name (parse_field_name, see identOk) and a
+      // shorthand binding (parse_ident_common, with no recovery) are
+      // identifiers that are not reserved words.
+      if ((this.identOk() || this.tk() === T_INT) && this.la(1) === T_COLON) {
         rsPrPut(this.ast.d, f, this.p);
         this.bump();
         this.bump();
@@ -3971,7 +4003,7 @@ export class RsParser {
         const ip = this.nd(N_PAT_IDENT, plo);
         const bf = this.parseBindingMode();
         rsPrPut(this.ast.fl, ip, bf);
-        const id = this.itemIdent();
+        const id = this.isIdent() ? this.identTok() : this.fail();
         rsPrPut(this.ast.d, ip, id);
         this.fin(ip);
         rsPrPut(this.ast.d, f, id);
@@ -4599,7 +4631,7 @@ export class RsParser {
         return this.parseMatchBlock(m);
       }
       // parse_path_segment_ident: a path segment keyword, else parse_ident.
-      if (!this.isPathSegIdent()) {
+      if (!this.isPathSegIdent() && !this.identOk()) {
         return this.fail();
       }
       const segLo = this.lo();
@@ -5016,8 +5048,10 @@ export class RsParser {
       const flo = this.lo();
       const f = this.nd(N_EXFIELD, flo);
       const tk = this.tk();
-      if (tk === T_IDENT && this.off < 0 && rsIsReserved(this.kw())) {
-        // parse_field_name: a keyword (`_` too) is not a field name.
+      if (tk === T_IDENT && this.off < 0 && rsIsReserved(this.kw()) && !(this.lenient && this.la(1) === T_COLON)) {
+        // A keyword (`_` too) is no shorthand field (parse_ident_common, with
+        // no recovery), nor a field name (parse_field_name) but in the file's
+        // parse (see identOk).
         this.failed = true;
         break;
       }

@@ -242,8 +242,9 @@ const cspStatementAttributeDeclarations = (p: CsParser): i32 => {
       p.kindAt(1) === K_OpenBraceToken);
   if (!p.err && !isCollection && hadBracket && p.k() === K_OpenParenToken) {
     const save = p.err;
+    const diags = p.diags;
     cspTypeOrVoid(p);
-    isCollection = p.err || !cspIsTrueIdentifier(p);
+    isCollection = p.err || p.diags !== diags || !cspIsTrueIdentifier(p);
     p.err = save;
   }
   p.reset(rp);
@@ -419,8 +420,10 @@ const cspStatementCoreImpl = (p: CsParser, attrs: i32, isGlobal: boolean): i32 =
     return cspExpressionStatement(p, attrs);
   }
   const beginsWithAwait = p.k() === K_IdentifierToken && p.ck() === K_AwaitKeyword;
+  const diags = p.diags;
   const r = cspLocalDeclarationStatement(p, attrs);
-  if (p.err && beginsWithAwait && !p.inAsync) {
+  // result.ContainsDiagnostics: an error, or one Roslyn attaches and keeps
+  if ((p.err || p.diags !== diags) && beginsWithAwait && !p.inAsync) {
     p.reset(start);
     const save = p.inAsync;
     p.inAsync = true;
@@ -689,11 +692,13 @@ export const cspLocalDeclarationStatement = (p: CsParser, attrs: i32): i32 => {
     p.push(type);
     type = p.node(K_ScopedType, sm);
   }
+  // Roslyn marks a local function modifier on a local declaration
+  // (ERR_BadMemberFlag, CS0106) and keeps it in the tree, which CSharpier
+  // prints like any other modifier
   if (usingKw < 0) {
     for (const t of mods) {
       if (cspIsAdditionalLocalFunctionModifier(cspTokenCk(p, t))) {
-        p.fail("bad member flag");
-        return -1;
+        p.diag();
       }
     }
   }
@@ -739,13 +744,11 @@ const cspLocalDeclarationStatementModifiers = (p: CsParser, mods: i32[], isUsing
     } else {
       mod = p.eat();
     }
-    if (isUsing) {
-      p.fail("no modifiers on using");
-      return;
-    }
-    if (k === K_ReadOnlyKeyword || k === K_VolatileKeyword) {
-      p.fail("bad member flag");
-      return;
+    // a modifier on a using declaration (ERR_NoModifiersOnUsing) and readonly
+    // or volatile on a local (ERR_BadMemberFlag) are errors Roslyn attaches
+    // to a modifier it keeps
+    if (isUsing || k === K_ReadOnlyKeyword || k === K_VolatileKeyword) {
+      p.diag();
     }
     mods.push(mod);
   }
@@ -803,8 +806,9 @@ const cspLocalFunctionBody = (p: CsParser, attrs: i32, mods: i32[], scoped: i32,
         c === K_ExternKeyword
       )
     ) {
-      p.fail("bad member flag");
-      return -1;
+      // any other modifier (`private`, `const`, ...) gets ERR_BadMemberFlag
+      // (CS0106) but stays in the local function's modifiers
+      p.diag();
     }
   }
   if (scoped >= 0) {
@@ -1259,10 +1263,13 @@ const cspYieldStatement = (p: CsParser, attrs: i32): i32 => {
   } else {
     p.push(p.expect(K_ReturnKeyword));
     if (p.k() === K_SemicolonToken) {
-      p.fail("empty yield");
-      return -1;
+      // `yield return;`: Roslyn marks the `return` (ERR_EmptyYield) and keeps
+      // the statement without an expression
+      p.diag();
+      p.push(-1);
+    } else {
+      p.push(cspExpressionCore(p));
     }
-    p.push(cspExpressionCore(p));
   }
   p.push(p.expect(K_SemicolonToken));
   return p.node(kind, m);

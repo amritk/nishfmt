@@ -95,7 +95,10 @@ Details that matter for byte equality:
 - A file that is not well-formed UTF-8 is refused: CSharpier's
   `FileReader` decodes it with a `UTF8Encoding` that turns each ill-formed
   sequence into U+FFFD, which Roslyn rejects in an identifier (CS1056) and
-  which CSharpier otherwise writes back in place of the bytes.
+  which CSharpier otherwise writes back in place of the bytes. In an
+  identifier Roslyn lexes the U+FFFD as a bad token and recovers with a
+  different tree (`tests/cases/csharp/skip_invalid_utf8.cs`), so there is no
+  layout of the original identifier to match.
 - A file CSharpier would crash on (a preprocessor condition its
   BooleanExpressionParser rejects, a too-deep tree) is refused.
 - CSharpier's validation (`SyntaxNodeComparer`, "Failed formatting
@@ -105,6 +108,64 @@ Details that matter for byte equality:
   opening `$$"""`, a U+2029 inside a raw string, a trailing comma added in an
   `#if DEBUG` branch's disabled text), and nishfmt writes what CSharpier
   writes for each.
+
+Roslyn errors that only attach a diagnostic to a node the parser keeps, in
+the tree a valid file would have, are not ported: CSharpier refuses such a
+file ("Was not formatted due to syntax errors"), but its printer would lay
+the tree out like any other, and nishfmt does. `cspAfterMember` keeps the
+state Roslyn moves to without the error. The parser counts each such error
+(`CsParser.diags`, which a reset restores), since Roslyn steers on
+`ContainsDiagnostics` in places: a local declaration that starts with
+`await` outside an async method is parsed again as an expression when it
+has one (`skip_await_using_modifier_not_async.cs`, a guard: main 814ca57
+skips it too, and 86d79a5, which removed the CS9229 check without the
+count, formatted it as a declaration). Each `.expected` below is
+CSharpier's output for a fixed file of the same shape, with the erroneous
+tokens put back; each case is skipped by main 814ca57:
+
+- CS8803, a top-level statement after a type or namespace:
+  `top_level_statement_after_type.cs`, statements after a class, a record
+  and an enum. Its `.expected` is CSharpier's output for the same file as a
+  `.csx` script, which Roslyn parses into the same tree without the error.
+  `top_level_statements_before_types.cs` keeps the valid order.
+- CS0106, a member modifier on a local or a local function in a block
+  (`static`, `readonly`, `volatile`, `extern`, `unsafe` on a local;
+  `readonly` on a local function), and CS9229, a modifier on a using
+  declaration: `local_modifier_errors.cs`. It also holds a top-level local
+  function with `private` and one with `internal`, which main formatted
+  already. Its `.expected` is CSharpier's output for the file with those
+  modifiers removed, with them put back. An accessibility modifier on a
+  statement in a block still does not parse: Roslyn ends the block there.
+- `declaration_errors_kept.cs`: `struct?` as a constraint (CS1073; Roslyn
+  keeps the `?` as `class?` has it; fixed with `class?`), a const field or
+  local without a value (CS0145; fixed without `const`), a semicolon after a
+  property's accessor list (CS1597, `EatTokenWithPrejudice`; fixed with
+  `= x` before it), `yield return;` (CS1627; fixed as `yield break;`) and a
+  fixed buffer with its array type before the name (CS1641; fixed without
+  `fixed`).
+- `list_separator_semicolons.cs`: a semicolon for a comma between enum
+  members or initializer elements (CS1003; `ParseCommaSeparatedSyntaxList`
+  with `allowSemicolonAsSeparator` keeps it as the separator; fixed with
+  commas). As a trailing separator of an initializer CSharpier drops it or
+  writes a comma, as it does a trailing comma.
+
+The other errors the parser and lexer refuse change Roslyn's tree, or have
+no fixed file of the same shape to check against, and stay refused: missing
+or skipped tokens (a misplaced `using`, `extern` or global attribute, an
+unexpected `::`, a generic property, indexer, event or enum, `unchecked`
+after `operator`, `class record`, `enum` and `delegate` constraints, a
+constructor initializer on a method, `for` for `foreach`, `if` for `when`,
+`else` or `catch` starting a statement, a tuple of one element, sizes in an
+implicit array, a misplaced designator or `case` in a pattern, `==` in a
+pattern, a switch expression without parentheses, `...`, a stray `;`
+before an accessor list or after an event), a C style array (the argument
+list holds omitted sizes, and its initializer has no valid counterpart), a
+semicolon after a method's or an indexer's block (no valid member has
+both), `void` in a type (Roslyn steers on it in `ContainsErrorDiagnostic`
+of a return type), a predefined type, `ref` or `throw` where an expression
+cannot be one, an operator after an `is` pattern, the raw string, directive
+and interpolation lexer checks, and `#define` after a token (which also
+changes the symbols).
 
 Roslyn diagnostics the parser ports, with their guard cases in
 `tests/cases/csharp/` (each passes on the base binary, 59bff4e, and fails
@@ -118,11 +179,13 @@ under the one-line mutation named):
   0, and a chunk after an interpolation that starts mid-line. It fails when
   the blank-line exemption is dropped, when the interpolation check ignores
   an empty indentation, and when a chunk after an interpolation is checked
-  from its start.
-- CS8803, a top-level statement after a type or namespace
-  (`cspAfterMember`): `top_level_statements_before_types.cs`, statements and
-  a local function before a class, a namespace and an enum. It fails when any
-  statement after another member is rejected.
+  from its start. These stay skipped (`skip_raw_string_under_indented.cs`,
+  `skip_interpolated_raw_*.cs`): CSharpier re-indents a raw string's lines
+  from Roslyn's dedented value, and a line short of the closing line's
+  whitespace has no such value, nor a fixed file of the same width. Nor
+  does `skip_raw_string_directive_in_disabled_text.cs` format: CSharpier
+  moves a `#:` line inside disabled text to column 0, which makes the raw
+  string under-indented when the branch is enabled.
 - Ill-formed UTF-8 (`csValidUtf8`): `utf8_identifiers.cs`, two-, three- and
   four-byte characters and U+D7FF. It fails when lead bytes past E1, the
   lead byte F0, or ED followed by 9F are rejected.

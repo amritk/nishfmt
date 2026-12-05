@@ -263,11 +263,14 @@ const NP_USINGS: i32 = 2;
 const NP_GLOBAL_ATTRIBUTES: i32 = 3;
 const NP_MEMBERS: i32 = 4;
 const NP_TYPES: i32 = 5;
+const NP_STATEMENTS_AFTER_TYPES: i32 = 6;
 
 /**
  * adjustStateAndReportStatementOutOfOrder: the part a namespace body has
- * reached after member `mem`, or -1 for a top-level statement after a type or
- * namespace (ERR_TopLevelStatementAfterNamespaceOrType, CS8803).
+ * reached after member `mem`. A top-level statement after a type or namespace
+ * keeps its place in the tree; Roslyn only attaches
+ * ERR_TopLevelStatementAfterNamespaceOrType (CS8803) to it, so it is printed
+ * like any other member rather than refused.
  */
 const cspAfterMember = (p: CsParser, seen: i32, mem: i32): i32 => {
   const k = p.nodeKind(mem);
@@ -276,7 +279,8 @@ const cspAfterMember = (p: CsParser, seen: i32, mem: i32): i32 => {
       return NP_MEMBERS;
     }
     if (seen === NP_TYPES) {
-      return -1;
+      p.diag();
+      return NP_STATEMENTS_AFTER_TYPES;
     }
     return seen;
   }
@@ -380,10 +384,6 @@ const cspNamespaceBody = (p: CsParser, parentKind: i32): i32 => {
     }
     members.push(mem);
     seen = cspAfterMember(p, seen, mem);
-    if (seen < 0) {
-      p.fail("top-level statements must precede namespace and type declarations");
-      break;
-    }
   }
   const lm = p.sp();
   for (const e of externs) {
@@ -1471,8 +1471,10 @@ const cspPropertyDeclaration = (p: CsParser, attrs: i32, mods: i32, type: i32, e
   if (expr >= 0 || init >= 0) {
     p.push(p.expect(K_SemicolonToken));
   } else if (p.k() === K_SemicolonToken) {
-    p.fail("unexpected semicolon");
-    return -1;
+    // EatTokenWithPrejudice(ERR_UnexpectedSemicolon): the semicolon after an
+    // accessor list stays the property's
+    p.diag();
+    p.push(p.eat());
   } else {
     p.push(-1);
   }
@@ -1933,13 +1935,17 @@ const cspVariableDeclarator = (
     p.push(-1);
     return p.node(K_VariableDeclarator, m);
   }
-  if (isFixed) {
-    p.fail("fixed dims required");
-    return -1;
-  }
+  // ERR_ConstValueRequired and, for a fixed buffer whose array type comes
+  // before its name, ERR_FixedDimsRequired: Roslyn marks the name and keeps
+  // the declarator without a value
   if (isConst) {
-    p.fail("const value required");
-    return -1;
+    p.diag();
+  } else if (isFixed) {
+    if (type < 0 || p.nodeKind(type) !== K_ArrayType) {
+      p.fail("fixed dims required");
+      return -1;
+    }
+    p.diag();
   }
   p.push(-1);
   p.push(-1);
@@ -2193,11 +2199,13 @@ const cspTypeParameterConstraint = (p: CsParser): i32 => {
       return p.node(K_ConstructorConstraint, m);
     case K_StructKeyword:
       p.push(p.eat());
+      // `struct?`: Roslyn keeps the `?` (ERR_UnexpectedToken), as in `class?`
       if (p.k() === K_QuestionToken) {
-        p.fail("struct?");
-        return -1;
+        p.diag();
+        p.push(p.eat());
+      } else {
+        p.push(-1);
       }
-      p.push(-1);
       return p.node(K_StructConstraint, m);
     case K_ClassKeyword:
       p.push(p.eat());
@@ -2322,7 +2330,12 @@ const cspEnumDeclaration = (p: CsParser, attrs: i32, mods: i32): i32 => {
   const lm = p.sp();
   if (p.k() !== K_CloseBraceToken) {
     p.push(cspEnumMemberDeclaration(p));
-    while (p.k() === K_CommaToken && !p.err) {
+    // a semicolon in place of a comma stays a separator (ParseCommaSeparatedSyntaxList's
+    // allowSemicolonAsSeparator, with an error on the token)
+    while ((p.k() === K_CommaToken || p.k() === K_SemicolonToken) && !p.err) {
+      if (p.k() === K_SemicolonToken) {
+        p.diag();
+      }
       p.push(p.eat());
       if (p.k() === K_CloseBraceToken) {
         break;

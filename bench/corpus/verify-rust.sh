@@ -11,7 +11,8 @@
 #
 # and lists in formatted-rejected.txt every file whose source rustfmt rejects
 # (failed.txt) that nishfmt changed anyway, whatever rustfmt makes of the
-# result: nishfmt must leave those as they are.
+# result: nishfmt formats such a file only where rustc goes on from its errors
+# (tools/rust/NOTES.md, "Errors rustc goes on from"), so check each by hand.
 #
 #   verify-rust.sh
 #

@@ -1,19 +1,20 @@
-// The lexical errors javac 21 reports that nishfmt's lexer lets through:
-// malformed numbers (`0x`, `0b`, `1_`, `08`), integer literals out of range,
-// floating-point literals that round to zero or infinity, character literals
-// that are empty or hold more than one character, illegal escapes, string
-// templates (`\{`), a text block whose `"""` is not followed by a line
-// terminator, illegal unicode escapes, and unicode escapes that end a
-// comment or a literal earlier than its raw text does. google-java-format
-// rejects each of these files, so nishfmt must skip them.
+// Where javac 21 reads nishfmt's literals and comments differently: a
+// number javac ends elsewhere (`08` is `0` and `8`), a string or comment a
+// unicode escape ends earlier than its raw text does, a string template
+// (`\{`), a string that escapes its line break, and a text block whose
+// `"""` is not followed by a line terminator. nishfmt skips those files. A
+// lexical error inside a token javac reads as nishfmt does (`0x`, `1_`, an
+// illegal escape, an empty or unclosed character literal) only makes
+// google-java-format reject the file: the token's text stays as it was and
+// decides no layout, so nishfmt formats it (tools/java/NOTES.md).
 //
 // Not a port: nishfmt's own code, written to make the decisions javac 21's
-// JavaTokenizer, UnicodeReader and JavacParser.literal make (GPL-2.0 WITH
+// JavaTokenizer and UnicodeReader make (GPL-2.0 WITH
 // Classpath-exception-2.0, Copyright Oracle and/or its affiliates) without
 // translating javac's code.
 
 import { GInput } from "../gdoc/input";
-import { add32, bytesText, sub32 } from "../core/arr";
+import { add32, sub32 } from "../core/arr";
 import { fault } from "../core/fault";
 import { jdHexValue } from "./docrefs";
 import { JK_CHAR, JK_COMMENT, JK_NUMBER, JK_STRING, JK_TEXT_BLOCK } from "./lexer";
@@ -37,8 +38,10 @@ class JxReader {
   ch: i32 = 0; // the current character
   wasBackslash: boolean = false;
   wasEscape: boolean = false;
-  // javac reports an error, or the text has a form this does not model.
+  // javac reads the text differently, or it has a form this does not model.
   bad: boolean = false;
+  // javac reports a lexical error in the current token.
+  err: boolean = false;
 
   constructor(src: u8[], n: i32) {
     this.src = src;
@@ -89,8 +92,9 @@ class JxReader {
   }
 
   /**
-   * After the backslash at pos: a unicode escape's character (1), a plain
-   * backslash (0), or a broken escape (-1, an error).
+   * After the backslash at pos: a unicode escape's character (1) or a plain
+   * backslash (0). A broken escape is an error, and javac reads it as a
+   * backslash up to its first bad digit.
    */
   private unicodeEscape(): i32 {
     const src = this.src;
@@ -128,8 +132,10 @@ class JxReader {
         }
       }
       if (digit < 0) {
-        this.bad = true;
-        return -1;
+        // "illegal unicode escape".
+        this.err = true;
+        this.w = sub32(index, this.pos);
+        return 1;
       }
       code = (code << 4) | digit;
       index = add32(index, len);
@@ -148,12 +154,9 @@ class JxReader {
       if (r === 0) {
         this.wasEscape = false;
         this.wasBackslash = !this.wasBackslash;
-      } else if (r > 0) {
+      } else {
         this.wasEscape = true;
         this.wasBackslash = this.ch === 92 && !this.wasBackslash;
-      } else {
-        // javac reports the broken escape; the caller gives up.
-        this.ch = JX_EOI;
       }
     } else {
       this.wasBackslash = false;
@@ -237,7 +240,7 @@ class JxReader {
     this.accept(10);
   }
 
-  /** One character of a literal, or an escape; sets bad on an illegal one. */
+  /** One character of a literal, or an escape; sets err on an illegal one. */
   litChar(textBlock: boolean): void {
     if (!this.accept(92)) {
       this.next();
@@ -272,16 +275,22 @@ class JxReader {
           this.skipLineTerminator();
           return;
         }
+        // A string that escapes its line break: nishfmt's lexer reads on.
+        this.bad = true;
+        return;
+      case 123:
+        // `\{`, a string template, which google-java-format rejects.
         this.bad = true;
         return;
       default:
-        // An illegal escape, or `\{`, a string template google-java-format rejects.
-        this.bad = true;
+        // "illegal escape character": javac reads on from the character after the backslash.
+        this.err = true;
     }
   }
 
   /** Where javac ends the comment starting at `a` (`//` or `/*`), or -1. */
   commentEnd(a: i32): i32 {
+    this.err = false;
     this.reset(a);
     this.next();
     if (this.accept(47)) {
@@ -314,22 +323,34 @@ class JxReader {
     return this.bad ? -1 : this.pos;
   }
 
-  /** Where javac ends the character literal starting at `a`, or -1 on an error. */
+  /**
+   * Where javac ends the character literal starting at `a`, or -1; err says
+   * whether javac reports it empty, unclosed or holding a line break.
+   */
   charEnd(a: i32): i32 {
+    this.err = false;
     this.reset(a);
     this.next();
-    if (this.is(39) || this.isEoln()) {
-      return -1;
+    if (this.accept(39)) {
+      // "empty character literal".
+      this.err = true;
+      return this.bad ? -1 : this.pos;
+    }
+    if (this.isEoln()) {
+      // "illegal line end in character literal".
+      this.err = true;
     }
     this.litChar(false);
-    if (this.bad || !this.accept(39)) {
-      return -1;
+    if (!this.accept(39)) {
+      // "unclosed character literal".
+      this.err = true;
     }
     return this.bad ? -1 : this.pos;
   }
 
-  /** Where javac ends the string or text block starting at `a`, or -1 on an error. */
+  /** Where javac ends the string or text block starting at `a`, or -1. */
   stringEnd(a: i32): i32 {
+    this.err = false;
     this.reset(a);
     if (this.acceptTripleQuote()) {
       while (this.ch === 32 || this.ch === 9 || this.ch === 12) {
@@ -396,7 +417,12 @@ const jxAt = (src: u8[], i: i32, n: i32): i32 => {
   return toI32(src[i]);
 };
 
-/** The scan of one numeric literal: its end, and whether javac reports an error. */
+/**
+ * The scan of one numeric literal, as javac's scanNumber reads it: its end,
+ * and whether a non-ASCII character follows it (not modelled). A malformed
+ * literal (`0x`, `0b`, `1_`, `1e`) javac reports as an error ends where
+ * nishfmt's lexer ends it, so only the end is computed.
+ */
 class JxNum {
   src: u8[];
   n: i32 = 0;
@@ -428,22 +454,17 @@ class JxNum {
     }
   }
 
-  /** scanDigits: a run of digits and underscores, which must not start or end with `_`. */
+  /** scanDigits: a run of digits and underscores. */
   digits(radix: i32): void {
-    const leading = this.at() === 95;
-    let trailing = false;
     do {
-      trailing = this.at() === 95;
       this.adv();
     } while (this.i < this.n && (this.dig(radix) >= 0 || this.at() === 95));
-    if (leading || trailing) {
-      this.bad = true;
-    }
   }
 
-  noUnderscore(): void {
-    if (this.at() === 95) {
-      this.bad = true;
+  /** skipIllegalUnderscores: an error javac reads past. */
+  skipUnderscores(): void {
+    while (this.at() === 95) {
+      this.adv();
     }
   }
 
@@ -454,20 +475,21 @@ class JxNum {
     }
   }
 
+  /** An exponent's sign and digits, after its `e` or `p`. */
+  exponent(): void {
+    this.skipUnderscores();
+    this.suffix(43, 45);
+    this.skipUnderscores();
+    if (this.dig(10) >= 0) {
+      this.digits(10);
+    }
+  }
+
   hexExponentAndSuffix(): void {
     const c = this.at();
     if (c === 112 || c === 80) {
       this.adv();
-      this.noUnderscore();
-      this.suffix(43, 45);
-      this.noUnderscore();
-      if (this.dig(10) >= 0) {
-        this.digits(10);
-      } else {
-        this.bad = true;
-      }
-    } else {
-      this.bad = true;
+      this.exponent();
     }
     const s = this.at();
     if (s === 102 || s === 70 || s === 100 || s === 68) {
@@ -476,21 +498,14 @@ class JxNum {
   }
 
   fractionAndSuffix(): void {
-    this.noUnderscore();
+    this.skipUnderscores();
     if (this.dig(10) >= 0) {
       this.digits(10);
     }
     const e = this.at();
     if (e === 101 || e === 69) {
       this.adv();
-      this.noUnderscore();
-      this.suffix(43, 45);
-      this.noUnderscore();
-      if (this.dig(10) >= 0) {
-        this.digits(10);
-      } else {
-        this.bad = true;
-      }
+      this.exponent();
     }
     const s = this.at();
     if (s === 102 || s === 70 || s === 100 || s === 68) {
@@ -501,23 +516,19 @@ class JxNum {
   /** scanNumber, from i, for a literal starting at `start`. */
   number(radix: i32, start: i32): void {
     const digitRadix = radix === 8 ? 10 : radix;
-    const first = this.dig(digitRadix > 10 ? digitRadix : 10);
-    let seen = first >= 0;
-    const seenValid = seen && first < digitRadix;
+    let seen = this.dig(digitRadix > 10 ? digitRadix : 10) >= 0;
     if (seen) {
       this.digits(digitRadix);
     }
     const c = this.at();
     if (radix === 16 && c === 46) {
       this.adv();
-      this.noUnderscore();
+      this.skipUnderscores();
       if (this.dig(16) >= 0) {
         seen = true;
         this.digits(16);
       }
-      if (!seen) {
-        this.bad = true;
-      } else {
+      if (seen) {
         this.hexExponentAndSuffix();
       }
     } else if (seen && radix === 16 && (c === 112 || c === 80)) {
@@ -528,9 +539,6 @@ class JxNum {
     } else if (digitRadix === 10 && (c === 101 || c === 69 || c === 102 || c === 70 || c === 100 || c === 68)) {
       this.fractionAndSuffix();
     } else {
-      if (!seenValid && (radix === 2 || radix === 16)) {
-        this.bad = true;
-      }
       if (radix === 8) {
         // Not a floating-point literal: rescanned as octal from the 0.
         this.i = start;
@@ -550,21 +558,14 @@ class JxNum {
       const x = this.at();
       if (x === 120 || x === 88) {
         this.adv();
-        this.noUnderscore();
+        this.skipUnderscores();
         this.number(16, a);
       } else if (x === 98 || x === 66) {
         this.adv();
-        this.noUnderscore();
+        this.skipUnderscores();
         this.number(2, a);
       } else {
-        if (x === 95) {
-          while (this.at() === 95) {
-            this.adv();
-          }
-          if (this.dig(10) < 0) {
-            this.bad = true;
-          }
-        }
+        this.skipUnderscores();
         this.number(8, a);
       }
     } else if (c === 46) {
@@ -591,7 +592,11 @@ const jxHasBackslash = (src: u8[], a: i32, b: i32): boolean => {
   return false;
 };
 
-/** Whether javac 21 reads `inp`'s literals and comments as its toks have them, with no error. */
+/**
+ * Whether javac 21 reads `inp`'s literals and comments as its toks have
+ * them. A character literal javac reports an error in is one malformed
+ * token, wherever javac ends it.
+ */
 export const jxLexOk = (inp: GInput, src: u8[], n: i32): boolean => {
   if (n > src.length) {
     fault();
@@ -613,7 +618,8 @@ export const jxLexOk = (inp: GInput, src: u8[], n: i32): boolean => {
         return false;
       }
     } else if (k === JK_CHAR) {
-      if (rd.charEnd(a) !== e) {
+      const end = rd.charEnd(a);
+      if (end < 0 || (end !== e && !rd.err)) {
         return false;
       }
     } else if (k === JK_STRING || k === JK_TEXT_BLOCK) {
@@ -627,192 +633,4 @@ export const jxLexOk = (inp: GInput, src: u8[], n: i32): boolean => {
     }
   }
   return true;
-};
-
-// ---- Literal values (JavacParser.literal) -----------------------------------
-
-/** A hex digit's value, or -1. */
-const jxHexValue = (c: i32): i32 => {
-  if (c >= 48 && c <= 57) {
-    return c - 48;
-  }
-  if (c >= 97 && c <= 102) {
-    return c - 87;
-  }
-  if (c >= 65 && c <= 70) {
-    return c - 55;
-  }
-  return -1;
-};
-
-/**
- * Whether javac 21 takes the integer literal `src[a, e)` (int, or long with
- * an `l`/`L` suffix): a decimal must fit the signed type, with one more
- * after a unary minus (`neg`); a hex, octal or binary one the unsigned width.
- */
-export const jxIntegerOk = (src: u8[], a: i32, e: i32, neg: boolean): boolean => {
-  if (a < 0 || e < 1 || e > src.length || a >= e || a >= src.length) {
-    fault();
-    return false;
-  }
-  let end = e;
-  const li = e - 1;
-  if (li < 0 || li >= src.length) {
-    fault();
-    return false;
-  }
-  const last = toI32(src[li]);
-  let bits = 32;
-  if (last === 108 || last === 76) {
-    bits = 64;
-    end = e - 1;
-  }
-  let i = a;
-  let radix = 10;
-  const a1 = a + 1;
-  if (toI32(src[a]) === 48 && a1 < end && a1 < src.length) {
-    const x = toI32(src[a1]);
-    if (x === 120 || x === 88) {
-      radix = 16;
-      i = a1 + 1;
-    } else if (x === 98 || x === 66) {
-      radix = 2;
-      i = a1 + 1;
-    } else {
-      radix = 8;
-    }
-  }
-  // The significant digits: no underscores, no leading zeros (at most 100 counted).
-  let nd = 0;
-  let firstDigit = 0;
-  const digits: i32[] = [];
-  for (let j = i; j < end && j < src.length; j++) {
-    const c = toI32(src[j]);
-    if (c === 95) {
-      continue;
-    }
-    const d = jxHexValue(c);
-    if (d < 0) {
-      fault();
-      return false;
-    }
-    if (nd === 0 && d === 0) {
-      continue;
-    }
-    if (nd === 0) {
-      firstDigit = d;
-    }
-    if (nd < 100) {
-      digits.push(d);
-      nd++;
-    }
-  }
-  if (nd === 0) {
-    return true;
-  }
-  if (radix !== 10) {
-    // Convert.string2int / string2long: every value of the unsigned width.
-    const k = radix === 16 ? 4 : radix === 8 ? 3 : 1;
-    let lead = 0;
-    let f = firstDigit;
-    while (f > 0 && lead < 8) {
-      lead++;
-      f = f >> 1;
-    }
-    if (nd > 64) {
-      return false;
-    }
-    if (nd < 1 || k < 1 || k > 4 || lead < 0 || lead > 8) {
-      fault();
-      return false;
-    }
-    return (nd - 1) * k + lead <= bits;
-  }
-  // Integer.parseInt / Long.parseLong of the digits, with a "-" after a unary minus.
-  const max: u8[] = [];
-  const maxText =
-    bits === 32 ? (neg ? "2147483648" : "2147483647") : neg ? "9223372036854775808" : "9223372036854775807";
-  for (let j = 0; j < maxText.length; j++) {
-    max.push(toU8(maxText.charCodeAt(j)));
-  }
-  if (nd !== max.length) {
-    return nd < max.length;
-  }
-  for (let j = 0; j < max.length && j < digits.length; j++) {
-    const m = toI32(max[j]) - 48;
-    const d = digits[j];
-    if (d !== m) {
-      return d < m;
-    }
-  }
-  return true;
-};
-
-/**
- * Whether javac 21 takes the floating-point literal `src[a, e)`: 1 if so, 0
- * if it rounds to infinity, or to zero without being zero (as a float with
- * an `f`/`F` suffix, else a double). -1 where rounding the text to f64
- * cannot tell how it rounds to f32 (the f64 is a midpoint at one of f32's ends).
- */
-export const jxFloatOk = (src: u8[], a: i32, e: i32): i32 => {
-  if (a < 0 || e < 1 || e > src.length || a >= e || a >= src.length) {
-    fault();
-    return 0;
-  }
-  let end = e;
-  const li = e - 1;
-  if (li < 0 || li >= src.length) {
-    fault();
-    return 0;
-  }
-  const last = toI32(src[li]);
-  if (last === 102 || last === 70 || last === 100 || last === 68) {
-    end = e - 1;
-  }
-  const a1 = a + 1;
-  let hex = false;
-  if (a1 < end && a1 < src.length && toI32(src[a]) === 48) {
-    const x = toI32(src[a1]);
-    hex = x === 120 || x === 88;
-  }
-  // The text without underscores, as Float.valueOf / Double.valueOf get it,
-  // and isZero: past the 0x, nothing but zeros and dots before a digit.
-  const text: u8[] = [];
-  let zero = true;
-  let decided = false;
-  for (let j = a; j < end && j < src.length; j++) {
-    const c = toI32(src[j]);
-    if (c === 95) {
-      continue;
-    }
-    text.push(src[j]);
-    if (decided || (hex && j <= a1) || c === 48 || c === 46) {
-      continue;
-    }
-    decided = true;
-    zero = !((c >= 49 && c <= 57) || (hex && jxHexValue(c) >= 0));
-  }
-  const v: f64 = parseFloat(bytesText(text, 0, toI32(text.length)));
-  if (!(v >= 0) && !(v < 0)) {
-    fault();
-    return 0;
-  }
-  const huge: f64 = 1.7976931348623157e308;
-  if (last === 102 || last === 70) {
-    // Rounding to f64 and then to f32 rounds as the text straight to f32
-    // would, unless the f64 lands on the midpoint past f32's largest value
-    // or under its smallest (2^128 - 2^103 and 2^-150).
-    if (v === 3.4028235677973366e38 || v === 7.006492321624085e-46) {
-      return -1;
-    }
-    const f: f64 = toF64(toF32(v));
-    if (f === 0 && !zero) {
-      return 0;
-    }
-    return f > huge ? 0 : 1;
-  }
-  if (v === 0 && !zero) {
-    return 0;
-  }
-  return v > huge ? 0 : 1;
 };

@@ -1,1 +1,0 @@
-record record(int x) {}
