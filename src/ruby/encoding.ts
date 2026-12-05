@@ -14,7 +14,7 @@
 // 2012-24 Bozhidar Batsov).
 
 import { add32 } from "../core/arr";
-import { NT_REGEXP, RbAst, V_NIL, VT_STR, VT_SYM, vTag } from "./ast";
+import { NT_BEGIN, NT_DSTR, NT_DSYM, NT_REGEXP, NT_XSTR, RbAst, V_NIL, VT_STR, VT_SYM, vTag } from "./ast";
 import { RbSource } from "./source";
 
 /** No magic comment, or one naming UTF-8 (or what Encoding.find makes UTF-8 under LC_ALL=C.UTF-8). */
@@ -125,7 +125,14 @@ const rbEncMagicName = (pts: i32[], s: i32, e: i32): string => {
     for (let k = p; k < q; k++) {
       const m = k + 1;
       if (rbEncHas(pts, m, e, "-unix") || rbEncHas(pts, m, e, "-dos") || rbEncHas(pts, m, e, "-mac")) {
-        return rbEncLower(pts, p, m);
+        const name = rbEncLower(pts, p, m);
+        // Ruby's own parser finds no encoding in `binary-mac` or
+        // `ascii-8bit-dos` (Lint/Syntax: unknown or invalid encoding), though
+        // it takes the other names with a suffix: an unknown name, skipped.
+        if (RB_ENC_NAMES_BINARY.indexOf(`,${name},`) >= 0) {
+          return "?";
+        }
+        return name;
       }
     }
     return rbEncLower(pts, p, q);
@@ -327,8 +334,14 @@ export const rbEncodingHandled = (src: RbSource): boolean => {
     return true;
   }
   // A binary source parses as binary, where any escape stands; its scope
-  // fragments reparse as UTF-8 (rbEncReparseUnequal).
+  // fragments reparse as UTF-8 (rbEncReparseUnequal). A literal past ASCII
+  // interpolated in a binary source is a valid binary string to
+  // Lint/LiteralInInterpolation, which writes its value in raw bytes
+  // (`"#{"\xe9"}"` becomes byte 0xE9): this port cannot, so the file is left alone.
   const binary = enc === RB_ENC_BINARY;
+  if (binary && rbEncHighInterpolated(a, pts, src.root)) {
+    return false;
+  }
   for (const n of src.pre) {
     if (a.type(n) !== NT_REGEXP) {
       continue;
@@ -339,6 +352,31 @@ export const rbEncodingHandled = (src: RbSource): boolean => {
     }
   }
   return true;
+};
+
+/**
+ * Whether an interpolation under `n` (`#{...}` in a string, symbol, command
+ * or regexp) ends in a literal that holds a value past ASCII.
+ */
+const rbEncHighInterpolated = (a: RbAst, pts: i32[], n: i32): boolean => {
+  const t = a.type(n);
+  const lit = t === NT_DSTR || t === NT_DSYM || t === NT_XSTR || t === NT_REGEXP;
+  for (let i = 0; i < a.nKid(n); i++) {
+    const k = a.kid(n, i);
+    if (!a.isNode(k)) {
+      continue;
+    }
+    if (lit && a.type(k) === NT_BEGIN && a.nKid(k) > 0) {
+      const last = a.kid(k, -1);
+      if (a.isNode(last) && rbEncHighValue(a, pts, last)) {
+        return true;
+      }
+    }
+    if (rbEncHighInterpolated(a, pts, k)) {
+      return true;
+    }
+  }
+  return false;
 };
 
 /**

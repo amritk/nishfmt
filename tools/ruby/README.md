@@ -77,3 +77,14 @@ came with, and hold the line it moved:
   UTF-8 make it skip (`skip_encoding_us_ascii_regexp_escape.rb`,
   `skip_encoding_us_ascii_regexp_split_char.rb`). It fails on a mutation
   where `rbEncRegexp` answers RB_RX_INVALID for every escape past ASCII.
+- `encoding_us_ascii_emacs_suffix.rb` (with `skip_encoding_binary_emacs_suffix.rb`):
+  Ruby's parser rejects `binary-mac` and `ascii-8bit-dos` but takes the
+  other names with an emacs suffix, so a suffixed `us-ascii` formats. It
+  fails on a mutation where `rbEncMagicName` answers an unknown name for
+  every suffixed name.
+- `encoding_binary_reparse_scope.rb` (with
+  `skip_encoding_binary_high_escape.rb`): a binary source with string
+  values past ASCII still formats; only one that interpolates such a
+  literal (`"#{"\xe9"}"`, which Lint/LiteralInInterpolation writes as a raw
+  byte) is skipped. It fails on an intermediate head that skipped every
+  binary source with a value past ASCII.
