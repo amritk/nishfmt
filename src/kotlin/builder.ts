@@ -11,6 +11,7 @@
 
 import { bytesText, growI32 } from "../core/arr";
 import { fault } from "../core/fault";
+import { Out } from "../core/out";
 import { KLexemes } from "./lexer";
 import {
   T_BLOCK_COMMENT,
@@ -95,6 +96,17 @@ export const B_SHEBANG: i32 = 9;
 // Production kinds.
 const P_START: i32 = 1;
 const P_DONE: i32 = 2;
+
+// Kinds of KBuilder's log: a newline scan (a: 1 when it found a newline), a
+// raw lookup (a: the steps, b: the type it answered), a remap (a: the type
+// before, b: after), a raw test (a: the steps, b: the type, d: 1 when the
+// lexeme is of it), whether whitespace or a comment is right before (a: 1
+// when it is).
+const LOG_NEWLINE: i32 = 1;
+const LOG_LOOKUP: i32 = 2;
+const LOG_REMAP: i32 = 3;
+const LOG_IS: i32 = 4;
+const LOG_TRIVIA: i32 = 5;
 
 export const isWsOrComment = (t: i32): boolean =>
   t === T_WHITE_SPACE || t === T_EOL_COMMENT || t === T_BLOCK_COMMENT || t === T_DOC_COMMENT || t === T_SHEBANG_COMMENT;
@@ -314,9 +326,21 @@ const kbPut = (xs: i32[], i: i32, v: i32): void => {
   }
 };
 
+/** KParser.checkUnclosedBlockComment's test: whether the comment src[a, e) is closed (ends in star, slash). */
+const kbClosedComment = (src: u8[], a: i32, e: i32): boolean => {
+  if (a < 0 || e < 2 || e > src.length) {
+    fault();
+    return false;
+  }
+  return toI64(e) - toI64(a) > toI64(2) && toI32(src[e - 2]) === 42 && toI32(src[e - 1]) === 47;
+};
+
 export class KBuilder {
   lx: KLexemes;
   cur: i32 = 0; // the current lexeme (never whitespace or a comment)
+  // lx.type[cur], or -1 at the end: kept with every write of `cur` and of the
+  // current lexeme's type, so tt() reads one field.
+  curType: i32 = -1;
   failed: boolean = false;
 
   // Productions: a doubly linked list of markers.
@@ -340,6 +364,23 @@ export class KBuilder {
 
   tree: KTree;
 
+  // What the parse read of the text that whitespace can change, in order,
+  // so that its markers can serve a text that differs from it only in
+  // whitespace and comments (reuse): an entry is five numbers of lg, a kind
+  // (LOG_*), the current lexeme and three values. Beside it, the markers'
+  // lexemes before balance moved them.
+  lg: i32[];
+  nLg: i32 = 0; // numbers of lg in use, five an entry
+  preLex: i32[];
+  built: boolean = false; // whether the markers are a finished parse of lx
+  // snapshot(): the parsed text and its lexemes (types after the remaps).
+  sTy: i32[];
+  sSt: i32[];
+  sEn: i32[];
+  nS: i32 = 0;
+  sSrc: Out;
+  snapped: boolean = false;
+
   constructor(lx: KLexemes) {
     this.lx = lx;
     this.pKind = new Array<i32>(512);
@@ -353,11 +394,20 @@ export class KBuilder {
     this.newlines = new Array<i32>(64);
     this.joinComplex = new Array<i32>(64);
     this.tree = new KTree();
+    this.lg = new Array<i32>(1280);
+    this.preLex = new Array<i32>(512);
+    this.sTy = new Array<i32>(512);
+    this.sSt = new Array<i32>(512);
+    this.sEn = new Array<i32>(512);
+    this.sSrc = new Out(1 << 12);
   }
 
   reset(): void {
-    this.cur = 0;
+    this.setCur(0);
     this.failed = false;
+    this.nLg = 0;
+    this.built = false;
+    this.snapped = false;
     this.nP = 0;
     this.head = -1;
     this.tail = -1;
@@ -405,6 +455,9 @@ export class KBuilder {
   }
 
   private skipWs(): void {
+    if (!isWsOrComment(this.curType)) {
+      return; // cur is a token, or past the end (-1)
+    }
     const lx = this.lx;
     const ty = lx.type;
     const cnt = lx.count;
@@ -419,7 +472,14 @@ export class KBuilder {
       }
       c++;
     }
+    this.setCur(c);
+  }
+
+  /** Moves to lexeme c and caches its type. */
+  private setCur(c: i32): void {
     this.cur = c;
+    const ty = this.lx.type;
+    this.curType = c >= 0 && c < this.lx.count && c < ty.length ? ty[c] : -1;
   }
 
   /** A truncated builder's end (TruncatedSemanticWhitespaceAwarePsiBuilder), -1 for none. */
@@ -441,7 +501,50 @@ export class KBuilder {
 
   /** The raw lexeme type `steps` from the current one (whitespace included), or -1. */
   rawLookup(steps: i32): i32 {
-    const i = toI64(this.cur) + toI64(steps);
+    const r = this.rawAt(this.cur, steps);
+    this.log(LOG_LOOKUP, this.cur, steps, r, 0);
+    return r;
+  }
+
+  /**
+   * rawLookup(steps) === t, logged as the test rather than the type, so a
+   * text with other whitespace there passes reuse when the test answers the same.
+   */
+  rawIs(steps: i32, t: i32): boolean {
+    const r = this.rawAt(this.cur, steps) === t;
+    this.log(LOG_IS, this.cur, steps, t, r ? 1 : 0);
+    return r;
+  }
+
+  /** isWsOrComment(rawLookup(-1)), logged as the test. */
+  rawTriviaBefore(): boolean {
+    const r = isWsOrComment(this.rawAt(this.cur, -1));
+    this.log(LOG_TRIVIA, this.cur, r ? 1 : 0, 0, 0);
+    return r;
+  }
+
+  /**
+   * AbstractKotlinParsing.getLastToken: the type of the last lexeme before
+   * the current one that is neither whitespace nor a comment, or -1. Which
+   * whitespace lies between does not change it, so the log does not keep it.
+   */
+  lastTokenType(): i32 {
+    const c = this.cur;
+    if (c <= 0) {
+      return -1;
+    }
+    for (let i = c - 1; i >= 0; i--) {
+      const t = this.lt(i);
+      if (!isWsOrComment(t)) {
+        return t;
+      }
+    }
+    return -1;
+  }
+
+  /** The type of lexeme c + steps, whitespace included, or -1 past either end. */
+  private rawAt(c: i32, steps: i32): i32 {
+    const i = toI64(c) + toI64(steps);
     if (i >= toI64(0) && i < toI64(this.lx.count)) {
       return this.lt(toI32(i));
     }
@@ -508,6 +611,10 @@ export class KBuilder {
 
   /** SemanticWhitespaceAwarePsiBuilderImpl.getTokenType: `?.`, `?:` and `!!` joined. */
   tt(): i32 {
+    const t = this.curType;
+    if (t !== T_QUEST && t !== T_EXCL && this.eofLimit < 0) {
+      return t;
+    }
     const c = this.cur;
     const lx = this.lx;
     if (c >= lx.count) {
@@ -525,16 +632,14 @@ export class KBuilder {
 
   private joined(raw: i32, steps: i32): i32 {
     if (raw === T_QUEST) {
-      const nx = this.rawLookup(steps);
-      if (nx === T_DOT) {
+      if (this.rawIs(steps, T_DOT)) {
         return T_SAFE_ACCESS;
       }
-      if (nx === T_COLON) {
+      if (this.rawIs(steps, T_COLON)) {
         return T_ELVIS;
       }
     } else if (raw === T_EXCL) {
-      const nx = this.rawLookup(steps);
-      if (nx === T_EXCL) {
+      if (this.rawIs(steps, T_EXCL)) {
         return T_EXCLEXCL;
       }
     }
@@ -595,7 +700,7 @@ export class KBuilder {
   private rawAdvance(): void {
     const c = this.cur;
     if (c < this.lx.count) {
-      this.cur = c + 1;
+      this.setCur(c + 1);
     }
     this.skipWs();
   }
@@ -603,7 +708,9 @@ export class KBuilder {
   remapCurrentToken(t: i32): void {
     const c = this.cur;
     if (c < this.lx.count) {
+      this.log(LOG_REMAP, c, this.lt(c), t, 0);
       kbPut(this.lx.type, c, t);
+      this.curType = t;
     }
   }
 
@@ -845,8 +952,43 @@ export class KBuilder {
     if (this.eof()) {
       return true;
     }
+    const c = this.cur;
+    const r = this.newlineScan(c);
+    this.log(LOG_NEWLINE, c, r ? 1 : 0, 0, 0);
+    return r;
+  }
+
+  /** Appends an entry to the parse's log. */
+  private log(kind: i32, c: i32, a: i32, b: i32, d: i32): void {
+    const k = this.nLg;
+    if (k < 0 || k > 1073741700) {
+      fault();
+      return;
+    }
+    if (k + 5 > toI32(this.lg.length)) {
+      this.lg = growI32(this.lg, k * 2 + 80);
+    }
+    const lg = this.lg;
+    const k1 = k + 1;
+    const k2 = k + 2;
+    const k3 = k + 3;
+    const k4 = k + 4;
+    if (k4 >= lg.length || k3 >= lg.length || k2 >= lg.length || k1 >= lg.length || k >= lg.length) {
+      fault();
+      return;
+    }
+    lg[k] = kind;
+    lg[k1] = c;
+    lg[k2] = a;
+    lg[k3] = b;
+    lg[k4] = d;
+    this.nLg = k + 5;
+  }
+
+  /** Whether the whitespace and comments right before lexeme c hold a newline. */
+  private newlineScan(c: i32): boolean {
     const src = this.lx.src;
-    let i = this.cur;
+    let i = c;
     while (i > 0) {
       i--;
       const t = this.lt(i);
@@ -989,9 +1131,9 @@ export class KBuilder {
     return i;
   }
 
+  /** Appends p, a marker newP just made (its next is -1), to the list. */
   private append(p: i32): void {
     kbPut(this.pPrev, p, this.tail);
-    kbPut(this.pNext, p, -1);
     if (this.tail >= 0) {
       kbPut(this.pNext, this.tail, p);
     } else {
@@ -1085,7 +1227,7 @@ export class KBuilder {
   }
 
   rollbackTo(m: i32): void {
-    this.cur = kbAt(this.pLex, m, 0);
+    this.setCur(kbAt(this.pLex, m, 0));
     // Remove m and everything after it.
     const pr = kbAt(this.pPrev, m, -1);
     if (pr >= 0) {
@@ -1292,6 +1434,7 @@ export class KBuilder {
         return 0;
       }
     }
+    this.savePreLex();
     this.balance();
     const tr = this.tree;
     const lx = this.lx;
@@ -1355,6 +1498,228 @@ export class KBuilder {
       }
       p = kbAt(this.pNext, p, -1);
     }
+    this.built = !this.failed;
     return 0;
+  }
+
+  /** Copies the markers' lexemes, before balance moves them, to preLex. */
+  private savePreLex(): void {
+    const n = this.nP;
+    if (n > toI32(this.preLex.length)) {
+      this.preLex = growI32(this.preLex, n);
+    }
+    const pl = this.pLex;
+    const sv = this.preLex;
+    for (let i = 0; i < n && i < pl.length && i < sv.length; i++) {
+      sv[i] = pl[i];
+    }
+  }
+
+  /**
+   * Keeps the parsed text src[0, n) and its lexemes, for reuse() to compare
+   * the next text with. Only a finished parse of lx is kept.
+   */
+  snapshot(src: u8[], n: i32): void {
+    this.snapped = false;
+    if (!this.built) {
+      return;
+    }
+    const lx = this.lx;
+    const cnt = lx.count;
+    if (cnt > toI32(this.sTy.length)) {
+      this.sTy = growI32(this.sTy, cnt);
+      this.sSt = growI32(this.sSt, cnt);
+      this.sEn = growI32(this.sEn, cnt);
+    }
+    const ty = lx.type;
+    const st = lx.start;
+    const en = lx.end;
+    const a = this.sTy;
+    const b = this.sSt;
+    const c = this.sEn;
+    for (let i = 0; i < cnt; i++) {
+      if (i >= ty.length || i >= st.length || i >= en.length || i >= a.length || i >= b.length || i >= c.length) {
+        fault();
+        return;
+      }
+      a[i] = ty[i];
+      b[i] = st[i];
+      c[i] = en[i];
+    }
+    this.nS = cnt;
+    this.sSrc.n = 0;
+    this.sSrc.range(src, 0, n);
+    this.snapped = true;
+  }
+
+  /**
+   * Whether the parse of the snapshot text holds for the text lx now holds,
+   * so build() can make its tree without parsing it. The parser reads the
+   * text through the types of the lexemes that are not whitespace (lookAhead
+   * skips whitespace), their text (tokenIs, softKeyword) but for comments,
+   * of which only whether the last is closed counts, offsets it only
+   * compares (which keep their order when whitespace changes, no lexeme
+   * being empty), and the raw lookups and newline scans of the log. So when
+   * the texts' other lexemes match one for one and every logged read
+   * answers as it did at the matching lexeme, the parser makes the same
+   * decisions and the same markers. Then lx gets the parse's remaps, and the
+   * markers their matching lexemes from before balance, which build() binds
+   * again over this text.
+   */
+  reuse(): boolean {
+    if (!this.snapped) {
+      return false;
+    }
+    this.snapped = false;
+    const lx = this.lx;
+    const cnt = lx.count;
+    const ns = this.nS;
+    if (ns < 0 || ns > 1073741823) {
+      fault();
+      return false;
+    }
+    const ty = lx.type;
+    const st = lx.start;
+    const en = lx.end;
+    const src = lx.src;
+    const sTy = this.sTy;
+    const sSt = this.sSt;
+    const sEn = this.sEn;
+    const sSrc = this.sSrc.buf;
+    // The snapshot's types are after the remaps: undo them, last first.
+    const lg = this.lg;
+    const nLg = this.nLg;
+    for (let q = nLg; q >= 5; q -= 5) {
+      const q1 = q - 5;
+      if (kbAt(lg, q1, 0) === LOG_REMAP) {
+        kbPut(sTy, kbAt(lg, q1 + 1, -1), kbAt(lg, q1 + 2, 0));
+      }
+    }
+    // map[k]: the lexeme of this text that lexeme k of the snapshot's
+    // matches; -1 for whitespace, but at 0, where the root marker starts.
+    if (ns + 1 > toI32(this.map.length)) {
+      this.map = growI32(this.map, ns + 1);
+    }
+    const map = this.map;
+    let j = 0;
+    for (let k = 0; k < ns; k++) {
+      if (k >= sTy.length || k >= sSt.length || k >= sEn.length || k >= map.length) {
+        fault();
+        return false;
+      }
+      const t = sTy[k];
+      if (t === T_WHITE_SPACE) {
+        map[k] = k === 0 ? 0 : -1;
+        continue;
+      }
+      while (j < cnt && j < ty.length && ty[j] === T_WHITE_SPACE) {
+        j++;
+      }
+      if (j >= cnt || j >= ty.length || j >= st.length || j >= en.length || ty[j] !== t) {
+        return false;
+      }
+      const a = st[j];
+      const e = en[j];
+      const sa = sSt[k];
+      const se = sEn[k];
+      if (a < 0 || sa < 0 || e <= a || se <= sa) {
+        // An empty lexeme: offsets might not keep their order.
+        return false;
+      }
+      if (t === T_EOL_COMMENT) {
+        // Its text is not read.
+      } else if (t === T_BLOCK_COMMENT || t === T_DOC_COMMENT) {
+        if (kbClosedComment(src, a, e) !== kbClosedComment(sSrc, sa, se)) {
+          return false;
+        }
+      } else {
+        if (toI64(e) - toI64(a) !== toI64(se) - toI64(sa)) {
+          return false;
+        }
+        let i = a;
+        let i2 = sa;
+        while (i < e) {
+          if (i >= src.length || i2 < 0 || i2 >= sSrc.length) {
+            fault();
+            return false;
+          }
+          if (src[i] !== sSrc[i2]) {
+            return false;
+          }
+          i++;
+          i2++;
+        }
+      }
+      map[k] = j;
+      j++;
+    }
+    while (j < cnt && j < ty.length && ty[j] === T_WHITE_SPACE) {
+      j++;
+    }
+    if (j !== cnt || ns >= map.length) {
+      return false;
+    }
+    map[ns] = cnt;
+    // Replay the log at the matching lexemes, remaps included, in order.
+    for (let q = 0; q < nLg && q < 1073741800; q += 5) {
+      const c = this.mapped(kbAt(lg, q + 1, -1));
+      if (c < 0) {
+        return false;
+      }
+      const kind = kbAt(lg, q, 0);
+      const a = kbAt(lg, q + 2, 0);
+      const b = kbAt(lg, q + 3, 0);
+      if (kind === LOG_NEWLINE) {
+        if (this.newlineScan(c) !== (a === 1)) {
+          return false;
+        }
+      } else if (kind === LOG_LOOKUP) {
+        if (this.rawAt(c, a) !== b) {
+          return false;
+        }
+      } else if (kind === LOG_IS) {
+        if ((this.rawAt(c, a) === b) !== (kbAt(lg, q + 4, 0) === 1)) {
+          return false;
+        }
+      } else if (kind === LOG_TRIVIA) {
+        if (isWsOrComment(this.rawAt(c, -1)) !== (a === 1)) {
+          return false;
+        }
+      } else if (kind === LOG_REMAP) {
+        if (c >= cnt || this.lt(c) !== a) {
+          return false;
+        }
+        kbPut(ty, c, b);
+      } else {
+        fault();
+        return false;
+      }
+    }
+    const n = this.nP;
+    const pl = this.pLex;
+    const sv = this.preLex;
+    for (let i = 0; i < n; i++) {
+      if (i >= pl.length || i >= sv.length) {
+        fault();
+        return false;
+      }
+      const m = this.mapped(sv[i]);
+      if (m < 0) {
+        return false;
+      }
+      pl[i] = m;
+    }
+    return true;
+  }
+
+  map: i32[] = [];
+
+  /** map[k] for a snapshot lexeme k (or its count), -1 when out of range. */
+  private mapped(k: i32): i32 {
+    const map = this.map;
+    if (k >= 0 && k <= this.nS && k < map.length) {
+      return map[k];
+    }
+    return -1;
   }
 }

@@ -165,6 +165,29 @@ multiline strings under 4-space blocks. Each fails on the Meta port. The
 `unclosed_*.kts` cases keep their input as expected: ktfmt rejects them in
 every style.
 
+## Reparsing the layout
+
+`addRedundantElements` parses the pretty printed code, so nishfmt parses
+every layout that changed (`formatKotlin0` in `src/kotlin/run.ts`). Most
+layouts change only whitespace and comments, which the parser barely
+reads, so `KBuilder.reuse` builds the layout's tree from the markers of the
+parse it was printed from when it can show the parser would decide the
+same. The parser reads the text through the types of the lexemes that are
+not whitespace, their text (`tokenIs`, `softKeyword`), offsets it only
+compares (whitespace of another length keeps their order), whether the
+last comment is closed (`checkUnclosedBlockComment`), and the reads the
+builder logs: each newline scan of `newlineBefore`, each raw lookup and
+raw test (`rawLookup`, `rawIs`, `rawTriviaBefore`), and each remap. When
+the two texts' lexemes that are not whitespace match one for one (in type
+and text, a comment only in type and closedness) and every logged read
+answers as it did at the matching lexeme, the markers are the layout's:
+`build` binds their whitespace again over the new text. Anything else
+parses the layout as before; a break before a call's `(` fails its newline
+scan, so the `skip_reparse_*` cases still parse it: with the replay of the
+newline scans cut (`false &&` before `this.newlineScan(c)` in `reuse`), all
+four fail. On 2,400 corpus files, 1,508 of the 2,035 layouts that changed
+were reused.
+
 ## JetBrains/kotlin
 
 Running nishfmt over JetBrains/kotlin (71,625 files, of which ktfmt rejects

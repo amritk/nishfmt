@@ -345,7 +345,8 @@ export class KLexemes {
       return -1;
     }
     const c = this.at(i);
-    const l0 = this.letterLen(i);
+    // An ASCII letter is one byte; letterLen decodes only past ASCII.
+    const l0 = c >= 0 && c < 0x80 ? (kIsLetter(c) ? 1 : 0) : this.letterLen(i);
     if (l0 > 0) {
       // A letter is at most four bytes.
       if (l0 > 4) {
@@ -759,7 +760,7 @@ export class KLexemes {
       return j;
     }
     // Identifiers and keywords.
-    if (this.letterLen(i) > 0 || c === 96) {
+    if ((c < 0x80 ? kIsLetter(c) : this.letterLen(i) > 0) || c === 96) {
       const e = this.identEnd(i);
       if (e > i) {
         const kw = c === 96 ? -1 : keywordOf(this.src, i, e);
