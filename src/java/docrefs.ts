@@ -86,28 +86,8 @@ export const jdHexValue = (u: i32): i32 => {
   return -1;
 };
 
-// jdCharBits of each ASCII unit, plus 32 once looked up (0 is not yet): the
-// doc comment walk asks about ASCII almost always.
-const JD_ASCII_BITS = new Array<i32>(128);
-
 /** java.lang.Character's bits for the UTF-16 unit `u` (JC_*). */
 export const jdCharBits = (u: i32): i32 => {
-  if (u >= 0 && u < JD_ASCII_BITS.length) {
-    const m = JD_ASCII_BITS[u];
-    if (m > 0) {
-      return m - 32;
-    }
-    const bits = jdCharBitsLookup(u);
-    if (bits >= 0 && bits < 32) {
-      JD_ASCII_BITS[u] = bits + 32;
-    }
-    return bits;
-  }
-  return jdCharBitsLookup(u);
-};
-
-/** jdCharBits, from the run table. */
-const jdCharBitsLookup = (u: i32): i32 => {
   if (u < 0 || u > 65535) {
     return 0;
   }
