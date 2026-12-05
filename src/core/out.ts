@@ -4,6 +4,7 @@
 // `buf[0, n)` and lower `n`. Every write is guarded, and one past what the
 // buffer can hold faults (src/core/fault.ts) rather than panicking.
 
+import { tryCopyBytes } from "nish/bytes";
 import { fault } from "./fault";
 
 export class Out {
@@ -100,14 +101,16 @@ export class Out {
     if (!this.room(toI64(this.n) + toI64(b) - toI64(a))) {
       return;
     }
-    // One copy loop with every index proven: `buf` now holds the bytes.
+    // `buf` now holds the bytes: one move (natively a memmove).
     const buf = this.buf;
-    let n = this.n;
-    for (let i = a; i < b && i < src.length && n >= 0 && n < buf.length; i++) {
-      buf[n] = src[i];
-      n = n + 1;
+    const n = this.n;
+    const k = b - a;
+    // (Under 1 GiB each, so the sum below fits.)
+    if (n < 0 || n > 1073741823 || k > 1073741823 || !tryCopyBytes(buf, n, src, a, k)) {
+      fault();
+      return;
     }
-    this.n = n;
+    this.n = n + k;
   }
 
   str(s: string): void {
