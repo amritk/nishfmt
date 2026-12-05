@@ -178,8 +178,7 @@ Running nishfmt over JetBrains/kotlin (71,625 files, of which ktfmt rejects
 | `unused_imports_only` | `JavaOutput.getFormatReplacements` makes no replacement in a text with no token and no comment, so what the removed imports leave comes back as it was |
 | `next_line_char` | on the JVM, `Char.isWhitespace` is `Character.isWhitespace` or `isSpaceChar`: U+0085 is neither, in KDoc and in multiline strings |
 | `property_blank_line` | 0.65's `emitPropertyDeclaration` wishes no blank line around a property (0.64's conditional wish kept the input's) |
-| `skip_kdoc_link_currency`, `skip_kdoc_see_currency` | past ASCII, a KDoc identifier character is Java's (`€` is one) and a Kotlin one is `Character.isLetter` or `isDigit`, so KDocLinkParser rejects `[Foo€]` and `@see Foo€`; nishfmt has no table to tell the two apart, so any non-ASCII character in a link skips the file (`[Größe]`, which ktfmt formats, included) |
-| `skip_kdoc_link_trailing_dot`, `skip_kdoc_see_trailing_dot`, `skip_kdoc_link_range` | `Parser.parse` collects every `PsiErrorElement`, which parses each KDoc's `MARKDOWN_LINK` with `KDocLinkParser`: `[A.]`, `@see A.` and `[A.B.C...]` are errors |
+| `kdoc_link_errors` | `Parser.parse` collects every `PsiErrorElement`, which parses each KDoc's `MARKDOWN_LINK` with `KDocLinkParser`, so ktfmt rejects a file with `[Foo€]` or `@see Foo€` (a KDoc identifier character past ASCII is Java's, a Kotlin one `Character.isLetter` or `isDigit`), `[A.]`, `@see A.` or `[A.B.C...]`. A link is only text in the comment and changes nothing ktfmt's layout decides, so nishfmt formats these files as ktfmt formats the same file with the link fixed: the case's expected output is ktfmt's for that file, with the links put back |
 | `skip_reparse_local_property_call`, `skip_reparse_interface_in_expression`, `skip_reparse_class_in_expression`, `skip_reparse_import_comment` | `addRedundantElements` parses the pretty printed code, so a layout that changes the parse (a break before a call's `(`, an import split over lines) is a `ParseError`; nishfmt now parses every changed layout rather than reading it through the input's tree |
 
 Guards, each passing on main at 59bff4e, and the one-line mutation of the
@@ -190,7 +189,6 @@ fix each was run against:
 | `bom_unchanged` | a formatted file keeps its byte order mark | `formatKotlin` never answering the file as it was (`false &&` before `ktSameAsCode`) |
 | `mixed_line_breaks_changed` | a changed file with mixed line breaks is written with the guessed separator | `ktSameAsCode` answering true |
 | `mixed_line_breaks_formatted` | a formatted file with mixed line breaks is left as it is (`Main` compares the result with `toString()`, which joins the lines with the guessed separator); its input is its expected output, so a skip passes it too, and `mixed_line_breaks_changed` holds the other side | base 59bff4e, which rewrites its line breaks |
-| `kdoc_links_accepted` | links KDocLinkParser accepts, and `[A.]` where the KDoc lexer makes no link (before `(` or `[`, in a code span or fence) | the KDoc lexer taking a `[A.]` before `(` or `[` as a link (`after >= 0` alone) |
 | `reparse_accepted` | layouts that parse again, and the trailing comma the tree of the reparsed layout adds to a call the layout broke | no trailing-comma pass after the reparse (`if (false)` for `if (e.parsed)`) |
 
 `binaryOpStackOverflow.kt` (a chain of about 2,500 `+`) is not a rejection:

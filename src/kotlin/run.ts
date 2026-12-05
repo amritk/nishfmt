@@ -12,13 +12,12 @@ import { GInput } from "../gdoc/input";
 import { KBuilder } from "./builder";
 import { rewriteKotlinComment } from "./comments";
 import { tokenizeKotlin } from "./input";
-import { kdocHasLinkError } from "./kdoclinks";
 import { KLexemes } from "./lexer";
 import { KMultilineStrings } from "./mlstring";
 import { K_MAX_WIDTH } from "./options";
 import { KParser } from "./parser";
 import { KPasses } from "./passes";
-import { T_DOC_COMMENT, ktTypeName } from "./types";
+import { ktTypeName } from "./types";
 import { KVisitor } from "./visitor";
 
 // FFKPROF: nanoseconds per phase, summed over a worker's files (module
@@ -117,7 +116,7 @@ const kParse = (e: KotlinEngine): void => {
 export const parseKotlin = (e: KotlinEngine, src: u8[], n: i32): boolean => {
   if (!e.prof) {
     e.lx.lex(src, n);
-    if (e.lx.failed || kHasKDocLinkError(e.lx)) {
+    if (e.lx.failed) {
       return false;
     }
     e.b.reset();
@@ -127,7 +126,7 @@ export const parseKotlin = (e: KotlinEngine, src: u8[], n: i32): boolean => {
   }
   const t0 = monotonicNanos();
   e.lx.lex(src, n);
-  if (e.lx.failed || kHasKDocLinkError(e.lx)) {
+  if (e.lx.failed) {
     return false;
   }
   const t1 = monotonicNanos();
@@ -140,25 +139,6 @@ export const parseKotlin = (e: KotlinEngine, src: u8[], n: i32): boolean => {
   kprofAdd(KPROF, 9, kNanos(t1, t2));
   kprofAdd(KPROF, 10, kNanos(t2, t3));
   return !e.b.failed;
-};
-
-/**
- * Whether a KDoc comment of the lexed text holds a link KDocLinkParser
- * reports an error in: Parser.parse collects every PsiErrorElement, those of
- * each KDoc's lazily parsed links included, and throws on the first.
- */
-const kHasKDocLinkError = (lx: KLexemes): boolean => {
-  const type = lx.type;
-  const start = lx.start;
-  const end = lx.end;
-  const src = lx.src;
-  const cnt = lx.count;
-  for (let i = 0; i < cnt && i < type.length && i < start.length && i < end.length; i++) {
-    if (type[i] === T_DOC_COMMENT && kdocHasLinkError(src, start[i], end[i])) {
-      return true;
-    }
-  }
-  return false;
 };
 
 /** The PSI dump of the tree (as the reference dumper prints it), offsets in UTF-16 units. */

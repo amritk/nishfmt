@@ -129,10 +129,16 @@ becomes an ordinary one.
 `NISHFMT_TEST_CRASH`** (see the comment above `crash_src`): no formatter
 panics on any input, so the trigger is a panic `src/main.ts` raises on purpose.
 
-**Skip what the reference rejects.** When a port makes a parser accept a new
-form (a new syntax, a top-level member, a module import), port the reference
-parser's rejections for that form in the same change, and probe it with inputs
-the reference refuses (its exit status is non-zero) as well as ones it formats.
+**A file the reference rejects may be formatted.** The objective is that the
+reference finds nothing to change once nishfmt has run, not that nishfmt
+refuses what the reference refuses. So a rejection that only mirrors the
+reference's strictness (a KDoc link error, a lexer check on otherwise valid
+code) need not be ported. Skip a file only where nishfmt could not write what
+the reference writes for it: a form the parser does not understand, or a
+layout that would change the parse. When a port makes a parser accept a new
+form (a new syntax, a top-level member, a module import), probe it with
+inputs the reference refuses (its exit status is non-zero) as well as ones it
+formats, and skip those whose output nishfmt cannot vouch for.
 
 **An upgrade's "no case needed" claim is tested, not argued.** A ported
 upstream change that cannot alter the reference tool's output under
