@@ -1,1 +1,0 @@
-enum record { A }

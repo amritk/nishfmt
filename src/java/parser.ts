@@ -7,7 +7,6 @@
 import { add32, mul32, sub32 } from "../core/arr";
 import { fault } from "../core/fault";
 import { GInput } from "../gdoc/input";
-import { jxFloatOk, jxIntegerOk } from "./lexcheck";
 import { JK_CHAR, JK_IDENT, JK_NUMBER, JK_OP, JK_STRING, JK_TEXT_BLOCK } from "./lexer";
 import { modifierRank, RANK_NON_SEALED } from "./modifiers";
 import {
@@ -147,12 +146,6 @@ const JT_RPAREN: i32 = 12;
 const JT_ARROW: i32 = 13;
 const JT_FINAL: i32 = 14;
 const JT_EOF: i32 = 15;
-
-// A MODIFIERS node's flag: `sealed` is among its words (javac's Flags.SEALED,
-// which permitsClause reads). Above ast.ts's FL_* bits; only the parser reads it.
-const FL_MODS_SEALED: i32 = 65536;
-// `static` is among its words (a record's field must be).
-const FL_MODS_STATIC: i32 = 131072;
 
 // A tree column's cell. The parser only indexes nodes, lists and items it
 // made, and `ensure` sized the columns before the parse, so the guards hold;
@@ -383,9 +376,12 @@ export class JParser {
   /**
    * The current token as an identifier (its tok), consuming it; fails if it
    * is not one. javac's ident() reports a keyword ("<identifier> expected",
-   * or "'assert'/'enum' is a keyword") and `_` outside a variable's name; the
-   * keywords this parser reads as names (`this`, `super`, `class`, `new`)
-   * are the callers' to check.
+   * or "'assert'/'enum' is a keyword"); the keywords this parser reads as
+   * names (`this`, `super`, `class`, `new`) are the callers' to check.
+   * `assert` and `enum` stay errors though javac reads them as names:
+   * ImportOrderer and the visitor read them as keywords, so a file with one
+   * is not formatted as the same file with the name changed. A misplaced
+   * `_` is a name javac reads and reports, and nishfmt formats it.
    */
   ident(): i32 {
     if (this.kindAt(0) !== JK_IDENT) {
@@ -395,8 +391,11 @@ export class JParser {
     const t = this.tokAt(0);
     const inp = this.inp;
     if (
-      inp.is(t, "_") ||
-      (isJavaKeyword(inp, t) && !inp.is(t, "this") && !inp.is(t, "super") && !inp.is(t, "class") && !inp.is(t, "new"))
+      isJavaKeyword(inp, t) &&
+      !inp.is(t, "this") &&
+      !inp.is(t, "super") &&
+      !inp.is(t, "class") &&
+      !inp.is(t, "new")
     ) {
       this.rejected = true;
     }
@@ -404,23 +403,21 @@ export class JParser {
     return t;
   }
 
-  /** A declared name: an identifier, and not `this` ("'this' is allowed as the parameter name for the receiver type only"). */
+  /**
+   * A declared name. javac's ident() reads `this` as one and reports it
+   * ("'this' is allowed as the parameter name for the receiver type only");
+   * `super`, `class` and `new` are "<identifier> expected".
+   */
   private declIdent(): i32 {
-    if (this.is("this") || this.is("super") || this.is("class") || this.is("new")) {
+    if (this.is("super") || this.is("class") || this.is("new")) {
       this.rejected = true;
     }
     return this.ident();
   }
 
-  /**
-   * A variable's name, javac's identOrUnderscore: `_` too, but not followed
-   * by brackets ("the underscore keyword '_' is not allowed to be followed by brackets").
-   */
+  /** A variable's name, javac's identOrUnderscore: `_` too. */
   private varIdent(): i32 {
     if (this.is("_")) {
-      if (this.isAt(1, "[")) {
-        this.rejected = true;
-      }
       const t = this.tokAt(0);
       this.next();
       return t;
@@ -462,7 +459,6 @@ export class JParser {
     this.nT = this.inp.nTokens;
     this.err = false;
     this.rejected = false;
-    this.allowVarType = false;
     // At most a few nodes per token (an enum constant makes three of one).
     t.ensure(add32(mul32(this.nT, 4), 1024));
     const cu = t.node(N_COMPILATION_UNIT, 0);
@@ -850,11 +846,6 @@ export class JParser {
         if (non) {
           this.skip(3);
         } else {
-          if (this.is("sealed")) {
-            jtSet(t.flags, n, jtGet(t.flags, n) | FL_MODS_SEALED);
-          } else if (this.is("static")) {
-            jtSet(t.flags, n, jtGet(t.flags, n) | FL_MODS_STATIC);
-          }
           this.next();
         }
       } else {
@@ -969,7 +960,7 @@ export class JParser {
     if (this.is("class")) {
       jtSet(t.op, n, CK_CLASS);
       this.next();
-      jtSet(t.name, n, this.typeName());
+      jtSet(t.name, n, this.declIdent());
       if (this.is("<")) {
         jtSet(t.b, n, this.typeParameters());
       }
@@ -979,24 +970,24 @@ export class JParser {
       if (this.accept("implements")) {
         jtSet(t.d, n, this.typeList());
       }
-      jtSet(t.e, n, this.permitsClause(mods));
+      jtSet(t.e, n, this.permitsClause());
       jtSet(t.f, n, this.classBody(n));
     } else if (this.is("interface")) {
       jtSet(t.op, n, CK_INTERFACE);
       this.next();
-      jtSet(t.name, n, this.typeName());
+      jtSet(t.name, n, this.declIdent());
       if (this.is("<")) {
         jtSet(t.b, n, this.typeParameters());
       }
       if (this.accept("extends")) {
         jtSet(t.d, n, this.typeList());
       }
-      jtSet(t.e, n, this.permitsClause(mods));
+      jtSet(t.e, n, this.permitsClause());
       jtSet(t.f, n, this.classBody(n));
     } else if (this.is("enum")) {
       jtSet(t.op, n, CK_ENUM);
       this.next();
-      jtSet(t.name, n, this.typeName());
+      jtSet(t.name, n, this.declIdent());
       if (this.accept("implements")) {
         jtSet(t.d, n, this.typeList());
       }
@@ -1004,12 +995,12 @@ export class JParser {
     } else if (this.is("@")) {
       jtSet(t.op, n, CK_ANNOTATION);
       this.skip(2);
-      jtSet(t.name, n, this.typeName());
+      jtSet(t.name, n, this.declIdent());
       jtSet(t.f, n, this.classBody(n));
     } else if (this.is("record")) {
       jtSet(t.op, n, CK_RECORD);
       this.next();
-      jtSet(t.name, n, this.typeName());
+      jtSet(t.name, n, this.declIdent());
       if (this.is("<")) {
         jtSet(t.b, n, this.typeParameters());
       }
@@ -1021,9 +1012,6 @@ export class JParser {
         t.push(v);
         if (!this.accept(",")) {
           break;
-        }
-        if ((jtGet(t.flags, v) & FL_VARARGS) !== 0) {
-          this.rejected = true;
         }
       }
       jtSet(t.g, n, t.list(cm));
@@ -1041,15 +1029,13 @@ export class JParser {
   /**
    * javac's permitsClause: `permits` and a qualidentList (names, not types:
    * no type arguments, annotations or restricted-name check). On a class or
-   * interface that is not `sealed`, "invalid permits clause".
+   * interface that is not `sealed`, javac reports "invalid permits clause"
+   * and reads the clause, so nishfmt formats it.
    */
-  private permitsClause(mods: i32): i32 {
+  private permitsClause(): i32 {
     const t = this.t;
     if (!this.is("permits")) {
       return t.empty();
-    }
-    if ((jtGet(t.flags, mods) & FL_MODS_SEALED) === 0) {
-      this.rejected = true;
     }
     this.next();
     return this.qualidentList();
@@ -1089,7 +1075,7 @@ export class JParser {
       const annos = t.list(am);
       const n = t.node(N_TYPE_PARAMETER, start);
       jtSet(t.a, n, annos);
-      jtSet(t.name, n, this.typeName());
+      jtSet(t.name, n, this.declIdent());
       const bm = t.mark();
       if (this.accept("extends")) {
         t.push(this.type());
@@ -1125,15 +1111,10 @@ export class JParser {
   /** One member, pushed on the list stack (fields push one node per declarator). */
   private member(cls: i32): void {
     const t = this.t;
-    const ck = cls >= 0 ? jtGet(t.op, cls) : -1;
-    const isInterface = ck === CK_INTERFACE || ck === CK_ANNOTATION;
     if (this.is("{") || (this.is("static") && this.isAt(1, "{"))) {
+      // javac reports an initializer in an interface and an instance
+      // initializer in a record, and reads the block.
       const b = t.node(N_BLOCK, this.pos());
-      // javac's classOrInterfaceOrRecordBodyDeclaration: "initializers not
-      // allowed in interfaces", "instance initializers not allowed in records".
-      if (isInterface || (ck === CK_RECORD && !this.is("static"))) {
-        this.rejected = true;
-      }
       if (this.is("static")) {
         jtSet(t.flags, b, FL_STATIC);
         this.next();
@@ -1154,11 +1135,6 @@ export class JParser {
     }
     // A constructor: `Name(`, or a compact record constructor `Name {`.
     if (this.kindAt(0) === JK_IDENT && this.isAt(1, "(")) {
-      // javac's constructorOrMethodOrFieldDeclaration parses the name as the
-      // return type, unannotatedType(false): `var() {}` is "'var' is not allowed here".
-      if (this.isRestrictedTypeName(this.tokAt(0))) {
-        this.rejected = true;
-      }
       t.push(this.method(mods, start, typarams, -1, true));
       return;
     }
@@ -1188,29 +1164,25 @@ export class JParser {
     }
     // Fields. javac's constructorOrMethodOrFieldDeclaration takes `void`
     // only before a method's name, and a field has no type parameters ("'('
-    // expected"); a record's fields are static ("field declaration must be static").
-    if (isVoid || typarams >= 0 || (ck === CK_RECORD && (jtGet(t.flags, mods) & FL_MODS_STATIC) === 0)) {
+    // expected"). (A record's instance field javac reports, and reads.)
+    if (isVoid || typarams >= 0) {
       this.rejected = true;
     }
-    this.declarators(mods, start, type, true, isInterface);
+    this.declarators(mods, start, type);
     this.expect(";");
   }
 
   /**
    * Variable declarators after the type: `a = 1, b[] = {}`; pushes each
-   * VARIABLE. javac's variableDeclaratorRest: an interface's fields need an
-   * initializer (`reqInit`, "= expected"), a field may not be named `_`, and
-   * an unnamed local variable needs an initializer.
+   * VARIABLE. javac's variableDeclaratorRest reports an interface field
+   * without an initializer, a field named `_` and an unnamed local without
+   * an initializer, and reads each.
    */
-  private declarators(mods: i32, start: i32, type: i32, field: boolean, reqInit: boolean = false): void {
+  private declarators(mods: i32, start: i32, type: i32): void {
     const t = this.t;
     while (!this.err) {
       const v = t.node(N_VARIABLE, start);
       jtSet(t.a, v, mods);
-      const unnamed = this.is("_");
-      if (unnamed && field) {
-        this.rejected = true;
-      }
       jtSet(t.name, v, this.varIdent());
       if (type >= 0) {
         jtSet(t.b, v, this.bracketsOpt(type));
@@ -1223,8 +1195,6 @@ export class JParser {
       }
       if (this.accept("=")) {
         jtSet(t.c, v, this.is("{") ? this.arrayInit(-1, this.pos()) : this.expression());
-      } else if (reqInit || (unnamed && !field && !this.is(":"))) {
-        this.rejected = true;
       }
       t.push(this.finish(v));
       if (!this.is(",")) {
@@ -1253,8 +1223,8 @@ export class JParser {
     this.expect("(");
     const pm = t.mark();
     if (!this.is(")")) {
-      // javac's formalParameters: only the first parameter may be a receiver,
-      // and "varargs parameter must be the last parameter".
+      // javac's formalParameters: only the first parameter may be a receiver.
+      // ("varargs parameter must be the last parameter" javac reports, and reads.)
       let first = true;
       while (!this.err) {
         const v = this.formalParameter(first);
@@ -1267,9 +1237,6 @@ export class JParser {
         }
         if (!this.accept(",")) {
           break;
-        }
-        if ((jtGet(t.flags, v) & FL_VARARGS) !== 0) {
-          this.rejected = true;
         }
       }
     }
@@ -1308,7 +1275,6 @@ export class JParser {
     const v = t.node(N_VARIABLE, start);
     jtSet(t.a, v, mods);
     jtSet(t.parent, mods, v);
-    this.allowVarType = allowVar;
     let type = this.type();
     let varAnnos = -1;
     if (this.is("@") && this.varargsAnnotationsAhead()) {
@@ -1442,18 +1408,23 @@ export class JParser {
   }
 
   /**
-   * A type, as javac's unannotatedType: a restricted name (`var`, `yield`,
-   * `record`, `sealed`, `permits`), looked through array types, is "not
-   * allowed here", except `var` where the caller set `allowVarType` (an
-   * explicit lambda parameter). Nested types never allow it.
+   * A type, as javac's unannotatedType. A restricted name as a type (`var`,
+   * `yield`, `permits`) javac reports ("not allowed here") and reads as a
+   * name, so nishfmt formats it. `record` and `sealed` stay errors, looked
+   * through array types: where an identifier follows `record`, javac reads
+   * a record declaration instead (`record r;` is "'(' expected"), and
+   * ModifierOrderer reads a `sealed` type as a modifier (`final sealed x;`
+   * would become `sealed final x;`).
    */
   type(): i32 {
-    const allowVar = this.allowVarType;
-    this.allowVarType = false;
     const ty = this.typeAnnotated();
     if (!this.err) {
-      const w = this.restrictedTypeName(ty);
-      if (w >= 0 && (!allowVar || !this.inp.is(w, "var"))) {
+      let e = ty;
+      while (jtGet(this.t.kind, e) === N_ARRAY_TYPE) {
+        e = jtGet(this.t.a, e);
+      }
+      const w = jtGet(this.t.name, e);
+      if (jtGet(this.t.kind, e) === N_IDENTIFIER && w >= 0 && (this.inp.is(w, "record") || this.inp.is(w, "sealed"))) {
         // Not this.fail(): a lookahead that parses a type here must still
         // succeed, as javac's does, and the file fails once the parse
         // keeps the type (Mark drops the flag with a lookahead).
@@ -1463,44 +1434,12 @@ export class JParser {
     return ty;
   }
 
-  /** javac's restrictedTypeNameStartingAtSource, at source 21: `var`, `yield`, `record`, `sealed`, `permits`. */
-  private isRestrictedTypeName(w: i32): boolean {
-    const inp = this.inp;
-    return inp.is(w, "var") || inp.is(w, "yield") || inp.is(w, "record") || inp.is(w, "sealed") || inp.is(w, "permits");
-  }
-
-  /** javac's restrictedTypeName: the restricted name (its tok) a type is, looked through array types, or -1. */
-  private restrictedTypeName(ty: i32): i32 {
-    let e = ty;
-    while (jtGet(this.t.kind, e) === N_ARRAY_TYPE) {
-      e = jtGet(this.t.a, e);
-    }
-    if (
-      jtGet(this.t.kind, e) === N_IDENTIFIER &&
-      jtGet(this.t.name, e) >= 0 &&
-      this.isRestrictedTypeName(jtGet(this.t.name, e))
-    ) {
-      return jtGet(this.t.name, e);
-    }
-    return -1;
-  }
-
-  /** javac's typeName(): a declared class or type parameter name, which a restricted name may not be. */
-  private typeName(): i32 {
-    const w = this.declIdent();
-    if (!this.err && this.isRestrictedTypeName(w)) {
-      this.rejected = true;
-    }
-    return w;
-  }
-
-  allowVarType: boolean = false;
-  // javac reported an error and parsed on: a restricted name as a type ("'var'
-  // is not allowed here"), a declared name or a constructor-shaped member's
-  // name, a `permits` clause without `sealed`, an unqualified `yield(...)`, a
-  // repeated modifier, a sealed or non-sealed local class, annotations before
-  // an expression that is not a method reference. The file fails once the parse keeps
-  // that tree; a lookahead that restores a Mark drops the flag with it.
+  // javac reported an error, and its tree or the passes after it would not
+  // be the ones of a file with the error fixed: `record` or `sealed` as a
+  // type, a keyword as a name, a repeated modifier, a statement or an
+  // expression javac's grammar refuses, annotations before an expression that
+  // is not a method reference. The file fails once the parse keeps that tree;
+  // a lookahead that restores a Mark drops the flag with it.
   rejected: boolean = false;
 
   /** A type with dims; annotations before it become an ANNOTATED_TYPE. */
@@ -1560,7 +1499,7 @@ export class JParser {
       return t.node(N_IDENTIFIER, start);
     }
     let e = t.node(N_IDENTIFIER, start);
-    jtSet(t.name, e, this.refIdent());
+    jtSet(t.name, e, this.ident());
     this.finish(e);
     if (this.is("<")) {
       e = this.typeArgsOn(e, start);
@@ -1579,7 +1518,7 @@ export class JParser {
         const annos = t.list(am);
         const s = t.node(N_MEMBER_SELECT, start);
         jtSet(t.a, s, e);
-        jtSet(t.name, s, this.refIdent());
+        jtSet(t.name, s, this.ident());
         this.finish(s);
         const at = t.node(N_ANNOTATED_TYPE, start);
         jtSet(t.a, at, annos);
@@ -1595,7 +1534,7 @@ export class JParser {
         this.next();
         const s = t.node(N_MEMBER_SELECT, start);
         jtSet(t.a, s, e);
-        jtSet(t.name, s, this.refIdent());
+        jtSet(t.name, s, this.ident());
         e = this.finish(s);
       } else {
         break;
@@ -1650,19 +1589,6 @@ export class JParser {
       }
     }
     return l;
-  }
-
-  /**
-   * javac's ident() where it names no variable (in a type or an expression):
-   * `_` is "as of release 21, the underscore keyword '_' is only allowed to
-   * declare unnamed patterns, local variables, exception parameters or lambda
-   * parameters".
-   */
-  private refIdent(): i32 {
-    if (this.is("_")) {
-      this.rejected = true;
-    }
-    return this.ident();
   }
 
   /** `[]` dims (with annotations) after a type. */
@@ -1770,9 +1696,8 @@ export class JParser {
     }
     // javac's blockStatement: isNonSealedClassStart(true) or
     // isSealedClassStart(true) is "sealed or non-sealed local classes are not
-    // allowed", and the class is parsed on.
+    // allowed", and the class is parsed on (and formatted).
     if (this.isSealedOrNonSealedClassStart(true)) {
-      this.rejected = true;
       t.push(this.classDecl(this.modifiers()));
       return;
     }
@@ -1795,7 +1720,7 @@ export class JParser {
     } else {
       type = this.type();
     }
-    this.declarators(mods, start, type, false);
+    this.declarators(mods, start, type);
   }
 
   /** Whether a local variable declaration starts here (javac's speculative check). */
@@ -2695,11 +2620,6 @@ export class JParser {
             break;
           }
           const ty = jtGet(t.b, p);
-          // javac's lambdaExpressionOrStatement: a restricted type with array
-          // brackets, `var[] x` or `var x[]`, is "not allowed as an element type of an array".
-          if (ty >= 0 && jtGet(t.kind, ty) === N_ARRAY_TYPE && this.restrictedTypeName(ty) >= 0) {
-            this.rejected = true;
-          }
           if (ty >= 0 && jtGet(t.kind, ty) === N_IDENTIFIER && this.inp.is(jtGet(t.name, ty), "var")) {
             nVar = jparOff(nVar, 1);
           } else {
@@ -2932,7 +2852,7 @@ export class JParser {
       const nk = this.kindAt(1);
       if (nk === JK_NUMBER && this.isDecimalIntegral(this.tokAt(1))) {
         this.next();
-        const lit = this.literalAfter(true);
+        const lit = this.literal();
         jtSet(t.start, lit, start);
         return this.postfix(this.selectors(lit));
       }
@@ -3069,7 +2989,7 @@ export class JParser {
           }
           const s = t.node(N_MEMBER_SELECT, jtGet(t.start, e));
           jtSet(t.a, s, e);
-          jtSet(t.name, s, this.refIdent());
+          jtSet(t.name, s, this.ident());
           this.finish(s);
           const mi = t.node(N_METHOD_INVOCATION, jtGet(t.start, e));
           jtSet(t.a, mi, targs);
@@ -3091,7 +3011,7 @@ export class JParser {
         this.next();
         const s = t.node(N_MEMBER_SELECT, jtGet(t.start, e));
         jtSet(t.a, s, e);
-        jtSet(t.name, s, this.refIdent());
+        jtSet(t.name, s, this.ident());
         this.finish(s);
         const nm = jtGet(t.name, s);
         const inp = this.inp;
@@ -3172,7 +3092,7 @@ export class JParser {
       jtSet(t.flags, n, FL_NEW_REF);
       this.next();
     } else {
-      jtSet(t.name, n, this.refIdent());
+      jtSet(t.name, n, this.ident());
     }
     return this.finish(n);
   }
@@ -3193,17 +3113,12 @@ export class JParser {
     return t.list(m);
   }
 
-  private literal(): i32 {
-    return this.literalAfter(false);
-  }
-
   /**
-   * A literal; `neg` after a unary minus, which javac's term3 folds into a
-   * decimal integer literal. JavacParser.literal reports an integer out of
-   * range and a floating-point literal that rounds to infinity, or to zero
-   * when it is not zero.
+   * A literal. (JavacParser.literal reports an integer out of range and a
+   * floating-point literal that rounds to infinity, or to zero when it is
+   * not: a value that decides no layout, so nishfmt formats those files.)
    */
-  private literalAfter(neg: boolean): i32 {
+  private literal(): i32 {
     const t = this.t;
     const tok = this.tokAt(0);
     const inp = this.inp;
@@ -3219,17 +3134,7 @@ export class JParser {
     } else if (k === JK_CHAR) {
       jtSet(t.op, n, LIT_CHAR);
     } else if (k === JK_NUMBER) {
-      const lk = numberKind(inp, tok);
-      jtSet(t.op, n, lk);
-      const a = jparTokPos(inp, tok);
-      const e = jparTokEnd(inp, tok);
-      if (lk === LIT_INT || lk === LIT_LONG) {
-        if (!jxIntegerOk(inp.src, a, e, neg)) {
-          this.rejected = true;
-        }
-      } else if (jxFloatOk(inp.src, a, e) !== 1) {
-        this.rejected = true;
-      }
+      jtSet(t.op, n, numberKind(inp, tok));
     } else if (inp.is(tok, "true") || inp.is(tok, "false")) {
       jtSet(t.op, n, LIT_BOOLEAN);
     } else {
@@ -3319,10 +3224,6 @@ export class JParser {
       return ty;
     }
     if (k === JK_IDENT) {
-      // term3's UNDERSCORE case: javac's ident() rejects `_` here, whatever follows.
-      if (this.is("_")) {
-        this.rejected = true;
-      }
       // term3's SUPER case, superSuffix: `(`, `::` or `.` follows ("'.' expected").
       if (this.is("super") && !this.isAt(1, "(") && !this.isAt(1, ".") && !this.op2At(1, ":", ":")) {
         this.rejected = true;
@@ -3354,11 +3255,8 @@ export class JParser {
       jtSet(t.name, id, this.ident());
       this.finish(id);
       if (this.is("(")) {
-        // javac's isInvalidUnqualifiedMethodIdentifier: "invalid use of a
-        // restricted identifier 'yield'"; `this.yield(1)` and `A.yield(1)` are calls.
-        if (this.inp.is(jtGet(t.name, id), "yield")) {
-          this.rejected = true;
-        }
+        // An unqualified `yield(1)` javac reports ("invalid use of a
+        // restricted identifier 'yield'") and reads as a call.
         const mi = t.node(N_METHOD_INVOCATION, start);
         jtSet(t.a, mi, t.empty());
         jtSet(t.b, mi, id);
@@ -3528,7 +3426,7 @@ export class JParser {
         this.next();
         const s = t.node(N_MEMBER_SELECT, jtGet(t.start, id));
         jtSet(t.a, s, e);
-        jtSet(t.name, s, this.refIdent());
+        jtSet(t.name, s, this.ident());
         e = this.finish(s);
       }
       const ty = this.bracketsOpt(e);
@@ -3543,7 +3441,7 @@ export class JParser {
         this.next();
         const s = t.node(N_MEMBER_SELECT, jtGet(t.start, id));
         jtSet(t.a, s, e);
-        jtSet(t.name, s, this.refIdent());
+        jtSet(t.name, s, this.ident());
         e = this.finish(s);
       }
       const pt = t.node(N_PARAMETERIZED_TYPE, jtGet(t.start, id));
