@@ -95,7 +95,7 @@ of 10343 ([below](#c-one-run-and-the-settled-output)).
 | Dart, `dart5` (a package at 3.8) | 8571 | 8571 |
 | Dart, `dart6` (every version) | 7849 | 7849 |
 | Swift | 6707 | 6707 |
-| Rust | 8321 | 8321 |
+| Rust | 8321 | 8320 |
 | Rust, `rust2` (other configs first) | 8321 | 8321 |
 | Ruby | 1999 | 1999 |
 

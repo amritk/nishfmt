@@ -538,6 +538,7 @@
       "src/rust/patterns.ts",
       "src/rust/reorder.ts",
       "src/rust/run.ts",
+      "src/rust/samecode.ts",
       "src/rust/shape.ts",
       "src/rust/sort.ts",
       "src/rust/str.ts",

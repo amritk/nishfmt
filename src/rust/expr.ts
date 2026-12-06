@@ -13,6 +13,7 @@ import {
   CL_ASYNC,
   CL_GEN,
   CL_MOVE,
+  CL_USE,
   FOR_AWAIT,
   MATCH_POSTFIX,
   MUT,
@@ -146,7 +147,14 @@ import {
   rsRewriteSegmentParam,
   rsRewriteTy,
 } from "./types";
-import { rsExprHasAttrs, rsFirstLineEndsWith, rsIdentStr, rsLastLineExtendable, rsLoWithAttrs } from "./utils";
+import {
+  rsExprHasAttrs,
+  rsExprInnerBlock,
+  rsFirstLineEndsWith,
+  rsIdentStr,
+  rsLastLineExtendable,
+  rsLoWithAttrs,
+} from "./utils";
 import { RsVisitor } from "./visitor";
 import {
   rsNA,
@@ -386,10 +394,11 @@ export const rsFormatExpr = (ctx: RsCtx, e: i32, exprType: i32, shape0: RsShape)
     // ExprKind::Move: rewrite_call("move", [expr]) over the span after `move`.
     rw = rsRewriteCall(ctx, "move", [rsNA(ast, e)], add32(rsNLo(ast, e), 4), rsNHi(ast, e), sh);
   } else if (k === N_EX_ASYNC) {
-    // `{kind} {mover}`: a `use` capture clause is not printed.
+    // `{kind} {mover}`. rustfmt 1.10 writes no `use` capture clause, which
+    // drops it; nishfmt writes it where `move` would go.
     const f = rsNFl(ast, e);
     const kind = (f & CL_GEN) === 0 ? "async" : (f & CL_ASYNC) !== 0 ? "async gen" : "gen";
-    const mover = (f & CL_MOVE) !== 0 ? "move " : "";
+    const mover = (f & CL_MOVE) !== 0 ? "move " : (f & CL_USE) !== 0 ? "use " : "";
     rw = rewritePrefixedBlockExpr(ctx, e, kind + " " + mover, 6, sh);
   } else if (k === N_EX_UNDERSCORE) {
     rw = "_";
@@ -967,6 +976,20 @@ const newIf = (ast: RsAst, e: i32, allowSingleLine: boolean, nestedIf: boolean):
   return cf;
 };
 
+/** Whether loop expression `e` or its block has inner attributes. */
+const rsExprBlockHasInnerAttr = (ast: RsAst, e: i32): boolean => {
+  const blk = rsExprInnerBlock(ast, e);
+  const owners = blk >= 0 ? [e, blk] : [e];
+  for (const n of owners) {
+    for (let i = 0; i < rsNAtn(ast, n); i++) {
+      if ((rsNFl(ast, ast.attr(n, i)) & AT_INNER) !== 0) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
 const toControlFlow = (ctx: RsCtx, e: i32, exprType: i32): ControlFlow | null => {
   const ast = ctx.ast;
   const k = rsNKind(ast, e);
@@ -977,8 +1000,9 @@ const toControlFlow = (ctx: RsCtx, e: i32, exprType: i32): ControlFlow | null =>
   cf.lo = rsNLo(ast, e);
   cf.hi = rsNHi(ast, e);
   // rustfmt 1.10 rewrites a loop body without its inner attributes, which
-  // trim_spaces_after_opening_brace then skips over: they are dropped.
-  cf.withInner = false;
+  // trim_spaces_after_opening_brace then skips over, dropping them; nishfmt
+  // writes them as a fn body's are.
+  cf.withInner = rsExprBlockHasInnerAttr(ast, e);
   cf.isLoop = true;
   if (k === N_EX_FOR) {
     cf.cond = rsNB(ast, e);
@@ -1285,8 +1309,9 @@ export const rsRewriteParen = (ctx: RsCtx, sub0: i32, shape: RsShape, lo0: i32, 
     if (pre === null || post === null) {
       return null;
     }
-    // rustfmt 1.10 removes the nested parentheses even when they carry attributes, dropping those.
-    if (rsNKind(ast, sub) === N_EX_PAREN && pre.length === 0 && post.length === 0) {
+    // rustfmt 1.10 removes the nested parentheses even when they carry
+    // attributes, dropping those; nishfmt keeps such parentheses.
+    if (rsNKind(ast, sub) === N_EX_PAREN && pre.length === 0 && post.length === 0 && rsNAtn(ast, sub) === 0) {
       lo = rsNLo(ast, sub);
       hi = rsNHi(ast, sub);
       sub = rsNA(ast, sub);

@@ -9,6 +9,7 @@ import {
   AT_INNER,
   FD_MUT_IN,
   FD_UNSAFE,
+  FN_CONTRACT,
   FN_EXTERN,
   IT_AUTO,
   IT_CONST,
@@ -48,6 +49,7 @@ import {
 } from "./ast";
 import { rsAttrsContainSkip, rsRewriteNodeAttrs, rsRewriteAttrs } from "./attr";
 import {
+  rsRewriteLostComment,
   rsCombineStrsWithMissingComments,
   rsContainsComment,
   rsFindUncommented,
@@ -127,6 +129,8 @@ import {
   rsLastLineContainsSingleLineComment,
   rsLoWithAttrs,
   rsPathSegmentsStr,
+  rsRestrictionPathStr,
+  rsStrCut,
 } from "./utils";
 import { RsVisitor } from "./visitor";
 import { rsNA, rsNAtn, rsNB, rsNC, rsND, rsNE, rsNFl, rsNHi, rsNKind, rsNLn, rsNLo, rsNX, rsTokAt } from "./nodes";
@@ -315,29 +319,21 @@ export const rsFormatForeignMod = (v: RsVisitor, item: i32): void => {
 };
 
 /**
- * A foreign item's `attrs` as rustc has them: the outer attributes, then, for
- * a fn with a body (which rustc parses and rejects later), the body's inner
- * attributes.
+ * A foreign item's outer attributes. rustc's `attrs` for a fn with a body
+ * (which rustc parses and rejects later) hold the body's inner attributes
+ * too, which rustfmt 1.10 prints before the fn (and, with no outer
+ * attribute, the fn's header twice); nishfmt leaves them in the body, where
+ * the fn's visitor writes them.
  */
 const foreignItemAttrs = (ast: RsAst, item: i32): i32[] => {
   const attrs: i32[] = [];
   for (let i = 0; i < rsNAtn(ast, item); i++) {
     attrs.push(ast.attr(item, i));
   }
-  const body = rsNKind(ast, item) === N_FN ? rsNC(ast, item) : -1;
-  if (body >= 0) {
-    for (let i = 0; i < rsNAtn(ast, body); i++) {
-      attrs.push(ast.attr(body, i));
-    }
-  }
   return attrs;
 };
 
-/**
- * visit_foreign_item: the rewrite is pushed from the first attribute's lo.
- * When that is a body's inner attribute, the missing span before it is the
- * fn's own header, which format_missing_with_indent writes out first.
- */
+/** visit_foreign_item: the rewrite is pushed from the first attribute's lo. */
 const formatForeignItem = (v: RsVisitor, item: i32): void => {
   const ast = v.ast;
   const rw = rsRewriteForeignItem(v.ctx(), item, v.shape());
@@ -373,6 +369,10 @@ const rsRewriteForeignItem = (ctx: RsCtx, item: i32, shape: RsShape): string | n
       const fb = rewriteFnBase(ctx, shape.bi, shape.al, item, lo, sub32(hi, 1), FBS_NONE);
       itemStr = fb === null ? null : fb.result + ";";
     }
+  } else if (k === N_STATIC && rsNC(ast, item) >= 0) {
+    // rustfmt 1.10's ForeignItemKind::Static rewrite drops a value (which
+    // rustc rejects later); nishfmt writes it as an item static's.
+    itemStr = rewriteStatic(ctx, item, shape.bi, shape.al);
   } else if (k === N_STATIC) {
     const vis = rsFormatVisibility(ctx, rsNE(ast, item));
     const f = rsNFl(ast, item);
@@ -428,7 +428,11 @@ const visitFn = (v: RsVisitor, item: i32): void => {
   const ast = v.ast;
   const block = rsNC(ast, item);
   const lo = rsNLo(ast, item);
-  const rw = rewriteFnBeforeBlock(v, item, lo, rsNLo(ast, block));
+  const rw0 = rewriteFnBeforeBlock(v, item, lo, rsNLo(ast, block));
+  // A header that lost a comment is kept as written (see pushRewrite).
+  const header = v.snippet(lo, rsNLo(ast, block));
+  const rw =
+    rw0 !== null && rsRewriteLostComment(header, rw0.result) ? new FnBeforeBlock(rsTrim(header), FBS_SAME_LINE) : rw0;
   if (rw !== null) {
     v.formatMissingWithIndent(lo);
     const sl = singleLineFn(v, rw.result, block);
@@ -563,6 +567,11 @@ const rewriteFnBase = (ctx: RsCtx, bi: i32, al: i32, item: i32, lo: i32, hi: i32
   const g = rsNA(ast, item);
   const w = rsNA(ast, g);
   const decl = rsNB(ast, item);
+  // A contract is kept as the text after a return type, or before a body,
+  // but rustfmt drops it before a where clause and after a fn without a
+  // return type or a body; nishfmt writes it there too (below).
+  const noRetNoBody = rsNA(ast, decl) < 0 && rsNC(ast, item) < 0;
+  const keepContract = (rsNFl(ast, item) & FN_CONTRACT) !== 0 && (noRetNoBody || rsNLn(ast, w) > 0);
   let result = rsFnHeaderStr(ctx, rsNE(ast, item), rsNFl(ast, item), rsNX(ast, item)) + "fn ";
   const overhead = fbs === FBS_SAME_LINE ? 4 : 2;
   const usedWidth = rsLastLineUsedWidth(result, add32(bi, al), cfg.tabSpaces);
@@ -725,7 +734,18 @@ const rewriteFnBase = (ctx: RsCtx, bi: i32, al: i32, item: i32, lo: i32, hi: i32
       }
     }
   }
-  const posBeforeWhere = rsNA(ast, decl) >= 0 ? rsNHi(ast, rsNA(ast, decl)) : paramsEnd;
+  let posBeforeWhere = rsNA(ast, decl) >= 0 ? rsNHi(ast, rsNA(ast, decl)) : paramsEnd;
+  if (keepContract) {
+    // The contract's text, as written, after the signature, as rustfmt
+    // keeps it after a return type.
+    const cLo = retSpanHi(ast, decl);
+    const cHi = rsNLn(ast, w) > 0 ? rsNLo(ast, w) : hi;
+    const t = rsTrim(ctx.snippet(cLo, cHi));
+    if (t.length !== 0) {
+      result = result + " " + t;
+    }
+    posBeforeWhere = cHi;
+  }
   const isParamsMultiLined = rsHasByte(paramStr, 10);
   const space = putParamsInBlock && retStr.length === 0 ? WCS_SPACE : WCS_NEWLINE;
   const option = new WhereClauseOption(fbs === FBS_NONE, space);
@@ -737,7 +757,7 @@ const rewriteFnBase = (ctx: RsCtx, bi: i32, al: i32, item: i32, lo: i32, hi: i32
   if (whereStr === null) {
     return null;
   }
-  if (whereStr.length === 0 && rsNA(ast, decl) < 0) {
+  if (whereStr.length === 0 && rsNA(ast, decl) < 0 && !keepContract) {
     // FnRetTy::Default(span): an empty span just after the `)`.
     const mc = rsRecoverMissingCommentInSpan(
       ctx.snippet(paramsEnd, hi),
@@ -935,6 +955,14 @@ export const rsRewriteParam = (ctx: RsCtx, p: i32, shape: RsShape): string | nul
   }
   return rsCombineStrsWithMissingComments(ctx, paramAttrs, tyStr, spLo, spHi, shape, !multiAttrLines && !hasDocs);
 };
+
+/**
+ * Whether unnamed param `p` of a fn pointer type, whose list item has
+ * pre-comment `pre`, would have its attributes written twice: the item
+ * starts at the param's type, so its pre-comment holds the attributes too.
+ */
+export const rsParamAttrsTwice = (ast: RsAst, p: i32, pre: string | null): boolean =>
+  pre !== null && !isNamedParam(ast, p) && rsNAtn(ast, p) > 0;
 
 /** The Spanned span of a param: [lo, hi). */
 export const rsParamSpannedLo = (ast: RsAst, p: i32): i32 =>
@@ -1434,7 +1462,7 @@ const structFieldPrefix = (ctx: RsCtx, f: i32): string => {
   let mutRestriction = "";
   if (rsNB(ast, f) >= 0) {
     const inStr = (rsNFl(ast, f) & FD_MUT_IN) !== 0 ? "in " : "";
-    mutRestriction = `mut(${inStr}${rsPathSegmentsStr(ctx, rsNB(ast, f))}) `;
+    mutRestriction = `mut(${inStr}${rsRestrictionPathStr(ctx, rsNB(ast, f))}) `;
   }
   const safety = (rsNFl(ast, f) & FD_UNSAFE) !== 0 ? "unsafe " : "";
   if (rsND(ast, f) >= 0) {
@@ -1451,6 +1479,12 @@ export const rsRewriteStructField = (ctx: RsCtx, f: i32, shape: RsShape, lhsMaxW
   }
   if (rsAttrsContainSkip(ctx, f)) {
     return ctx.snippet(fieldSpanLo(ast, f), fieldSpanHi(ast, f));
+  }
+  // rewrite_struct_field writes the visibility, the name and the `:` from
+  // the AST, and drops a comment among them (rustfmt#6551): the field fails,
+  // and so the struct is kept as written.
+  if (rsContainsComment(ctx.snippet(rsNLo(ast, f), rsNLo(ast, rsNA(ast, f))))) {
+    return null;
   }
   const prefix = structFieldPrefix(ctx, f);
   const attrsStr = rsRewriteNodeAttrs(ctx, f, shape);
@@ -1844,9 +1878,12 @@ export const rsRewriteTypeAlias = (ctx: RsCtx, item: i32, bi: i32, al: i32, kind
   const lo = rsNLo(ast, item);
   const hi = rsNHi(ast, item);
   const rhsHi = ty >= 0 ? rsNHi(ast, ty) : rsNHi(ast, w);
-  // An opaque type in an impl loses its visibility (DEFAULT_VISIBILITY).
-  const dropVis = kind === IVK_IMPL && ty >= 0 && rsNKind(ast, ty) === N_TY_IMPL;
-  let result = `${dropVis ? "" : rsFormatVisibility(ctx, rsNE(ast, item))}type `;
+  // rustfmt 1.10 gives an opaque type in an impl no visibility
+  // (DEFAULT_VISIBILITY), writes `default` only in an impl, before the
+  // visibility, and never `final`; nishfmt writes all three, in rustc's
+  // order, added after the rest is laid out as rustfmt adds `default`.
+  const visStr = rsFormatVisibility(ctx, rsNE(ast, item));
+  let result = `${visStr}type `;
   const identStr = rsIdentStr(ctx, rsND(ast, item));
   if (rsNLn(ast, g) === 0) {
     result = result + identStr;
@@ -1938,8 +1975,10 @@ export const rsRewriteTypeAlias = (ctx: RsCtx, item: i32, bi: i32, al: i32, kind
   if (kind < 0) {
     return null;
   }
-  if (kind === IVK_IMPL && (rsNFl(ast, item) & IT_DEFAULT) !== 0) {
-    return `default ${result};`;
+  const fl = rsNFl(ast, item);
+  const defaultness = (fl & IT_DEFAULT) !== 0 ? "default " : (fl & IT_FINAL) !== 0 ? "final " : "";
+  if (defaultness.length !== 0 && result.startsWith(visStr)) {
+    return `${visStr}${defaultness}${rsStrCut(result, toI32(visStr.length), toI32(result.length))};`;
   }
   return result + ";";
 };
@@ -2093,6 +2132,11 @@ const formatImplRefAndType = (ctx: RsCtx, item: i32, bi: i32, al: i32): string |
       result = result + "unsafe ";
     }
   } else {
+    // An inherent impl's `final` is not in rustc's tree, so rustfmt 1.10
+    // drops it; nishfmt writes it, as for a trait impl.
+    if ((f & IT_FINAL) !== 0) {
+      result = result + "final ";
+    }
     if ((f & IT_CONST) !== 0) {
       result = result + "const ";
     }
@@ -2170,7 +2214,9 @@ export const rsFormatTrait = (ctx: RsCtx, item: i32, bi: i32, al: i32): string |
   // format_impl_restriction: `in ` unless the restriction was the shorthand.
   const restriction = rsNC(ast, item);
   const implRestriction =
-    restriction >= 0 ? `impl(${(f & IT_RESTRICT_IN) !== 0 ? "in " : ""}${rsPathSegmentsStr(ctx, restriction)}) ` : "";
+    restriction >= 0
+      ? `impl(${(f & IT_RESTRICT_IN) !== 0 ? "in " : ""}${rsRestrictionPathStr(ctx, restriction)}) `
+      : "";
   let result = `${rsFormatVisibility(ctx, rsNE(ast, item))}${implRestriction}${(f & IT_CONST) !== 0 ? "const " : ""}${(f & IT_UNSAFE) !== 0 ? "unsafe " : ""}${(f & IT_AUTO) !== 0 ? "auto " : ""}trait `;
   const bodyLo = ctx.spanAfter(lo, hi, "{");
   const shape = rsShapeIndented(bi, al, cfg).offsetLeft(toI32(result.length));
@@ -2182,6 +2228,12 @@ export const rsFormatTrait = (ctx: RsCtx, item: i32, bi: i32, al: i32): string |
     return null;
   }
   result = result + gs;
+  // format_trait recovers a comment from the first `/` in the item, which
+  // before the name takes the code after it too (`pub /* c */ trait T`
+  // writes `trait T` twice, rustfmt#6160): the trait is kept as written.
+  if (rsContainsComment(ctx.snippet(lo, rsTokAt(ctx.f.t.hi, rsND(ast, item))))) {
+    return null;
+  }
   const hasBounds = bounds >= 0 && rsNLn(ast, bounds) > 0;
   if (hasBounds) {
     const identHi = ctx.spanAfter(lo, hi, rsIdentStr(ctx, rsND(ast, item)));

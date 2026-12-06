@@ -8,7 +8,7 @@
 // Rust Project Developers), for rustfmt 1.10.0 (MIT OR Apache-2.0, Copyright
 // The Rust Project Developers).
 
-import { growI32, newI32s, newU8s, sub32 } from "../core/arr";
+import { add32, growI32, newI32s, newU8s, sub32 } from "../core/arr";
 import { fault } from "../core/fault";
 import { RS_UIDENT_NRUNS, RS_UIDENT_RUNS } from "./uident_table";
 
@@ -331,7 +331,7 @@ const eatInvalidIdent = (src: u8[], n: i32, i0: i32): i32 => {
 export const rsIsIdStartAt = (src: u8[], n: i32, i: i32): boolean => rsIdCharLen(src, n, i, true) > 0;
 
 /** The byte length of a non-ASCII Pattern_White_Space char at `src[i]` (U+0085, U+200E, U+200F, U+2028, U+2029), else 0. */
-const rsUnicodeWsLen = (src: u8[], n: i32, i: i32): i32 => {
+export const rsUnicodeWsLen = (src: u8[], n: i32, i: i32): i32 => {
   // The caller has `i < n`, and the source is `src[0, n)`.
   if (i < 0 || i >= n || n > src.length) {
     fault();
@@ -341,10 +341,14 @@ const rsUnicodeWsLen = (src: u8[], n: i32, i: i32): i32 => {
   if (c === 0xc2 && i + 1 < n && toI32(src[i + 1]) === 0x85) {
     return 2;
   }
-  if (c === 0xe2 && i + 2 < n && toI32(src[i + 1]) === 0x80) {
-    const e = toI32(src[i + 2]);
-    if (e === 0x8e || e === 0x8f || e === 0xa8 || e === 0xa9) {
-      return 3;
+  if (c === 0xe2 && i < sub32(n, 2)) {
+    const j = add32(i, 1);
+    const k = add32(i, 2);
+    if (j >= 0 && j < src.length && k >= 0 && k < src.length && toI32(src[j]) === 0x80) {
+      const e = toI32(src[k]);
+      if (e === 0x8e || e === 0x8f || e === 0xa8 || e === 0xa9) {
+        return 3;
+      }
     }
   }
   return 0;
@@ -553,6 +557,8 @@ export class RsTokens {
   failed: boolean = false;
   // The end of a shebang line (0 when there is none).
   shebang: i32 = 0;
+  // The end of a frontmatter's closing fence line (0 when there is none).
+  front: i32 = 0;
   // The edition the source is lexed and parsed at.
   edition: i32;
 
@@ -944,9 +950,13 @@ export const rsLex = (t: RsTokens): void => {
       t.shebang = i;
     }
   }
+  const beforeFront = i;
   i = skipFrontmatter(t, src, n, i);
   if (t.failed) {
     return;
+  }
+  if (i > beforeFront) {
+    t.front = i;
   }
   let stack = new Array<i32>(64);
   let sp = 0;
@@ -1555,9 +1565,9 @@ export const skipBlockComment = (src: u8[], n: i32, i0: i32): i32 => {
     fault();
     return -1;
   }
-  let i = i0 + 2;
+  let i = add32(i0, 2);
   let depth = 1;
-  while (i < n) {
+  while (i >= 0 && i < n) {
     const c = toI32(src[i]);
     const d = i + 1 < n ? toI32(src[i + 1]) : 0;
     if (c === 47 && d === 42) {
@@ -1567,9 +1577,9 @@ export const skipBlockComment = (src: u8[], n: i32, i0: i32): i32 => {
         return -1;
       }
       depth++;
-      i += 2;
+      i = add32(i, 2);
     } else if (c === 42 && d === 47) {
-      i += 2;
+      i = add32(i, 2);
       if (depth <= 1) {
         return i;
       }

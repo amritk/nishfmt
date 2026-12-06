@@ -30,6 +30,9 @@ export class RsFormatted {
   // which no FormatLines pass checks.
   echoed: boolean = false;
   skipped: RsRanges;
+  // The source's tokens, for the code check (run.ts): the parser reads them
+  // and changes none.
+  tokens: RsTokens | null = null;
   constructor() {
     this.skipped = new RsRanges();
   }
@@ -55,6 +58,7 @@ export const rsFormatSource = (
     r.why = "lexing failed";
     return r;
   }
+  r.tokens = t;
   const ast = new RsAst(t.nt);
   const p = new RsParser(t, ast);
   p.lenient = isFile;
@@ -78,6 +82,13 @@ export const rsFormatSource = (
   v.isMacroDef = isMacroDef;
   v.lastPos = 0;
   v.skipEmptyLines(n);
+  // A frontmatter (a Cargo manifest) is not Rust: rustfmt 1.10 formats it as
+  // missed spans, which reads `https://x` as code and a comment and writes
+  // `https: //x`. nishfmt writes it as it is.
+  if (isFile && t.front > v.lastPos) {
+    v.out.add(new RsCtx(f).snippet(v.lastPos, t.front));
+    v.lastPos = t.front;
+  }
   v.formatCrate(root);
   if (f.unsupported || f.broken) {
     r.unsupported = f.unsupported;

@@ -935,6 +935,30 @@ export const rsChangedCommentContent = (orig: string, nw: string): boolean => {
   return commentContent(orig) !== commentContent(nw);
 };
 
+/** How often `pat` occurs in `s`, not overlapping. */
+const rsCountOf = (s: string, pat: string): i32 => {
+  let c = 0;
+  let i = toI32(s.indexOf(pat));
+  while (i >= 0 && c < 2147483647) {
+    c++;
+    i = toI32(s.indexOf(pat, add32(i, 2)));
+  }
+  return c;
+};
+
+/**
+ * Whether a rewrite `nw` of `orig` may have lost a comment: their comment
+ * contents differ (changed_comment_content). Where `//` and `/*` occur as
+ * often in both, the rewrite is taken to keep them; a rewrite that loses one
+ * comment and writes another twice is left to the code check (samecode.ts).
+ */
+export const rsRewriteLostComment = (orig: string, nw: string): boolean => {
+  if (rsCountOf(orig, "//") === rsCountOf(nw, "//") && rsCountOf(orig, "/*") === rsCountOf(nw, "/*")) {
+    return false;
+  }
+  return rsChangedCommentContent(orig, nw);
+};
+
 /** filter_normal_code. */
 export const rsFilterNormalCode = (code: string): string => {
   // Without a comment or a '\r' every line is kept as it is.

@@ -1,0 +1,4 @@
+// The code check takes `pub(in crate)` for `pub(crate)` (format_visibility).
+pub(crate) fn f() {}
+pub(self) struct S;
+pub(super) const X: u8 = 1;

@@ -271,6 +271,9 @@ const normalizeTree = (t0: RsUseTree, se: i32): RsUseTree => {
     if (k > 0) {
       const second = tp[k - 1];
       if (second.k !== USK_SELF) {
+        // rustfmt 1.10 normalizes `a::self` to `a` (an error to rustc,
+        // E0429, either way); nishfmt keeps the `self`.
+        tp.push(last);
         return t;
       }
     }

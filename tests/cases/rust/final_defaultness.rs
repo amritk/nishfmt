@@ -1,6 +1,6 @@
 // parse_defaultness: `final` before any item. A fn, a const item and a
-// trait impl keep it (format_defaultness); a type alias's is dropped by
-// rewrite_type_alias and an inherent impl's by rustc.
+// trait impl keep it (format_defaultness); rustfmt drops a type alias's
+// (rewrite_type_alias) and an inherent impl's, which nishfmt keeps.
 trait Uwu {
     final  type Ovo;
     final  const QwQ: ();

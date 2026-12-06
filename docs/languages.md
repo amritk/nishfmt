@@ -77,8 +77,10 @@ expressions, chains, patterns, types, comments, imports and macros, with
 edition 2024, style edition 2024 (version-sorted imports and the other
 style-guide changes) and `max_width = 120`, and measures width as rustfmt
 does, with unicode-width 0.1.14. The corpus is cargo, tokio, serde, ripgrep,
-clap, hyper, alacritty, diesel, bevy, regex, fd, bat and nushell: 8321 of its
-8349 files match, and the 28 rustfmt rejects (unstable syntax, mostly) are
+clap, hyper, alacritty, diesel, bevy, regex, fd, bat and nushell: 8320 of its
+8349 files match (the other keeps a frontmatter's `https://`, which rustfmt
+writes as `https: //`: nishfmt keeps the code rustfmt would change, see
+`tools/rust/NOTES.md`), and the 28 rustfmt rejects (unstable syntax, mostly) are
 left out of the comparison; nishfmt leaves all but one untouched, and
 formats that one (`mod gen;`, an error rustc goes on from) as rustfmt
 formats it under another name. `rust2`, the same

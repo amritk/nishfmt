@@ -23,6 +23,8 @@ const rsDevOne = (path: string, print: boolean): i32 => {
   e.debug = getenv("FFDEBUG") !== null;
   e.dump = getenv("FFDUMP") !== null;
   e.parseOnly = getenv("FFPARSE") !== null;
+  // FFNONET: print the output even where it would not keep the code.
+  e.checkCode = getenv("FFNONET") === null;
   const edition = getenv("FFEDITION");
   if (edition !== null) {
     e.edition = parseInt(edition);

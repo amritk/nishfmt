@@ -31,7 +31,7 @@ pinned to one core:
 | Dart, tall style | `dart format` 3.14.1 | 100% of 10,313 | 58.9 s / 62.8 s | **2.50 s / 9.10 s** |
 | Dart, short style (below 3.7) | `dart format` 3.14.1 | 100% of 8,218 | 23.0 s / 23.6 s | **1.41 s / 4.91 s** |
 | Swift | SwiftFormat 0.64.7, default rules | 100% of 6,707 | 208.6 s / 713.1 s | **7.78 s / 31.2 s** |
-| Rust | rustfmt 1.10.0, edition 2024, `style_edition = "2024"`, `max_width = 120` | 100% of 8,321 | 21.1 s / 50.3 s | **2.09 s / 7.86 s** |
+| Rust | rustfmt 1.10.0, edition 2024, `style_edition = "2024"`, `max_width = 120` | 99.99% of 8,321 | 21.1 s / 50.3 s | **2.09 s / 7.86 s** |
 | Ruby | `rubocop -a` 1.92.3, default config, `TargetRubyVersion: 3.3` | 100% of 1,999 | 243.7 s / 254.7 s | **2.96 s / 10.8 s** |
 
 - **Identical** is the share of the corpus files the reference tool accepts

@@ -60,7 +60,9 @@ import {
 } from "./attr";
 import {
   CK_COMMENT,
+  rsCombineStrsWithMissingComments,
   CK_NORMAL,
+  rsRewriteLostComment,
   rsCommentCodeSlices,
   rsContainsComment,
   rsIsLastCommentBlock,
@@ -464,6 +466,13 @@ export class RsVisitor {
 
   pushRewrite(lo: i32, hi: i32, rw: string | null): void {
     this.formatMissingWithIndent(lo);
+    // rustfmt 1.10 pushes a rewrite that lost a comment (`pub /* c */ fn`,
+    // `a /* c */: u8`); nishfmt keeps the node as written, as it does a
+    // rewrite that fails, and as recover_comment_removed keeps a statement.
+    if (rw !== null && rsRewriteLostComment(this.snippet(lo, hi), rw)) {
+      this.pushRewriteInner(lo, hi, null);
+      return;
+    }
     this.pushRewriteInner(lo, hi, rw);
   }
 
@@ -607,14 +616,21 @@ export class RsVisitor {
       this.pushRewrite(lo, hi, null);
     } else if (k === N_CONST_BLOCK_ITEM) {
       // ItemKind::ConstBlock: `const ` and the block, shaped at the block
-      // indent; pushed over the item's whole span, so a visibility is lost.
+      // indent; pushed over the item's whole span, so rustfmt 1.10 loses a
+      // visibility. nishfmt writes it, with a comment after it, as an
+      // item's visibility.
       const c = this.ctx();
       const block = rsNA(ast, item);
-      const rw = rsRewriteBlockNode(c, block, rsShapeLegacy(c.budget(this.bi), this.bi, 0));
       const constLo = atI32(this.f.t.lo, rsNX(ast, item));
+      const rw = rsRewriteBlockNode(c, block, rsShapeLegacy(c.budget(this.bi), this.bi, 0));
       let r: string | null = null;
       if (rw !== null) {
         r = rsRecoverCommentRemoved(c, "const " + rw, constLo, rsNHi(ast, block));
+      }
+      const vis = rsNE(ast, item);
+      if (r !== null && vis >= 0) {
+        const visStr = rsTrimEnd(rsFormatVisibility(c, vis));
+        r = rsCombineStrsWithMissingComments(c, visStr, r, rsNHi(ast, vis), constLo, this.shape(), true);
       }
       this.took(c);
       this.pushRewrite(lo, hi, r);
@@ -972,15 +988,15 @@ export class RsVisitor {
   formatMod(item: i32): void {
     const ast = this.ast;
     const ctx = this.ctx();
-    this.pushStr(rsFormatVisibility(ctx, rsNE(ast, item)));
-    if ((rsNFl(ast, item) & IT_UNSAFE) !== 0) {
-      this.pushStr("unsafe ");
-    }
-    this.pushStr("mod ");
-    this.pushStr(rsIdentStr(ctx, rsND(ast, item)));
-    if ((rsNFl(ast, item) & IT_LOADED) !== 0) {
+    const loaded = (rsNFl(ast, item) & IT_LOADED) !== 0;
+    const modLo = loaded ? ctx.spanAfter(rsNLo(ast, item), rsNHi(ast, item), "{") : rsNHi(ast, item);
+    const header = `${rsFormatVisibility(ctx, rsNE(ast, item))}${(rsNFl(ast, item) & IT_UNSAFE) !== 0 ? "unsafe " : ""}mod ${rsIdentStr(ctx, rsND(ast, item))}`;
+    // rustfmt 1.10 writes the header from the AST and drops a comment in it;
+    // nishfmt keeps such a header as written.
+    const hsrc = rsTrimEnd(this.snippet(rsNLo(ast, item), sub32(modLo, 1)));
+    this.pushStr(rsRewriteLostComment(hsrc, header) ? hsrc : header);
+    if (loaded) {
       this.pushStr(" {");
-      const modLo = ctx.spanAfter(rsNLo(ast, item), rsNHi(ast, item), "{");
       const body = rsTrim(this.snippet(modLo, sub32(rsNHi(ast, item), 1)));
       if (body.length === 0) {
         this.pushStr("}");

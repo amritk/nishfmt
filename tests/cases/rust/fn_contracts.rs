@@ -1,6 +1,6 @@
 // parse_contract: rustfmt keeps no node, so the contract is the text between
-// the return type and the body (dropped with no return type or a where
-// clause, as rewrite_fn_base does).
+// the return type and the body. rewrite_fn_base drops it with no return type
+// and no body, or before a where clause; nishfmt writes it there too.
 fn  a(x: i32) contract_requires { x / 2 > 0 } { x }
 fn  b(x: i32) -> i32 contract_requires { x / 2 > 0 } contract_ensures |r| *r > 0 { x }
 fn  c<T>(x: T) -> T contract_requires { true } where T: Copy { x }
