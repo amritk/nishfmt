@@ -13,7 +13,7 @@ import { RbFileConfig, rbConfigFor, rbConfigOptIn } from "./config";
 import { ldhOptedInNames } from "./cops/lint_detect_help";
 import { LdhRegistry } from "./cops/lint_directive_help";
 import { rbEncodingHandled } from "./encoding";
-import { RbCommentPrint, rbCommentPrint, rbSameComments } from "./samecomments";
+import { RbCommentPrint, rbCommentPrint, rbCommentPrintAdd, rbSameCommentsWith } from "./samecomments";
 import { RbSource } from "./source";
 import { RbTeam } from "./team";
 
@@ -129,6 +129,8 @@ export class RubyEngine {
   // The comments of the file and of its output (samecomments.ts).
   keepIn: RbCommentPrint = new RbCommentPrint();
   keepOut: RbCommentPrint = new RbCommentPrint();
+  // The comments the corrections removed by design, with their code.
+  keepDrop: RbCommentPrint = new RbCommentPrint();
 
   constructor() {
     this.team = new RbTeam();
@@ -398,6 +400,7 @@ const rbInspectionLoop = (e: RubyEngine, path: string, pts0: i32[], first: boole
       res.last = rs;
       return res;
     }
+    rbCommentPrintAdd(rs, e.team.drop, e.keepDrop);
     causes.push(e.team.corrected.join(", "));
     lastCauses = rbPassCauses(e, script).join(", ");
     res.text = rw.process(pts);
@@ -485,6 +488,7 @@ export const formatRuby = (e: RubyEngine, path: string, src: u8[], n: i32, out: 
   e.errors = [];
   e.chmod = false;
   e.passes = 0;
+  e.keepDrop = new RbCommentPrint();
   if (n < 0 || n > src.length) {
     fault();
     return false;
@@ -570,8 +574,9 @@ export const formatRuby = (e: RubyEngine, path: string, src: u8[], n: i32, out: 
   if (!rbScriptParses(rbEncode(r.text), path)) {
     return false;
   }
-  // The output must parse and keep every comment. (A loop that stopped on
-  // a source it had seen, or at the last iteration, has not parsed it.)
+  // The output must parse and keep every comment but those of the code the
+  // corrections removed by design (e.keepDrop). (A loop that stopped on a
+  // source it had seen, or at the last iteration, has not parsed it.)
   const done = r.last;
   const outSrc = done !== null ? done : new RbSource(rbEncode(r.text), path);
   if (!outSrc.valid) {
@@ -579,7 +584,7 @@ export const formatRuby = (e: RubyEngine, path: string, src: u8[], n: i32, out: 
     return false;
   }
   rbCommentPrint(outSrc, e.keepOut);
-  if (!rbSameComments(e.keepIn, e.keepOut)) {
+  if (!rbSameCommentsWith(e.keepIn, e.keepOut, e.keepDrop)) {
     // A correction lost a comment's words: a nishfmt bug (where RuboCop's
     // own correction drops them, its port keeps them).
     fault();

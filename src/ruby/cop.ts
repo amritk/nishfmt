@@ -16,6 +16,9 @@ export class RbCop {
   offS: i32[];
   offE: i32[];
   src: RbSource | null = null;
+  // The comments (indices into src.commS) of the code that the corrections
+  // merged so far remove by design (commitDropping), for samecomments.ts.
+  drop: i32[];
 
   constructor(name: string) {
     this.name = name;
@@ -23,6 +26,7 @@ export class RbCop {
     this.seen = new Set<i64>();
     this.offS = [];
     this.offE = [];
+    this.drop = [];
   }
 
   /** begin_investigation. */
@@ -32,6 +36,7 @@ export class RbCop {
     this.seen = new Set<i64>();
     this.offS = [];
     this.offE = [];
+    this.drop = [];
   }
 
   /**
@@ -72,5 +77,36 @@ export class RbCop {
   /** apply_correction: the offense's corrector merged into the cop's (all or nothing). */
   commit(c: RbRewriter): void {
     this.rw.merge(c);
+  }
+
+  /**
+   * commit, for a correction that removes the code in [s, e) by design, with
+   * its comments, but the ranges of `keeps` (pairs of offsets): the comments
+   * that start there, once the correction merges, go to `drop`.
+   */
+  commitDropping(c: RbRewriter, s: i32, e: i32, keeps: i32[]): void {
+    if (!this.rw.merge(c)) {
+      return;
+    }
+    const src = this.src;
+    if (src === null) {
+      return;
+    }
+    const commS = src.commS;
+    for (let i = 0; i < commS.length; i++) {
+      const cs = commS[i];
+      if (cs < s || cs >= e) {
+        continue;
+      }
+      let kept = false;
+      for (let j = 1; j < keeps.length && j < 2147483640; j += 2) {
+        if (cs >= keeps[j - 1] && cs < keeps[j]) {
+          kept = true;
+        }
+      }
+      if (!kept) {
+        this.drop.push(i);
+      }
+    }
   }
 }

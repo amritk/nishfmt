@@ -5,12 +5,12 @@
 
 import { F_BEGIN, NT_ARRAY, NT_BEGIN, NT_DSTR, NT_DSYM, NT_NIL, NT_REGEXP, NT_STR, NT_XSTR, V_NIL } from "../ast";
 import { RbCop } from "../cop";
-import { rbKeepComments, rbNoRanges } from "../help";
+import { rbNoRanges } from "../help";
 import { RbSource } from "../source";
 import { ssxBasicLiteral, ssxFS, ssxIs } from "./style_syntax_help";
 
 /** Whether Lint/EmptyInterpolation finds the interpolation `b` empty. */
-export const leiEmpty = (src: RbSource, b: i32): boolean => {
+const leiEmpty = (src: RbSource, b: i32): boolean => {
   const a = src.a;
   // in_percent_literal_array?
   let p = src.parent(b);
@@ -64,10 +64,10 @@ export class CopLintEmptyInterpolation {
     }
     const k = this.c.offense(a.exS(b), a.exE(b));
     if (k !== null) {
-      // (RuboCop drops a comment in it: nishfmt writes it above the line.)
-      rbKeepComments(src, k, a.exS(b), a.exE(b), rbNoRanges());
+      // `corrector.remove(begin_node)`: the interpolation goes by design,
+      // with the comments in it.
       k.remove(a.exS(b), a.exE(b));
-      this.c.commit(k);
+      this.c.commitDropping(k, a.exS(b), a.exE(b), rbNoRanges());
     }
   }
 }

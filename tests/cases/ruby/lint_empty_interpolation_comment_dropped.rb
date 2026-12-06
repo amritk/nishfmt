@@ -15,6 +15,9 @@ module UnicodeNormalize
     "[A-Z]"
   OTHER = "a#{  # nothing here
   }b"
-  LITERAL = "a#{1  # one
+  NOTHING = "a#{nil  # nil prints as nothing
+  }b"
+  ONLY = "a#{
+    # only a comment
   }b"
 end

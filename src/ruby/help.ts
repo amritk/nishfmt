@@ -120,8 +120,12 @@ export const rbCommentsOutside = (src: RbSource, s: i32, e: i32, ks: i32, ke: i3
  * line that is not where a comment line can go (rbCommentLine) takes them
  * above the nearest line before it that is.
  */
-export const rbKeepComments = (src: RbSource, k: RbRewriter, s: i32, e: i32, keeps: i32[]): void => {
-  const ls = rbCommentLine(src, s);
+export const rbKeepComments = (src: RbSource, k: RbRewriter, s: i32, e: i32, keeps: i32[]): void =>
+  rbKeepCommentsAt(src, k, s, s, e, keeps);
+
+/** rbKeepComments, above the line `at` is on rather than the line `s` is on. */
+export const rbKeepCommentsAt = (src: RbSource, k: RbRewriter, at: i32, s: i32, e: i32, keeps: i32[]): void => {
+  const ls = rbCommentLine(src, at);
   const kept = rbCommentsBesides(src, s, e, keeps, ls);
   if (kept.length > 0) {
     k.insertAfter(ls, ls, kept);

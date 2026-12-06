@@ -3,18 +3,14 @@
 module UnicodeNormalize
   accents = '[a-z' \
     ']'
-  # composition exclusions
-  # decomposed Hangul syllables
   REGEXP_C_STRING = '' \
     '|' \
     '[a]?'
-  # characters that can be the result of a composition
   REGEXP_K = '[a-z' \
     "]#{accents}*" \
     '|' \
     '[A-Z]'
-  # nothing here
   OTHER = 'ab'
-  # one
-  LITERAL = 'a1b'
+  NOTHING = 'ab'
+  ONLY = 'ab'
 end

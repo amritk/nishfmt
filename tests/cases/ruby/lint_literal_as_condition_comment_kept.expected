@@ -1,28 +1,31 @@
 # frozen_string_literal: true
 
-# :markup: markdown
-#
-# call-seq:
-#   File.fnmatch(pattern, path, flags = 0) -> true or false
-
-def show(ms)
-  # show all events
-
-  ms
+def kept(x)
+  # the body
+  # the call
+  # after the call
+  x.call
 end
 
-# line 2
-# line 5
-# TODO: now, it is only for C APIs.
+def kept_else(x)
+  # the else body
+  # after two
+  x.two
+end
 
-def kept(x)
-  # always
-  # the body
-  # never
-  x.call
+def kept_unless(x)
+  # in unless
+  x.one
 end
 
 def kept_rhs(y)
   # first
   y.call
+end
+
+def kept_body(x)
+  # first in the body
+  # between
+  x.one
+  x.two
 end

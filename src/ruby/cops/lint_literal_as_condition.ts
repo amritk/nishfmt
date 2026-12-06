@@ -7,6 +7,8 @@
 import { rbNKid } from "../node";
 import { add32 } from "../../core/arr";
 import {
+  F_BEGIN,
+  F_COLON,
   F_ELSE,
   F_END,
   F_QUESTION,
@@ -38,7 +40,7 @@ import {
   V_NIL,
 } from "../ast";
 import { RbCop } from "../cop";
-import { rbKeepComments, rbNoRanges } from "../help";
+import { rbKeepCommentsAt, rbNoRanges } from "../help";
 import { LalIgnored } from "./layout_align_help";
 import { RbRewriter } from "../rewriter";
 import { RbSource } from "../source";
@@ -118,25 +120,93 @@ export class CopLintLiteralAsCondition {
     if (this.voidValue(src, rhs)) {
       return;
     }
-    this.replaceNode(src, k, n, src.nodeSrc(rhs), [a.exS(rhs), a.exE(rhs)]);
+    this.replaceNode(src, k, n, src.nodeSrc(rhs), [a.exS(rhs), a.exE(rhs)], this.whole(src, n));
+  }
+
+  /** The range of `n`, as a region for replaceNode: its comments all survive. */
+  private whole(src: RbSource, n: i32): i32[] {
+    const r: i32[] = [src.a.exS(n), src.a.exE(n)];
+    return r;
   }
 
   /**
    * replace_node: skipped inside a node an earlier correction replaced.
-   * `keeps` are the ranges of the code `repl` keeps (pairs of offsets): the
-   * comments in `n` outside them, which RuboCop drops, nishfmt writes above
-   * the line.
+   * `keeps` are the ranges of the code `repl` keeps (pairs of offsets), and
+   * `region` (a pair, or none) the part of `n` whose comments survive: those
+   * of a branch the correction keeps, or all of them where it rewrites `n`.
+   * The comments in `region` outside `keeps`, which RuboCop drops, nishfmt
+   * writes above the line; the others are those of dead code, which the
+   * correction removes by design, and go with it.
    */
-  private replaceNode(src: RbSource, k: RbRewriter, n: i32, repl: string, keeps: i32[]): void {
+  private replaceNode(src: RbSource, k: RbRewriter, n: i32, repl: string, keeps: i32[], region: i32[]): void {
     for (let p = src.parent(n); p !== V_NIL; p = src.parent(p)) {
       if (this.ign.has(p)) {
         return;
       }
     }
-    rbKeepComments(src, k, src.a.exS(n), src.a.exE(n), keeps);
-    k.replace(src.a.exS(n), src.a.exE(n), repl);
-    this.c.commit(k);
+    const s = src.a.exS(n);
+    const e = src.a.exE(n);
+    const survive: i32[] = [];
+    for (let i = 1; i < region.length && i < 2; i++) {
+      const rs = region[i - 1];
+      const re = region[i];
+      rbKeepCommentsAt(src, k, s, rs, re, keeps);
+      survive.push(rs);
+      survive.push(re);
+    }
+    for (const x of keeps) {
+      survive.push(x);
+    }
+    k.replace(s, e, repl);
+    this.c.commitDropping(k, s, e, survive);
     this.ign.add(n);
+  }
+
+  /**
+   * The part of if `n` that its branch `sb` (the first, or the one after
+   * `else`) holds: from the line after the condition, `then`, `?` or `else`
+   * before it to the line of the keyword after it, or the branch's own range
+   * where it shares a line with them. Comments there survive the branch.
+   */
+  private branchRegion(src: RbSource, n: i32, sb: i32, first: boolean): i32[] {
+    const a = src.a;
+    let open = a.exS(sb);
+    let close = a.exE(n);
+    if (first) {
+      if (ssxHas(src, n, F_QUESTION)) {
+        open = ssxFE(src, n, F_QUESTION);
+      } else if (ssxHas(src, n, F_BEGIN)) {
+        open = ssxFE(src, n, F_BEGIN);
+      } else {
+        open = a.exE(a.kid(n, 0));
+      }
+      if (ssxHas(src, n, F_COLON)) {
+        close = ssxFS(src, n, F_COLON);
+      } else if (ssxHas(src, n, F_ELSE)) {
+        close = ssxFS(src, n, F_ELSE);
+      } else if (ssxHas(src, n, F_END)) {
+        close = ssxFS(src, n, F_END);
+      }
+    } else {
+      if (ssxHas(src, n, F_COLON)) {
+        open = ssxFE(src, n, F_COLON);
+      } else if (ssxHas(src, n, F_ELSE)) {
+        open = ssxFE(src, n, F_ELSE);
+      }
+      if (ssxHas(src, n, F_END)) {
+        close = ssxFS(src, n, F_END);
+      }
+    }
+    let rs = a.exS(sb);
+    let re = a.exE(sb);
+    if (open <= rs && src.line(open) < src.line(rs)) {
+      rs = src.lineStart(add32(src.line(open), 1));
+    }
+    if (close >= re && src.line(close) > src.line(re)) {
+      re = src.lineStart(src.line(close));
+    }
+    const r: i32[] = [rs, re];
+    return r;
   }
 
   /** removable?: whether the node can go without leaving a hole where a value is needed. */
@@ -181,9 +251,10 @@ export class CopLintLiteralAsCondition {
       return;
     }
     if (sameSense) {
-      this.replaceNode(src, k, cond, keep, rbNoRanges());
+      this.replaceNode(src, k, cond, keep, rbNoRanges(), this.whole(src, cond));
     } else {
-      this.replaceNode(src, k, n, this.removable(src, n) ? "" : "nil", rbNoRanges());
+      // A loop that never runs is dead code.
+      this.replaceNode(src, k, n, this.removable(src, n) ? "" : "nil", rbNoRanges(), rbNoRanges());
     }
   }
 
@@ -217,6 +288,7 @@ export class CopLintLiteralAsCondition {
         n,
         `${ns.substring(0, at)}${keep}${ns.substring(add32(at, toI32(cs.length)), toI32(ns.length))}`,
         [a.exS(n), a.exS(cond), a.exE(cond), a.exE(n)],
+        this.whole(src, n),
       );
       return;
     }
@@ -234,7 +306,7 @@ export class CopLintLiteralAsCondition {
         keeps.push(a.exE(ch));
       }
     }
-    this.replaceNode(src, k, n, parts.join("\n"), keeps);
+    this.replaceNode(src, k, n, parts.join("\n"), keeps, this.whole(src, n));
   }
 
   /** orphans_loop_control_keyword?. */
@@ -429,6 +501,10 @@ export class CopLintLiteralAsCondition {
     } else if (!this.removable(src, n)) {
       repl = "nil";
     }
-    this.replaceNode(src, k, n, repl, keeps);
+    // The branch that survives keeps its comments; the rest of `n` is dead
+    // code (the condition, `else`, `end` and the branch that never runs),
+    // which goes by design with its comments.
+    const region = surviving !== V_NIL ? this.branchRegion(src, n, surviving, result) : rbNoRanges();
+    this.replaceNode(src, k, n, repl, keeps, region);
   }
 }

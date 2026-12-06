@@ -1,0 +1,10 @@
+# frozen_string_literal: true
+
+module Literals
+  # one
+  LITERAL = 'a1b'
+  # a symbol
+  SYMBOL = 'asymb'
+  # a float
+  FLOAT = "a2.5b#{x}"
+end

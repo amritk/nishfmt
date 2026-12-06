@@ -5,14 +5,23 @@
 // is (src/cpp/samecode.ts): telling a safe rewrite from a changed meaning
 // is each cop's whole job. What no correction may do is lose the author's
 // words, which some of RuboCop's do: Style/SelfAssignment drops a comment
-// inside the expression it rewrites, Lint/RedundantRequireStatement the
-// comment on the line it removes, and Style/BlockComments the text after an
-// `=end` (with the line after it, which it comments out). nishfmt's ports of
-// those keep the words (each cop says where it writes them), and formatRuby
-// prints the comments of the file and of its output with rbCommentPrint: a
-// run whose prints differ is a nishfmt bug, a fault, and the file is left as
-// it is. (That the output parses, the other half of a correction RuboCop's
-// own loop would not notice, formatRuby checks too.)
+// inside the expression it rewrites, and Style/BlockComments the text after
+// an `=end` (with the line after it, which it comments out). nishfmt's ports
+// of those keep the words (each cop says where it writes them), and
+// formatRuby prints the comments of the file and of its output with
+// rbCommentPrint: a run whose prints differ is a nishfmt bug, a fault, and
+// the file is left as it is. (That the output parses, the other half of a
+// correction RuboCop's own loop would not notice, formatRuby checks too.)
+//
+// The one loss allowed is of the comments of code a correction removes by
+// design, as redundant or dead, which go with it: Lint/RedundantRequireStatement's
+// `require` line (range_for_statement_removal), Lint/LiteralAsCondition's
+// dead branch, condition and keywords (correct_if_node, a `while false`), and
+// Lint/EmptyInterpolation's and LiteralInInterpolation's interpolation that
+// prints nothing. Each such cop names the comments with RbCop.commitDropping;
+// formatRuby adds those of each pass's merged corrections to a third print
+// (rbCommentPrintAdd), and the file's comments must be its output's and
+// those together (rbSameCommentsWith).
 //
 // A print is a multiset of comment pieces, compared by their non-whitespace
 // text, so a correction may move a comment, or join two (Style/AccessorGrouping
@@ -167,40 +176,62 @@ const rbScPieces = (p: RbCommentPrint, t: string, from: i32, to: i32, doc: boole
   }
 };
 
+/** Adds comment `ci` of `rs`, which parsed, to `p`. */
+const rbScComment = (rs: RbSource, ci: i32, p: RbCommentPrint): void => {
+  const commS = rs.commS;
+  const commE = rs.commE;
+  if (ci < 0 || ci >= commS.length || ci >= commE.length) {
+    return;
+  }
+  const cs = commS[ci];
+  // (An `=begin` comment that ends the file without a newline runs past it.)
+  const ce = commE[ci] > rs.n ? rs.n : commE[ci];
+  const t = rs.src(cs, ce);
+  // A magic comment, read as Style/Encoding reads one (which may remove
+  // it, or move it up when it removes the code before it).
+  if (!t.startsWith("#!") && new RbMagicComment(t).valid()) {
+    return;
+  }
+  const n = toI32(t.length);
+  const none: i32[] = [];
+  const r = t.indexOf("rubocop") >= 0 ? rbDirectiveRange(t) : none;
+  if (r.length === 2) {
+    // The directive's text left out; and after it, an explanation.
+    let rest = r[1];
+    let q = rest;
+    while (q >= 0 && q < n && rbScBlank(rbScAt(t, q))) {
+      q++;
+    }
+    if (rbScAt(t, q) === 45 && rbScAt(t, add32(q, 1)) === 45) {
+      rest = n;
+    }
+    rbScPieces(p, t, 0, r[0], false);
+    rbScPieces(p, t, rest, n, false);
+  } else {
+    rbScPieces(p, t, 0, n, t.startsWith("=begin"));
+  }
+};
+
 /** Prints the comments of `rs`, which parsed, into `p`. */
 export const rbCommentPrint = (rs: RbSource, p: RbCommentPrint): void => {
   p.sum = 0;
   p.mix = 0;
   p.n = 0;
-  const commS = rs.commS;
-  const commE = rs.commE;
-  for (let ci = 0; ci < commS.length && ci < commE.length; ci++) {
-    const cs = commS[ci];
-    // (An `=begin` comment that ends the file without a newline runs past it.)
-    const ce = commE[ci] > rs.n ? rs.n : commE[ci];
-    const t = rs.src(cs, ce);
-    // A magic comment, read as Style/Encoding reads one (which may remove
-    // it, or move it up when it removes the code before it).
-    if (!t.startsWith("#!") && new RbMagicComment(t).valid()) {
-      continue;
-    }
-    const n = toI32(t.length);
-    const none: i32[] = [];
-    const r = t.indexOf("rubocop") >= 0 ? rbDirectiveRange(t) : none;
-    if (r.length === 2) {
-      // The directive's text left out; and after it, an explanation.
-      let rest = r[1];
-      let q = rest;
-      while (q >= 0 && q < n && rbScBlank(rbScAt(t, q))) {
-        q++;
-      }
-      if (rbScAt(t, q) === 45 && rbScAt(t, add32(q, 1)) === 45) {
-        rest = n;
-      }
-      rbScPieces(p, t, 0, r[0], false);
-      rbScPieces(p, t, rest, n, false);
-    } else {
-      rbScPieces(p, t, 0, n, t.startsWith("=begin"));
-    }
+  for (let ci = 0; ci < rs.commS.length; ci++) {
+    rbScComment(rs, ci, p);
   }
 };
+
+/**
+ * Adds to `p` the comments of `rs` (a pass's source) at the indices `cis`
+ * holds: those the pass's corrections removed by design (RbCop.dropComments).
+ */
+export const rbCommentPrintAdd = (rs: RbSource, cis: i32[], p: RbCommentPrint): void => {
+  for (const ci of cis) {
+    rbScComment(rs, ci, p);
+  }
+};
+
+/** Whether `a` holds the comments of `b` and of `c` together. */
+export const rbSameCommentsWith = (a: RbCommentPrint, b: RbCommentPrint, c: RbCommentPrint): boolean =>
+  a.sum === b.sum + c.sum && a.mix === b.mix + c.mix && toI64(a.n) === toI64(b.n) + toI64(c.n);
