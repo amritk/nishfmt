@@ -391,10 +391,22 @@ export const swRuleModifierOrder = (f: SwFormatter): void => {
   }
 };
 
+// SwiftFormat keeps the first of two equal modifiers (`override override func`), which is no
+// longer the same code; nishfmt keeps both, together where the first goes.
 const swSetModifier = (names: string[], ranges: SwTok[][], name: string, toks: SwTok[]): void => {
   const q = names.indexOf(name);
   if (q >= 0 && q < ranges.length) {
-    ranges[q] = toks;
+    const later = ranges[q];
+    const both: SwTok[] = [];
+    for (const t of toks) {
+      both.push(t);
+    }
+    for (const t of later) {
+      both.push(t);
+    }
+    if (q < ranges.length) {
+      ranges[q] = both;
+    }
   } else if (q >= 0) {
     fault();
   } else {

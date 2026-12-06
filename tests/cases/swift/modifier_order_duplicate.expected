@@ -1,0 +1,4 @@
+class D: B {
+    override override func f() {}
+    override override class func g() {}
+}

@@ -601,6 +601,7 @@
       "src/swift/rules_wrapbody.ts",
       "src/swift/rules_yoda.ts",
       "src/swift/run.ts",
+      "src/swift/samecode.ts",
       "src/swift/singular.ts",
       "src/swift/token.ts",
       "src/swift/tokenizer.ts",

@@ -1,0 +1,6 @@
+func testReassignment() {
+    let c // note
+        = 12
+    c = 32
+    _ = c
+}

@@ -1,5 +1,5 @@
 func f() {
-    guard a,, b else { return }
+    guard a, b else { return }
     if c, d, e {
         g()
     }

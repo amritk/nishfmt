@@ -417,8 +417,7 @@ export const swRunRule = (f: SwFormatter, r: i32): boolean => {
       swRuleAndOperator(f);
       return true;
     case SW_RULE_SORT_IMPORTS:
-      swRuleSortImports(f);
-      return true;
+      return swRuleSortImports(f);
     case SW_RULE_DUPLICATE_IMPORTS:
       swRuleDuplicateImports(f);
       return true;

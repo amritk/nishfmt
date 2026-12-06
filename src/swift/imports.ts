@@ -5,6 +5,7 @@
 // Ported from SwiftFormat 0.64.7 (MIT License, Copyright (c) 2016 Nick
 // Lockwood).
 
+import { add32, sub32 } from "../core/arr";
 import { fault } from "../core/fault";
 import { swUniMarkUncertain } from "./unicode";
 import { SwFormatter } from "./formatter";
@@ -36,12 +37,15 @@ export class SwImport {
   hi: i32;
   attributes: string[];
   access: string;
+  // duplicateImports' auto-updating reference to [lo, hi), or -1.
+  ref: i32;
   constructor(module: string, lo: i32, hi: i32) {
     this.module = module;
     this.lo = lo;
     this.hi = hi;
     this.attributes = [];
     this.access = "";
+    this.ref = -1;
   }
 }
 
@@ -414,7 +418,7 @@ const swRemoveImportGroupLines = (f: SwFormatter, first: SwImport, last: SwImpor
 };
 
 /** hoistStrayImports(). */
-const swHoistStrayImports = (f: SwFormatter): void => {
+const swHoistStrayImports = (f: SwFormatter): boolean => {
   const all = swParseImports(f);
   const groups: SwImportGroup[] = [];
   for (const g of all) {
@@ -424,7 +428,7 @@ const swHoistStrayImports = (f: SwFormatter): void => {
     }
   }
   if (groups.length <= 1) {
-    return;
+    return true;
   }
   // Every group kept has an item.
   let stray = false;
@@ -434,7 +438,7 @@ const swHoistStrayImports = (f: SwFormatter): void => {
     const na = toI32(a.length);
     if (na < 1 || b.length < 1) {
       fault();
-      return;
+      return true;
     }
     const start = a[na - 1].hi;
     const end = b[0].lo;
@@ -461,23 +465,25 @@ const swHoistStrayImports = (f: SwFormatter): void => {
       }
     }
     if (same) {
-      return;
+      return true;
     }
   }
   if (groups.length < 1) {
     fault();
-    return;
+    return true;
   }
   const g0 = groups[0].items;
   const ng0 = toI32(g0.length);
   if (ng0 < 1) {
     fault();
-    return;
+    return true;
   }
   const insertionIndex = g0[ng0 - 1].hi;
   const hoisted: SwTok[] = [];
   for (let gi = 1; gi < toI32(groups.length); gi++) {
-    for (const r of groups[gi].items) {
+    const items = groups[gi].items;
+    for (let q = 0; q < items.length; q++) {
+      const r = items[q];
       hoisted.push(new SwTok(SW_LINEBREAK, "\n", f.linebreakLine(insertionIndex)));
       let lo = r.lo;
       while (lo < r.hi && f.k(lo) === SW_LINEBREAK) {
@@ -486,6 +492,16 @@ const swHoistStrayImports = (f: SwFormatter): void => {
       for (const t of f.slice(lo, r.hi)) {
         hoisted.push(t);
       }
+      // A comment between two of the group's imports that belongs to neither goes with them:
+      // SwiftFormat drops it with the group's lines.
+      if (q + 1 < items.length) {
+        const gapHi = items[q + 1].lo;
+        if (r.hi < gapHi && f.hasCommentIn(r.hi, gapHi)) {
+          for (const t of f.slice(r.hi, gapHi)) {
+            hoisted.push(t);
+          }
+        }
+      }
     }
   }
   for (let gi = toI32(groups.length) - 1; gi >= 1 && gi < groups.length; gi--) {
@@ -493,16 +509,25 @@ const swHoistStrayImports = (f: SwFormatter): void => {
     const ni = toI32(it.length);
     if (ni < 1 || it.length < 1) {
       fault();
-      return;
+      return true;
+    }
+    // A group whose range reaches back over the first (an import in a scope, below a comment
+    // that opens the file, starts its range there): SwiftFormat removes the first group with
+    // it and inserts past the end, or into other code, and traps (exit 132). nishfmt skips.
+    if (it[0].lo < insertionIndex) {
+      return false;
     }
     swRemoveImportGroupLines(f, it[0], it[ni - 1]);
   }
   f.insertToks(hoisted, insertionIndex);
+  return true;
 };
 
-/** sortImports. */
-export const swRuleSortImports = (f: SwFormatter): void => {
-  swHoistStrayImports(f);
+/** sortImports; answers false for a file nishfmt skips (one SwiftFormat breaks). */
+export const swRuleSortImports = (f: SwFormatter): boolean => {
+  if (!swHoistStrayImports(f)) {
+    return false;
+  }
   const groups = swParseImports(f);
   for (let gi = toI32(groups.length) - 1; gi >= 0 && gi < groups.length; gi--) {
     const rs = groups[gi].items;
@@ -531,8 +556,20 @@ export const swRuleSortImports = (f: SwFormatter): void => {
         final.push(toks[q]);
       }
     }
+    // A comment between two imports that belongs to neither (one that duplicateImports kept
+    // where it removed an import) goes after them: SwiftFormat's replacement drops it.
+    for (let q = 1; q < nr && q < rs.length; q++) {
+      const gapLo = rs[q - 1].hi;
+      const gapHi = rs[q].lo;
+      if (gapLo < gapHi && f.hasCommentIn(gapLo, gapHi)) {
+        for (const t of f.slice(gapLo, gapHi)) {
+          final.push(t);
+        }
+      }
+    }
     f.replaceTokens(lo, hi, final);
   }
+  return true;
 };
 
 /** importAttributesWithArguments(in:). */
@@ -575,14 +612,50 @@ const swIsSubset = (a: string[], b: string[]): boolean => {
   return true;
 };
 
+/**
+ * Removes the import in [lo, hi), a duplicate. SwiftFormat removes the comment lines above it
+ * and a comment after it on its line with it; nishfmt keeps them: the lines above stay where
+ * they are, and a comment after the import takes its place. The rule goes on to parse the
+ * imports again and passes over one with a comment in it, so the range goes whole and the
+ * comments come back once the rule is done (removeCodeHeld), and the rule decides as
+ * SwiftFormat does.
+ */
+const swRemoveImport = (f: SwFormatter, lo: i32, hi: i32): void => {
+  let from = lo;
+  const code = f.indexInType(SW_T_NON_SPACE_OR_COMMENT_OR_LINEBREAK, lo, hi);
+  if (code > lo) {
+    const lb = f.indexBefore(SW_T_LINEBREAK, code);
+    if (lb > lo) {
+      from = lb;
+    }
+  }
+  f.removeCodeHeld(lo, hi, from);
+};
+
+/** Where import r's range starts now (duplicateImports). */
+const swImportNowLo = (f: SwFormatter, r: SwImport): i32 => {
+  return r.ref >= 0 ? f.refLoOf(r.ref) : r.lo;
+};
+
+/** Where import r's range ends now, exclusive (duplicateImports). */
+const swImportNowHi = (f: SwFormatter, r: SwImport): i32 => {
+  return r.ref >= 0 ? add32(f.refHiOf(r.ref), 1) : r.hi;
+};
+
 /** duplicateImports. */
 export const swRuleDuplicateImports = (f: SwFormatter): void => {
   const groups = swParseImports(f);
   for (let gi = toI32(groups.length) - 1; gi >= 0 && gi < groups.length; gi--) {
     const rs: SwImport[] = [];
-    for (const r of groups[gi].items) {
+    const items = groups[gi].items;
+    for (const r of items) {
+      r.ref = r.lo < r.hi ? f.ref(r.lo, sub32(r.hi, 1)) : -1;
       rs.push(r);
     }
+    // SwiftFormat parses the ranges once, so after a removal those after it in the file are
+    // stale: it compares the attributes of other tokens than the import's, and may remove an
+    // import whose attributes are not a subset of the other's, or other tokens than an
+    // import's, which corrupts the code. nishfmt reads and removes each import where it is now.
     for (let i = toI32(rs.length) - 1; i >= 0; i--) {
       if (i >= toI32(rs.length)) {
         continue;
@@ -612,14 +685,18 @@ export const swRuleDuplicateImports = (f: SwFormatter): void => {
         return;
       }
       const range2 = rs[j];
-      const a1 = swImportAttributes(f, range.lo, range.hi);
-      const a2 = swImportAttributes(f, range2.lo, range2.hi);
+      const lo1 = swImportNowLo(f, range);
+      const hi1 = swImportNowHi(f, range);
+      const lo2 = swImportNowLo(f, range2);
+      const hi2 = swImportNowHi(f, range2);
+      const a1 = swImportAttributes(f, lo1, hi1);
+      const a2 = swImportAttributes(f, lo2, hi2);
       if (swIsSubset(a1, a2)) {
-        f.removeTokens(range.lo, range.hi);
+        swRemoveImport(f, lo1, hi1);
         continue;
       }
       if (j >= i && swIsSubset(a2, a1)) {
-        f.removeTokens(range2.lo, range2.hi);
+        swRemoveImport(f, lo2, hi2);
         for (let q = j; q < toI32(rs.length) - 1; q++) {
           rs[q] = rs[q + 1];
         }
@@ -631,6 +708,12 @@ export const swRuleDuplicateImports = (f: SwFormatter): void => {
         rs.pop();
       }
       rs.push(range);
+    }
+    for (const r of items) {
+      if (r.ref >= 0) {
+        f.unref(r.ref);
+        r.ref = -1;
+      }
     }
   }
   // removeDuplicateImportsAcrossGroups
@@ -677,4 +760,5 @@ export const swRuleDuplicateImports = (f: SwFormatter): void => {
     }
     swRemoveImportGroupLines(f, r, r);
   }
+  f.restoreHeld();
 };

@@ -1,0 +1,11 @@
+@available(*, deprecated, message: "Use g")
+extension A {
+    func f() {}
+
+    func h() {}
+}
+
+func k() {
+    guard a, b else { fatalError("no a") }
+    print(a)
+}

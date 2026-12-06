@@ -1,0 +1,8 @@
+func f() -> Int {
+    return 1 + 2
+    // ok
+}
+
+func g() -> Int {
+    return /* the sum */ 3 + 4
+}

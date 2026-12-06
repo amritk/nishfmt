@@ -349,12 +349,12 @@ const swUnusedFunctionArguments = (f: SwFormatter): boolean => {
     for (const a of todo) {
       if (isOperator) {
         if (a.externalLabelIndex >= 0 && !a.hasExternalLabel) {
-          f.removeTokens(toI32(toU32(a.externalLabelIndex) + 1), toI32(toU32(a.internalLabelIndex) + 1));
+          swRemoveInternalLabel(f, a.externalLabelIndex, a.internalLabelIndex);
         } else {
           f.replaceToken(a.internalLabelIndex, SW_IDENT, "_", 0);
         }
       } else if (a.externalLabelIndex >= 0 && !a.hasExternalLabel) {
-        f.removeTokens(toI32(toU32(a.externalLabelIndex) + 1), toI32(toU32(a.internalLabelIndex) + 1));
+        swRemoveInternalLabel(f, a.externalLabelIndex, a.internalLabelIndex);
       } else if (a.externalLabelIndex < 0) {
         f.insert(SW_IDENT, "_", 0, toI32(toU32(a.internalLabelIndex) + 1));
         f.insert(SW_SPACE, " ", 0, toI32(toU32(a.internalLabelIndex) + 1));
@@ -563,6 +563,24 @@ const swUnusedClosureArguments = (f: SwFormatter): boolean => {
     }
   }
   return true;
+};
+
+/**
+ * Removes the internal label at `internal` after the `_` at `external`, with the whitespace
+ * between them. SwiftFormat removes a comment between them too; nishfmt keeps it before the colon.
+ */
+const swRemoveInternalLabel = (f: SwFormatter, external: i32, internal: i32): void => {
+  const lo = toI32(toU32(external) + 1);
+  const hi = toI32(toU32(internal) + 1);
+  if (f.indexInType(SW_T_COMMENT, lo, internal) < 0) {
+    f.removeTokens(lo, hi);
+    return;
+  }
+  let s = internal;
+  while (s > lo && f.k(toI32(toU32(s) - 1)) === SW_SPACE) {
+    s = toI32(toU32(s) - 1);
+  }
+  f.removeTokens(s, hi);
 };
 
 /** unusedArguments. */

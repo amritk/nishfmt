@@ -1,0 +1,12 @@
+struct S {
+    var a: Int {
+        // Kept read only for now.
+        1
+    }
+
+    var b: Int {
+        /* getter */
+        2
+        // end of get
+    }
+}

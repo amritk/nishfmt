@@ -26,6 +26,7 @@ import {
   SW_SPACE,
   SW_START,
   SW_T_IDENTIFIER,
+  SW_T_COMMENT,
   SW_T_NON_SPACE,
   SW_T_NON_SPACE_OR_COMMENT_OR_LINEBREAK,
   SW_T_START_OF_SCOPE,
@@ -286,7 +287,41 @@ export const swRuleRedundantGet = (f: SwFormatter): void => {
     if (nextIndex < 0 || !f.tok(nextIndex, SW_END, "}")) {
       continue;
     }
-    f.removeTokens(closeIndex, nextIndex);
-    f.removeTokens(toI32(toU32(prevIndex) + 1), toI32(toU32(openIndex) + 1));
+    // SwiftFormat removes the comments between the braces it removes with them; nishfmt keeps
+    // them, and removes only `get`, its braces and the whitespace that goes with them.
+    if (f.indexInType(SW_T_COMMENT, toI32(toU32(closeIndex) + 1), nextIndex) >= 0) {
+      swRemoveWithSpaceAfter(f, closeIndex);
+    } else {
+      f.removeTokens(closeIndex, nextIndex);
+    }
+    const lo = toI32(toU32(prevIndex) + 1);
+    const hi = toI32(toU32(openIndex) + 1);
+    if (f.indexInType(SW_T_COMMENT, lo, hi) < 0) {
+      f.removeTokens(lo, hi);
+    } else if (f.indexInType(SW_T_COMMENT, i, hi) < 0) {
+      // Comments before `get` only: they stay, and the body follows them.
+      let s = i;
+      while (s > lo && f.k(toI32(toU32(s) - 1)) === SW_SPACE) {
+        s = toI32(toU32(s) - 1);
+      }
+      const after = f.indexAfter(SW_T_NON_SPACE, openIndex);
+      if (s > lo && f.k(toI32(toU32(s) - 1)) === SW_LINEBREAK && after >= 0 && f.k(after) === SW_LINEBREAK) {
+        s = toI32(toU32(s) - 1);
+      }
+      f.removeTokens(s, hi);
+    } else {
+      // A comment between `get` and its brace: the comment stays where they were.
+      f.removeToken(openIndex);
+      if (f.k(toI32(toU32(openIndex) - 1)) === SW_SPACE) {
+        f.removeToken(toI32(toU32(openIndex) - 1));
+      }
+      swRemoveWithSpaceAfter(f, i);
+    }
   }
+};
+
+/** Removes the token at `i`, and the space after it. */
+const swRemoveWithSpaceAfter = (f: SwFormatter, i: i32): void => {
+  const next = toI32(toU32(i) + 1);
+  f.removeTokens(i, f.k(next) === SW_SPACE ? toI32(toU32(next) + 1) : next);
 };

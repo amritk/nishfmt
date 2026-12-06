@@ -1,0 +1,5 @@
+// Lib1 first.
+public import Lib1 // note
+internal import Lib2
+
+// warning

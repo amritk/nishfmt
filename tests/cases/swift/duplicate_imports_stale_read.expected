@@ -1,0 +1,5 @@
+import B
+@_exported import C
+@testable import C
+
+@_exported class X {}

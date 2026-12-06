@@ -1,0 +1,4 @@
+func f(_ /* unused */: Int) {}
+
+func g(_ // unused
+    b _: Int) {}

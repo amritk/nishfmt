@@ -176,8 +176,83 @@ Guards, both passing on the base binary:
 
 - `conditions_after_keyword` (a condition after a linebreak or comment, `repeat {} while w`):
   fails when swWrapConditionsGuard skips every keyword with an end (`last < endIndex`).
-- `repeated_guard_trailing_comma` (`guard a, else`, one-token conditions; SwiftFormat writes
-  `guard a,, b`): fails with `ce <= cs` in swParseConditionalStatement.
+- `repeated_guard_trailing_comma` (`guard a, else`, one-token conditions): fails with
+  `ce <= cs` in swParseConditionalStatement. SwiftFormat writes `guard a,, b` there, no longer
+  Swift; nishfmt lets the trailing comma part the conditions, `guard a, b`, also when they wrap
+  (`repeated_guard_trailing_comma_wrapped`). SwiftFormat leaves that output as it is.
+
+## Code check
+
+SwiftFormat's rules rewrite code by design, so the input's and the output's tokens cannot be
+compared whole as C++'s and Dart's are. `src/swift/samecode.ts` checks instead what each rule
+may change: every edit enters the tokens it removes and inserts in a ledger (a multiset per
+class: code, commas, string bodies, comments without their whitespace; whitespace, linebreaks
+and empty string bodies are not entered), and after each rule the classes it may not change
+must be as they were. Layout rules change none; wrapArguments only commas (it drops a trailing
+comma as it unwraps); docComments, headerFileName and todos only comments; extensionAttributes,
+repeatedGuard and redundantRawValues also strings (one of two equal attributes or guard bodies,
+a raw value equal to the case name); every other rule code and commas. A rule that breaks its
+class is a nishfmt bug: the file is reported as a formatter fault and left untouched. No file of
+either corpus faults. Guards, each passing on the base binary and failing under a one-line
+mutation of `samecode.ts` that was run:
+
+- `samecode_blank_and_spacing`: an empty string body trailingSpace removes (counted), `//x`
+  written `// x` (comment whitespace hashed), `//` made `///` (docComments not a comment rule).
+- `samecode_wrap_arguments_comma`: the trailing comma wrapArguments drops (its comma allowance
+  taken away).
+- `samecode_duplicate_strings`: extensionAttributes and repeatedGuard keeping one copy of a
+  string (each taken off the string rules).
+- `samecode_raw_values`: redundantRawValues (taken off the string rules).
+
+Where a SwiftFormat rule deletes a comment with the code around it, or code it does not mean to,
+nishfmt keeps it (`SwFormatter.removeCode`, which removes the code and leaves the comments where
+it was, a `//` comment with its linebreak) and lets the later rules lay it out. Each case fails
+on the base binary, and SwiftFormat leaves nishfmt's output unchanged unless said:
+
+- redundantGet: comments around `get {` (`redundant_get_comment`).
+- redundantEquatable: comments before and in the removed `==`
+  (`redundant_equatable_comment`).
+- unusedArguments: a comment between `_` and the removed name, `_ /* c */: Int`
+  (`unused_arguments_comment`).
+- duplicateImports: the comment lines above a removed import stay, a comment after it takes
+  its place (`duplicate_imports_comment`, `duplicate_imports_group_comment`,
+  `duplicate_imports_sorted_comment`); sortImports and its hoisting of stray imports keep a
+  comment between two imports that belongs to neither, after them, where SwiftFormat's
+  replacement of the range drops it. The import still goes whole while the rule runs, and the
+  comments come back when it is done (`SwFormatter.removeCodeHeld`), so that its second pass,
+  which parses the imports again and passes over one with a comment in it, decides as
+  SwiftFormat's does.
+- duplicateImports parses the import ranges once, so after a removal those after it in the
+  file are stale in SwiftFormat: it compares other tokens' attributes and drops an import whose
+  attributes are no subset of the other's (`@_exported import C` beside `@testable import C`,
+  `duplicate_imports_stale_read`), or removes other tokens than an import's and corrupts the
+  code (`@_spi(expected-warning ...`, `X) import Exporter` and the `//` gone,
+  `duplicate_imports_stale_range`; corpus-lang's `test/IRGen/weaklinked_import_overlay.swift`,
+  where SwiftFormat writes `@_weakLinked import Wrapperoverlay_fn {}`). nishfmt reads and
+  removes each import where it is now (auto-updating references), which changes no other file
+  of either corpus; both cases fail on the base binary, which wrote what SwiftFormat writes,
+  and SwiftFormat leaves nishfmt's output unchanged. A SwiftFormat bug. Guard:
+  `duplicate_imports_twice`, two duplicates removed, passes on the base binary and fails with
+  `swImportNowHi`'s `+ 1` dropped.
+- sortImports' hoisting of stray imports: an import in a scope, below a comment that opens the
+  file, has its range start at the file's start, over the first group; SwiftFormat removes that
+  range and inserts the hoisted lines past the end, and traps (exit 132). The base binary wrote
+  broken code there, which the net caught in `test/decl/import/import.swift` of corpus-lang
+  (SwiftFormat refuses that file, exit 70); nishfmt now skips such a file
+  (`skip_sort_imports_hoist_over_first_group`). Guard: `sort_imports_hoist_from_scope`, an
+  import in a function's body that SwiftFormat hoists, passes on the base binary and fails
+  with the test turned around (`>` for `<`).
+- redundantVariable, redundantInit, redundantType, redundantMemberwiseInit and
+  simplifyGenericConstraints: comments in the removed code (`redundant_variable_comment`,
+  `redundant_init_comment`, `redundant_type_comment`, `redundant_memberwise_init_comment`,
+  `simplify_generic_constraints_comment`).
+- modifierOrder: SwiftFormat keeps one of two equal modifiers (`override override func`),
+  invalid code it makes valid; nishfmt keeps both (`modifier_order_duplicate`). SwiftFormat
+  drops one again from that output.
+
+All but the last look like SwiftFormat bugs: a rule meant to remove redundant code removes the
+comments with it. These come from swift's own test sources (corpus-lang), whose comments are
+test directives.
 
 ## Files SwiftFormat refuses
 
