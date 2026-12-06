@@ -333,7 +333,7 @@ export const rsIsIdStartAt = (src: u8[], n: i32, i: i32): boolean => rsIdCharLen
 /** The byte length of a non-ASCII Pattern_White_Space char at `src[i]` (U+0085, U+200E, U+200F, U+2028, U+2029), else 0. */
 export const rsUnicodeWsLen = (src: u8[], n: i32, i: i32): i32 => {
   // The caller has `i < n`, and the source is `src[0, n)`.
-  if (i < 0 || i >= n || n > src.length) {
+  if (i < 0 || i >= n || n > src.length || i >= src.length) {
     fault();
     return 0;
   }
@@ -559,6 +559,10 @@ export class RsTokens {
   shebang: i32 = 0;
   // The end of a frontmatter's closing fence line (0 when there is none).
   front: i32 = 0;
+  // The comments that are not doc comments, each `[cs[i], ce[i])`, for the
+  // code check (samecode.ts).
+  cs: i32[] = [];
+  ce: i32[] = [];
   // The edition the source is lexed and parsed at.
   edition: i32;
 
@@ -993,6 +997,9 @@ export const rsLex = (t: RsTokens): void => {
             b--;
           }
           t.add(k, a, b, 0, b);
+        } else {
+          t.cs.push(a);
+          t.ce.push(i);
         }
         continue;
       }
@@ -1015,6 +1022,9 @@ export const rsLex = (t: RsTokens): void => {
         i = b;
         if (k !== 0) {
           t.add(k, a, b, 0, b);
+        } else {
+          t.cs.push(a);
+          t.ce.push(b);
         }
         continue;
       }

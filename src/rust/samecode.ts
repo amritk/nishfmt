@@ -105,6 +105,9 @@ import {
   T_INT,
   T_LIFETIME,
   T_PERCENTEQ,
+  T_RBRACE,
+  T_RBRACKET,
+  T_RPAREN,
   T_SEMI,
   T_BSTR,
   T_CSTR,
@@ -167,9 +170,17 @@ const rsCmpU64 = (a: u64, b: u64): i32 => (a < b ? -1 : a > b ? 1 : 0);
 
 /** A print of a source's code: its tokens in their canonical order, and the multisets. */
 export class RsCodePrint {
-  // The canonical tokens' hashes, and where each is in its source.
+  // The canonical tokens' hashes, and where each is in its source (with
+  // `track` only, for FFDEBUG).
   seq: u64[] = [];
   at: i32[] = [];
+  track: boolean = false;
+  // With `cmp`, the tokens are not kept but compared, as they come, with
+  // `ref` (another print's `seq`) from `pos`; `ok` until one differs.
+  cmp: boolean = false;
+  ref: u64[] = [];
+  pos: i32 = 0;
+  ok: boolean = true;
   // The `use` paths, `extern crate` and `mod` items, as a multiset.
   unitSum: u64 = 0;
   unitMix: u64 = 0;
@@ -181,6 +192,24 @@ export class RsCodePrint {
   // Set when the source could not be printed (it does not lex).
   bad: boolean = false;
   constructor() {}
+
+  /** Adds token hash `h`, from byte `at` of the source. */
+  add(h: u64, at: i32): void {
+    if (!this.cmp) {
+      this.seq.push(h);
+      if (this.track) {
+        this.at.push(at);
+      }
+      return;
+    }
+    const r = this.ref;
+    const pos = this.pos;
+    if (this.ok && pos >= 0 && pos < r.length && r[pos] === h) {
+      this.pos = pos + 1;
+    } else {
+      this.ok = false;
+    }
+  }
 
   addUnit(h: u64): void {
     this.unitSum = this.unitSum + h;
@@ -199,15 +228,52 @@ export class RsCodePrint {
   }
 }
 
-/** The tokens a print reads: a punctuation token a char at a time, with matched delimiters. */
+/**
+ * The tokens a print reads: a punctuation token a char at a time, with
+ * matched delimiters. Each is its kind `k`, `kw` (an identifier's keyword,
+ * a literal's LIT_DOT_END) and `lt`, the lexed token of `t` it is (a part
+ * of); its hash is made when it is read (rsTokHash). The arrays hold `n`
+ * tokens and may be longer, with zeroes after.
+ */
 class RsCodeToks {
-  k: i32[] = [];
-  kw: i32[] = [];
-  h: u64[] = [];
-  at: i32[] = [];
-  m: i32[] = [];
-  constructor() {}
+  t: RsTokens;
+  n: i32 = 0;
+  k: i32[];
+  kw: i32[];
+  lt: i32[];
+  m: i32[];
+  // The first print token of each lexed token, and `n` from the end on.
+  first: i32[];
+  // A token's span (rsTokSpan).
+  sa: i32 = 0;
+  se: i32 = 0;
+  constructor(t: RsTokens, cap: i32) {
+    this.t = t;
+    this.k = rsZeroI32s(cap);
+    this.kw = rsZeroI32s(cap);
+    this.lt = rsZeroI32s(cap);
+    this.m = rsZeroI32s(cap);
+    this.first = rsZeroI32s(add32(t.nt, 1));
+  }
 }
+
+/** `n` zeros; a negative or huge `n` faults and answers an empty array. */
+const rsZeroI32s = (n: i32): i32[] => {
+  if (n >= 0 && n <= 268435455) {
+    return new Array<i32>(n);
+  }
+  fault();
+  return [];
+};
+
+/** `xs` in an array of `cap` elements, with zeroes after. */
+const rsGrowI32s = (xs: i32[], cap: i32): i32[] => {
+  const out = rsZeroI32s(cap);
+  for (let i = 0; i < xs.length && i < out.length; i++) {
+    out[i] = xs[i];
+  }
+  return out;
+};
 
 /** The byte at `src[i]`, or -1 outside it. */
 const scByte = (src: u8[], i: i32): i32 => (i >= 0 && i < src.length ? toI32(src[i]) : -1);
@@ -267,20 +333,40 @@ const rsLitHashStr = (kind: i32, s: string): u64 => {
   return h;
 };
 
-/** Pushes one print token. */
-const rsTokPush = (x: RsCodeToks, k: i32, kw: i32, h: u64, at: i32): void => {
-  x.k.push(k);
-  x.kw.push(kw);
-  x.h.push(h);
-  x.at.push(at);
-  x.m.push(-1);
+/** Makes room in `x` for `cap` print tokens. */
+const rsGrowToks = (x: RsCodeToks, cap: i32): void => {
+  x.k = rsGrowI32s(x.k, cap);
+  x.kw = rsGrowI32s(x.kw, cap);
+  x.lt = rsGrowI32s(x.lt, cap);
+  x.m = rsGrowI32s(x.m, cap);
 };
 
-/** Whether float `src[a, e)` follows a `.` and is digits and dots only: a tuple index pair. */
-const rsTupleIndexFloat = (x: RsCodeToks, src: u8[], a: i32, e: i32): boolean => {
+/** Adds print token `k` with `kw` of lexed token `j` to `x`. */
+const rsTokPush = (x: RsCodeToks, k: i32, kw: i32, j: i32): void => {
+  const i = x.n;
+  if (i < 0 || i >= 268435455) {
+    fault();
+    return;
+  }
+  if (i >= x.k.length || i >= x.kw.length || i >= x.lt.length || i >= x.m.length) {
+    rsGrowToks(x, add32(add32(i, i), 16));
+  }
   const ks = x.k;
-  const n = toI32(ks.length);
-  if (n <= 0 || n > ks.length || ks[n - 1] !== 46) {
+  const kws = x.kw;
+  const lts = x.lt;
+  if (i < ks.length && i < kws.length && i < lts.length) {
+    ks[i] = k;
+    kws[i] = kw;
+    lts[i] = j;
+    x.n = i + 1;
+  } else {
+    fault();
+  }
+};
+
+/** Whether float `src[a, e)`, after a `.` or not, is digits and dots only: a tuple index pair. */
+const rsTupleIndexFloat = (afterDot: boolean, src: u8[], a: i32, e: i32): boolean => {
+  if (!afterDot) {
     return false;
   }
   for (let j = a; j < e; j++) {
@@ -295,167 +381,695 @@ const rsTupleIndexFloat = (x: RsCodeToks, src: u8[], a: i32, e: i32): boolean =>
   return true;
 };
 
-/** The print tokens of lexed source `t`; false when it did not lex. */
-const rsCodeToks = (t: RsTokens, x: RsCodeToks): boolean => {
+/** The print tokens of lexed source `t`; null when it did not lex. */
+const rsCodeToks = (t: RsTokens): RsCodeToks | null => {
   if (t.failed) {
-    return false;
+    return null;
   }
+  const nt = t.nt;
+  const x = new RsCodeToks(t, add32(add32(nt, nt >> 2), 16));
   const src = t.src;
   const kind = t.kind;
   const lo = t.lo;
   const hi = t.hi;
-  const kws = t.kw;
-  const nt = t.nt;
-  for (let i = 0; i < nt && i < kind.length && i < lo.length && i < hi.length && i < kws.length; i++) {
-    const k = kind[i];
-    const a = lo[i];
-    const e = hi[i];
+  const tkw = t.kw;
+  const match = t.match;
+  const first = x.first;
+  // The arrays start as zeroes: a 0 `kw` is not stored.
+  let ks = x.k;
+  let kws = x.kw;
+  let lts = x.lt;
+  let n = 0;
+  let j = 0;
+  while (j < nt && j < kind.length && j < lo.length && j < hi.length && j < tkw.length && j < match.length) {
+    const k = kind[j];
     if (k === T_EOF) {
       break;
     }
+    const a = lo[j];
+    const e = hi[j];
+    if (j < first.length) {
+      first[j] = n;
+    }
+    // Room for the most print tokens a lexed token makes, one a byte.
+    const room = add32(n, e > a ? sub32(e, a) : 1);
+    if (room > ks.length || room > kws.length || room > lts.length || room > x.m.length) {
+      x.n = n;
+      rsGrowToks(x, add32(add32(room, room), 16));
+      ks = x.k;
+      kws = x.kw;
+      lts = x.lt;
+    }
     if (k >= T_SEMI && k <= T_PERCENTEQ) {
-      for (let j = a; j >= 0 && j < e && j < src.length; j++) {
-        const c = toI32(src[j]);
-        rsTokPush(x, c, 0, rsFnvByte(rsFnvByte(rsFnvOffset(), 1), c), j);
+      let p = a;
+      while (p >= 0 && p < e && p < src.length && n >= 0 && n < ks.length && n < lts.length) {
+        ks[n] = toI32(src[p]);
+        lts[n] = j;
+        n++;
+        p++;
       }
-    } else if (k === T_IDENT) {
-      let from = a;
-      let kw = kws[i];
-      // `r#name`: the name, unless it is a reserved word (pprust's is_raw_guess).
-      if (e > add32(a, 2) && scByte(src, a) === 114 && scByte(src, add32(a, 1)) === 35) {
-        let bare = rsKeywordOf(src, add32(a, 2), e);
-        if (bare === KW_GEN) {
-          bare = 1; // reserved at edition 2024
-        }
-        if (!rsIsReserved(bare)) {
-          from = add32(a, 2);
-        }
-        kw = 0;
+      if (p !== e) {
+        fault();
+        return null;
       }
-      rsTokPush(x, EK_IDENT, kw, rsHashBytes(rsFnvByte(rsFnvOffset(), 2), src, from, e, false), a);
-    } else if (k === T_LIFETIME) {
-      rsTokPush(x, EK_LIFETIME, 0, rsHashBytes(rsFnvByte(rsFnvOffset(), 5), src, a, e, false), a);
-    } else if (k === T_DOC_LINE_OUTER || k === T_DOC_BLOCK_OUTER || k === T_DOC_LINE_INNER || k === T_DOC_BLOCK_INNER) {
-      const inner = k === T_DOC_LINE_INNER || k === T_DOC_BLOCK_INNER;
-      const h = rsHashBytes(rsFnvByte(rsFnvByte(rsFnvOffset(), 4), k), src, a, e, true);
-      rsTokPush(x, inner ? EK_DOC_INNER : EK_DOC_OUTER, 0, h, a);
-    } else if (k === T_FLOAT && rsTupleIndexFloat(x, src, a, e)) {
+      if (k === T_RPAREN || k === T_RBRACE || k === T_RBRACKET) {
+        // A delimiter is a lexed token of its own, which the lexer matched.
+        const o = match[j];
+        const m = x.m;
+        const pc = sub32(n, 1);
+        if (o < 0 || o >= j || o >= first.length) {
+          return null;
+        }
+        const po = first[o];
+        if (po < 0 || po >= m.length || pc < 0 || pc >= m.length) {
+          fault();
+          return null;
+        }
+        m[po] = pc;
+        m[pc] = po;
+      }
+      j++;
+      continue;
+    }
+    const pn = sub32(n, 1);
+    const afterDot = pn >= 0 && pn < ks.length && ks[pn] === 46;
+    if (k === T_FLOAT && rsTupleIndexFloat(afterDot, src, a, e)) {
       // `x.0.1`: rustc reads the float `0.1` after `.` as `0`, `.`, `1`
       // (break_up_float), and `x.0 .1` is the same code.
+      x.n = n;
       let s = a;
-      for (let j = a; j <= e; j = add32(j, 1)) {
-        if (j === e || (j >= 0 && j < src.length && toI32(src[j]) === 46)) {
-          if (s < j) {
-            rsTokPush(x, EK_LIT, 0, rsHashBytes(rsFnvByte(rsFnvByte(rsFnvOffset(), 3), T_INT), src, s, j, false), s);
+      for (let p = a; p <= e; p = add32(p, 1)) {
+        if (p === e || (p >= 0 && p < src.length && toI32(src[p]) === 46)) {
+          if (s < p) {
+            rsTokPush(x, EK_LIT, 0, j);
           }
-          if (j < e) {
-            rsTokPush(x, 46, 0, rsFnvByte(rsFnvByte(rsFnvOffset(), 1), 46), j);
+          if (p < e) {
+            rsTokPush(x, 46, 0, j);
           }
-          s = add32(j, 1);
+          s = add32(p, 1);
         }
       }
-    } else if (k === T_STR || k === T_BSTR || k === T_CSTR) {
-      rsTokPush(x, EK_LIT, 0, rsHashQuoted(rsFnvByte(rsFnvByte(rsFnvOffset(), 3), k), src, a, e), a);
-    } else {
-      const h = rsHashBytes(rsFnvByte(rsFnvByte(rsFnvOffset(), 3), k), src, a, e, false);
-      const dotEnd = k === T_FLOAT && e > a && scByte(src, sub32(e, 1)) === 46;
-      rsTokPush(x, EK_LIT, dotEnd ? LIT_DOT_END : 0, h, a);
+      n = x.n;
+      ks = x.k;
+      kws = x.kw;
+      lts = x.lt;
+      j++;
+      continue;
     }
-  }
-  // The delimiters, matched (the lexer has checked that they balance).
-  const ks = x.k;
-  const m = x.m;
-  const stack: i32[] = [];
-  let sp = 0;
-  for (let i = 0; i < ks.length && i < m.length; i++) {
-    const c = ks[i];
-    if (c === 40 || c === 91 || c === 123) {
-      if (sp >= 0 && sp < stack.length) {
-        stack[sp] = i;
-      } else {
-        stack.push(i);
-      }
-      if (sp < 2147483647) {
-        sp++;
-      }
-    } else if (c === 41 || c === 93 || c === 125) {
-      if (sp <= 0 || sp > stack.length) {
-        return false;
-      }
-      sp = sub32(sp, 1);
-      const o = sp >= 0 && sp < stack.length ? stack[sp] : -1;
-      if (o < 0 || o >= m.length) {
-        return false;
-      }
-      m[o] = i;
-      m[i] = o;
+    let pk = EK_LIT;
+    let pkw = 0;
+    if (k === T_IDENT) {
+      pk = EK_IDENT;
+      // `r#name` is not a keyword.
+      const raw = e > add32(a, 2) && scByte(src, a) === 114 && scByte(src, add32(a, 1)) === 35;
+      pkw = raw ? 0 : tkw[j];
+    } else if (k === T_LIFETIME) {
+      pk = EK_LIFETIME;
+    } else if (k === T_DOC_LINE_OUTER || k === T_DOC_BLOCK_OUTER) {
+      pk = EK_DOC_OUTER;
+    } else if (k === T_DOC_LINE_INNER || k === T_DOC_BLOCK_INNER) {
+      pk = EK_DOC_INNER;
+    } else if (k === T_FLOAT && e > a && scByte(src, sub32(e, 1)) === 46) {
+      pkw = LIT_DOT_END;
     }
+    if (n < 0 || n >= ks.length || n >= kws.length || n >= lts.length) {
+      fault();
+      return null;
+    }
+    ks[n] = pk;
+    kws[n] = pkw;
+    lts[n] = j;
+    n++;
+    j++;
   }
-  return sp === 0;
+  x.n = n;
+  for (let q = j; q >= 0 && q < first.length; q++) {
+    first[q] = n;
+  }
+  return x;
 };
 
-/** The comments of lexed source `t`, into `p`: what lies between its tokens but whitespace. */
-const rsCodeComments = (t: RsTokens, p: RsCodePrint): void => {
-  const src = t.src;
-  const n = t.n;
-  const lo = t.lo;
-  const hi = t.hi;
-  const nt = t.nt;
-  if (n > src.length) {
-    fault();
+/**
+ * Where print token `i` of `x`, of lexed token `j` at `src[a, e)`, starts
+ * and ends, into `x.sa` and `x.se`: a part of a split float, or a char of a
+ * punctuation token, or the whole token.
+ */
+const rsTokSpan = (x: RsCodeToks, i: i32, j: i32, a: i32, e: i32): void => {
+  x.sa = a;
+  x.se = e;
+  const first = x.first;
+  const j1 = add32(j, 1);
+  const f = j >= 0 && j < first.length ? first[j] : -1;
+  const f1 = j1 >= 0 && j1 < first.length ? first[j1] : -1;
+  const ks = x.k;
+  if (f < 0 || f1 < f || i < f || i >= f1 || i >= ks.length) {
     return;
   }
-  let from = 0;
-  for (let ti = 0; ti <= nt; ti = add32(ti, 1)) {
-    let to = n;
-    if (ti < nt) {
-      if (ti < 0 || ti >= lo.length || ti >= hi.length) {
-        fault();
-        return;
+  const t = x.t;
+  const kinds = t.kind;
+  const lk = j < kinds.length ? kinds[j] : -1;
+  if (lk === T_FLOAT && sub32(f1, f) > 1) {
+    // The parts as rsCodeToks makes them.
+    const src = t.src;
+    let q = f;
+    let s = a;
+    for (let p = a; p <= e; p = add32(p, 1)) {
+      if (p === e || (p >= 0 && p < src.length && toI32(src[p]) === 46)) {
+        if (s < p) {
+          if (q === i) {
+            x.sa = s;
+            x.se = p;
+            return;
+          }
+          q = add32(q, 1);
+        }
+        if (p < e) {
+          if (q === i) {
+            x.sa = p;
+            x.se = add32(p, 1);
+            return;
+          }
+          q = add32(q, 1);
+        }
+        s = add32(p, 1);
       }
-      to = lo[ti];
     }
-    let i = from;
-    while (i >= 0 && i < to && i < n) {
-      const c = toI32(src[i]);
-      if (rsIsWs(c)) {
-        i++;
-        continue;
+    return;
+  }
+  if (ks[i] < 256) {
+    x.sa = add32(a, sub32(i, f));
+    x.se = add32(x.sa, 1);
+  }
+};
+
+/** Where print token `i` of `x` is in its source, for FFDEBUG. */
+const rsTokAt = (x: RsCodeToks, i: i32): i32 => {
+  const lts = x.lt;
+  const t = x.t;
+  if (i < 0 || i >= x.n || i >= lts.length) {
+    return -1;
+  }
+  const j = lts[i];
+  if (j < 0 || j >= t.lo.length || j >= t.hi.length) {
+    return -1;
+  }
+  rsTokSpan(x, i, j, t.lo[j], t.hi[j]);
+  return x.sa;
+};
+
+/** The hash of print token `i` of `x`. */
+const rsTokHash = (x: RsCodeToks, i: i32): u64 => {
+  const ks = x.k;
+  const lts = x.lt;
+  if (i < 0 || i >= x.n || i >= ks.length || i >= lts.length) {
+    fault();
+    return 0;
+  }
+  const k = ks[i];
+  if (k < 256) {
+    return rsFnvByte(rsFnvByte(rsFnvOffset(), 1), k);
+  }
+  const t = x.t;
+  const j = lts[i];
+  const tlo = t.lo;
+  const thi = t.hi;
+  const tk = t.kind;
+  if (j < 0 || j >= tlo.length || j >= thi.length || j >= tk.length) {
+    fault();
+    return 0;
+  }
+  const src = t.src;
+  const a = tlo[j];
+  const e = thi[j];
+  const lk = tk[j];
+  if (k === EK_IDENT) {
+    let from = a;
+    // `r#name`: the name, unless it is a reserved word (pprust's is_raw_guess).
+    if (e > add32(a, 2) && scByte(src, a) === 114 && scByte(src, add32(a, 1)) === 35) {
+      let bare = rsKeywordOf(src, add32(a, 2), e);
+      if (bare === KW_GEN) {
+        bare = 1; // reserved at edition 2024
       }
-      const uw = c >= 128 ? rsUnicodeWsLen(src, n, i) : 0;
-      if (uw > 0) {
-        i = add32(i, uw);
-        continue;
+      if (!rsIsReserved(bare)) {
+        from = add32(a, 2);
       }
-      const d = scByte(src, add32(i, 1));
-      let e = add32(i, 1);
-      if (c === 47 && d === 47) {
-        e = i;
-        while (e < to && e < n && toI32(src[e]) !== 10) {
-          e++;
-        }
-      } else if (c === 47 && d === 42) {
-        e = skipBlockComment(src, n, i);
-        if (e < 0 || e > to) {
-          e = to;
-        }
-      } else {
-        // A shebang or a frontmatter: a run of text.
-        while (e >= 0 && e < to && e < n && !rsIsWs(toI32(src[e])) && rsUnicodeWsLen(src, n, e) === 0) {
-          e++;
-        }
-      }
-      if (e <= i) {
-        fault();
-        return;
-      }
-      p.addComment(rsHashBytes(rsFnvByte(rsFnvOffset(), 6), src, i, e, true));
-      i = e;
     }
-    if (ti < nt && ti >= 0 && ti < hi.length) {
-      from = hi[ti];
+    return rsHashBytes(rsFnvByte(rsFnvOffset(), 2), src, from, e, false);
+  }
+  if (k === EK_LIFETIME) {
+    return rsHashBytes(rsFnvByte(rsFnvOffset(), 5), src, a, e, false);
+  }
+  if (k === EK_DOC_OUTER || k === EK_DOC_INNER) {
+    return rsHashBytes(rsFnvByte(rsFnvByte(rsFnvOffset(), 4), lk), src, a, e, true);
+  }
+  if (lk === T_FLOAT) {
+    rsTokSpan(x, i, j, a, e);
+    if (x.sa !== a || x.se !== e) {
+      // A part of a split float: an integer.
+      return rsHashBytes(rsFnvByte(rsFnvByte(rsFnvOffset(), 3), T_INT), src, x.sa, x.se, false);
     }
   }
+  if (lk === T_STR || lk === T_BSTR || lk === T_CSTR) {
+    return rsHashQuoted(rsFnvByte(rsFnvByte(rsFnvOffset(), 3), lk), src, a, e);
+  }
+  return rsHashBytes(rsFnvByte(rsFnvByte(rsFnvOffset(), 3), lk), src, a, e, false);
+};
+
+/** Whether lexed token `i` of `a` and token `j` of `b` are the same token: their kind and bytes. */
+const rsSameTok = (a: RsTokens, i: i32, b: RsTokens, j: i32): boolean => {
+  const ak = a.kind;
+  const bk = b.kind;
+  const alo = a.lo;
+  const ahi = a.hi;
+  const blo = b.lo;
+  const bhi = b.hi;
+  if (
+    i < 0 ||
+    j < 0 ||
+    i >= a.nt ||
+    j >= b.nt ||
+    i >= ak.length ||
+    i >= alo.length ||
+    i >= ahi.length ||
+    j >= bk.length ||
+    j >= blo.length ||
+    j >= bhi.length ||
+    ak[i] !== bk[j]
+  ) {
+    return false;
+  }
+  const p = alo[i];
+  const pe = ahi[i];
+  const q = blo[j];
+  const qe = bhi[j];
+  if (sub32(pe, p) !== sub32(qe, q)) {
+    return false;
+  }
+  const as = a.src;
+  const bs = b.src;
+  if (p < 0 || q < 0 || pe > as.length || qe > bs.length) {
+    return false;
+  }
+  let y = q;
+  for (let x = p; x < pe && x < as.length && y >= 0 && y < bs.length; x++) {
+    if (as[x] !== bs[y]) {
+      return false;
+    }
+    y++;
+  }
+  return true;
+};
+
+// How far apart two token streams may get at one edit and still be aligned
+// past it, and how many equal tokens confirm a realignment.
+const RS_ALIGN_REACH: i32 = 24;
+const RS_ALIGN_CONFIRM: i32 = 3;
+
+/** Whether `a` from `i` and `b` from `j` hold RS_ALIGN_CONFIRM equal tokens, forward or backward. */
+const rsAlignsAt = (a: RsTokens, i: i32, b: RsTokens, j: i32, fwd: boolean): boolean => {
+  for (let r = 0; r < RS_ALIGN_CONFIRM; r++) {
+    const ii = fwd ? add32(i, r) : sub32(i, r);
+    const jj = fwd ? add32(j, r) : sub32(j, r);
+    if (r > 0 && (ii < 0 || ii >= a.nt) && (jj < 0 || jj >= b.nt)) {
+      return true;
+    }
+    if (!rsSameTok(a, ii, b, jj)) {
+      return false;
+    }
+  }
+  return true;
+};
+
+/**
+ * How many tokens of `a` from `i` are the same as the tokens of `b` from
+ * `j` (rsSameTok), each pair put in `amap` (rsAlignToks).
+ */
+const rsSameRun = (a: RsTokens, i0: i32, b: RsTokens, j0: i32, amap: i32[]): i32 => {
+  const ak = a.kind;
+  const alo = a.lo;
+  const ahi = a.hi;
+  const as = a.src;
+  const bk = b.kind;
+  const blo = b.lo;
+  const bhi = b.hi;
+  const bs = b.src;
+  const na = a.nt;
+  const nb = b.nt;
+  let i = i0;
+  let j = j0;
+  while (
+    i >= 0 &&
+    j >= 0 &&
+    i < na &&
+    j < nb &&
+    i < ak.length &&
+    i < alo.length &&
+    i < ahi.length &&
+    j < bk.length &&
+    j < blo.length &&
+    j < bhi.length &&
+    j < amap.length &&
+    ak[i] === bk[j]
+  ) {
+    const p = alo[i];
+    const pe = ahi[i];
+    const q0 = blo[j];
+    if (p < 0 || q0 < 0 || pe < p || sub32(pe, p) !== sub32(bhi[j], q0)) {
+      break;
+    }
+    let x = p;
+    let q = q0;
+    while (x < pe && x < as.length && q >= 0 && q < bs.length && as[x] === bs[q]) {
+      x++;
+      q++;
+    }
+    if (x !== pe) {
+      break;
+    }
+    amap[j] = i + 1;
+    i++;
+    j++;
+  }
+  return sub32(i, i0);
+};
+
+/** rsSameRun backward: from `i` down to `fi` in `a` and `j` down to `fj` in `b`. */
+const rsSameRunBack = (a: RsTokens, i0: i32, fi: i32, b: RsTokens, j0: i32, fj: i32, amap: i32[]): i32 => {
+  const ak = a.kind;
+  const alo = a.lo;
+  const ahi = a.hi;
+  const as = a.src;
+  const bk = b.kind;
+  const blo = b.lo;
+  const bhi = b.hi;
+  const bs = b.src;
+  let i = i0;
+  let j = j0;
+  while (
+    i >= fi &&
+    j >= fj &&
+    i >= 0 &&
+    j >= 0 &&
+    i < a.nt &&
+    j < b.nt &&
+    i < ak.length &&
+    i < alo.length &&
+    i < ahi.length &&
+    j < bk.length &&
+    j < blo.length &&
+    j < bhi.length &&
+    j < amap.length &&
+    ak[i] === bk[j]
+  ) {
+    const p = alo[i];
+    const pe = ahi[i];
+    const q0 = blo[j];
+    if (p < 0 || q0 < 0 || pe < p || sub32(pe, p) !== sub32(bhi[j], q0)) {
+      break;
+    }
+    let x = p;
+    let q = q0;
+    while (x < pe && x < as.length && q >= 0 && q < bs.length && as[x] === bs[q]) {
+      x++;
+      q++;
+    }
+    if (x !== pe) {
+      break;
+    }
+    amap[j] = i + 1;
+    i--;
+    j--;
+  }
+  return sub32(i0, i);
+};
+
+/**
+ * Pairs the lexed tokens of output `b` with equal tokens of input `a`: for
+ * each token of `b`, the index of its pair in `a` plus one, or 0. The
+ * pairing is a guess, forward and then backward past small edits; the
+ * check reuses it only where the paired tokens are the same.
+ */
+const rsAlignToks = (a: RsTokens, b: RsTokens): i32[] => {
+  const na = a.nt;
+  const nb = b.nt;
+  const amap = rsZeroI32s(nb);
+  let i = 0;
+  let j = 0;
+  while (i < na && j < nb) {
+    const r = rsSameRun(a, i, b, j, amap);
+    if (r > 0) {
+      i = add32(i, r);
+      j = add32(j, r);
+      continue;
+    }
+    let found = false;
+    for (let d = 1; d <= RS_ALIGN_REACH && !found; d++) {
+      for (let s = 0; s <= d && !found; s++) {
+        if (rsAlignsAt(a, add32(i, s), b, add32(j, sub32(d, s)), true)) {
+          i = add32(i, s);
+          j = add32(j, sub32(d, s));
+          found = true;
+        }
+      }
+    }
+    if (!found) {
+      break;
+    }
+  }
+  const fi = i;
+  const fj = j;
+  i = sub32(na, 1);
+  j = sub32(nb, 1);
+  while (i >= fi && j >= fj) {
+    const r = rsSameRunBack(a, i, fi, b, j, fj, amap);
+    if (r > 0) {
+      i = sub32(i, r);
+      j = sub32(j, r);
+      continue;
+    }
+    let found = false;
+    for (let d = 1; d <= RS_ALIGN_REACH && !found; d++) {
+      for (let s = 0; s <= d && !found; s++) {
+        const i2 = sub32(i, s);
+        const j2 = sub32(j, sub32(d, s));
+        if (i2 >= fi && j2 >= fj && rsAlignsAt(a, i2, b, j2, false)) {
+          i = i2;
+          j = j2;
+          found = true;
+        }
+      }
+    }
+    if (!found) {
+      break;
+    }
+  }
+  return amap;
+};
+
+/** Whether `amap` pairs every token of a `nb`-token output with the same token of an `na`-token input. */
+const rsAllPaired = (amap: i32[], na: i32, nb: i32): boolean => {
+  if (na !== nb || amap.length !== nb) {
+    return false;
+  }
+  for (let j = 0; j < amap.length; j++) {
+    if (amap[j] !== j + 1) {
+      return false;
+    }
+  }
+  return true;
+};
+
+/**
+ * For each lexed token of output `b`, the run of paired tokens it is in
+ * (each paired with the one after the previous one's pair), or -1. A float
+ * starts no run: whether it is split depends on the token before it.
+ */
+const rsPairRuns = (b: RsTokens, amap: i32[]): i32[] => {
+  const nb = b.nt;
+  const runs = rsZeroI32s(nb);
+  const kind = b.kind;
+  let run = -1;
+  let prev = -1;
+  for (let j = 0; j < nb && j < runs.length && j < amap.length && j < kind.length; j++) {
+    const i = sub32(amap[j], 1);
+    const next = prev >= 0 && i === add32(prev, 1);
+    if (i < 0 || (!next && kind[j] === T_FLOAT)) {
+      runs[j] = -1;
+      prev = -1;
+      continue;
+    }
+    if (!next) {
+      run = add32(run, 1);
+    }
+    runs[j] = run;
+    prev = i;
+  }
+  return runs;
+};
+
+/** The comments in `t.src[from, to)`, a gap between tokens, but whitespace: each `[cs[i], ce[i])`. */
+const rsGapComments = (t: RsTokens, from: i32, to: i32, cs: i32[], ce: i32[]): boolean => {
+  const src = t.src;
+  const n = t.n;
+  if (n > src.length) {
+    fault();
+    return false;
+  }
+  let i = from;
+  while (i >= 0 && i < to && i < n && i < src.length) {
+    const c = toI32(src[i]);
+    if (rsIsWs(c)) {
+      i++;
+      continue;
+    }
+    const uw = c >= 128 ? rsUnicodeWsLen(src, n, i) : 0;
+    if (uw > 0) {
+      i = add32(i, uw);
+      continue;
+    }
+    const d = scByte(src, add32(i, 1));
+    let e = add32(i, 1);
+    if (c === 47 && d === 47) {
+      e = i;
+      while (e >= 0 && e < to && e < n && e < src.length && toI32(src[e]) !== 10) {
+        e++;
+      }
+    } else if (c === 47 && d === 42) {
+      e = skipBlockComment(src, n, i);
+      if (e < 0 || e > to) {
+        e = to;
+      }
+    } else {
+      // A shebang or a frontmatter: a run of text.
+      while (e >= 0 && e < to && e < n && e < src.length && !rsIsWs(toI32(src[e])) && rsUnicodeWsLen(src, n, e) === 0) {
+        e++;
+      }
+    }
+    if (e <= i) {
+      fault();
+      return false;
+    }
+    cs.push(i);
+    ce.push(e);
+    i = e;
+  }
+  return true;
+};
+
+/**
+ * The comments of lexed source `t`, what lies between its tokens but
+ * whitespace: each `[cs[i], ce[i])`. Between two tokens that is the
+ * comments the lexer passed over (RsTokens.cs), and before the first a
+ * shebang or a frontmatter too, which is scanned for.
+ */
+const rsCommentRanges = (t: RsTokens, cs: i32[], ce: i32[]): boolean => {
+  let from = 0;
+  if (t.shebang > 0 || t.front > 0) {
+    const lo = t.lo;
+    const first = t.nt > 0 && lo.length > 0 ? lo[0] : t.n;
+    if (!rsGapComments(t, 0, first, cs, ce)) {
+      return false;
+    }
+    from = first;
+  }
+  const tcs = t.cs;
+  const tce = t.ce;
+  for (let i = 0; i < tcs.length && i < tce.length; i++) {
+    const s = tcs[i];
+    const e = tce[i];
+    if (s >= from) {
+      cs.push(s);
+      ce.push(e);
+    }
+  }
+  return true;
+};
+
+/** Adds the comments `[cs[i], ce[i])` of `src` to `p`, by their non-whitespace text. */
+const rsAddComments = (src: u8[], cs: i32[], ce: i32[], p: RsCodePrint): void => {
+  for (let i = 0; i < cs.length && i < ce.length; i++) {
+    p.addComment(rsHashBytes(rsFnvByte(rsFnvOffset(), 6), src, cs[i], ce[i], true));
+  }
+};
+
+/** The comments of lexed source `t`, into `p`. */
+const rsCodeComments = (t: RsTokens, p: RsCodePrint): void => {
+  const cs: i32[] = [];
+  const ce: i32[] = [];
+  rsCommentRanges(t, cs, ce);
+  rsAddComments(t.src, cs, ce, p);
+};
+
+/** Whether the bytes `a[p, pe)` are `b[q, qe)`. */
+const rsSameBytesAt = (a: u8[], p: i32, pe: i32, b: u8[], q: i32, qe: i32): boolean => {
+  if (sub32(pe, p) !== sub32(qe, q) || p < 0 || q < 0) {
+    return false;
+  }
+  let y = q;
+  for (let x = p; x < pe && x < a.length && y < b.length; x++) {
+    if (a[x] !== b[y]) {
+      return false;
+    }
+    y++;
+  }
+  return true;
+};
+
+/** Whether lexed sources `a` and `b` hold the same comments, as multisets of their non-whitespace text. */
+const rsSameComments = (a: RsTokens, b: RsTokens): boolean => {
+  const as: i32[] = [];
+  const ae: i32[] = [];
+  const bs: i32[] = [];
+  const be: i32[] = [];
+  if (!rsCommentRanges(a, as, ae) || !rsCommentRanges(b, bs, be)) {
+    return false;
+  }
+  // The same comments in the same order are the same multiset.
+  let same = as.length === bs.length;
+  for (let i = 0; same && i < as.length && i < ae.length && i < bs.length && i < be.length; i++) {
+    same = rsSameBytesAt(a.src, as[i], ae[i], b.src, bs[i], be[i]);
+  }
+  if (same) {
+    return true;
+  }
+  const pa = new RsCodePrint();
+  const pb = new RsCodePrint();
+  rsAddComments(a.src, as, ae, pa);
+  rsAddComments(b.src, bs, be, pb);
+  return pa.comSum === pb.comSum && pa.comMix === pb.comMix && pa.nCom === pb.nCom;
+};
+
+// The walks' modes: every group walked; an output's, which leaves out the
+// groups it can pair with the input's (RsCodeWalk.emitGroup); an input's,
+// which leaves out the groups the output's left out with the same kind.
+const WM_ALL: i32 = 0;
+const WM_OUT: i32 = 1;
+const WM_IN: i32 = 2;
+
+/** What the two walks of rsKeptCode share: the pairing, and the groups left out. */
+class RsCodeSkip {
+  // The output's lexed tokens' pairs plus one (rsAlignToks) and runs (rsPairRuns).
+  amap: i32[];
+  runs: i32[];
+  // The input's print tokens' first print token of each lexed token.
+  firstIn: i32[];
+  // For each input print token, the kind plus one of the group opened
+  // there that the output's walk left out, and the output's token.
+  gk: i32[];
+  at: i32[];
+  constructor(amap: i32[], runs: i32[], firstIn: i32[], nIn: i32) {
+    this.amap = amap;
+    this.runs = runs;
+    this.firstIn = firstIn;
+    this.gk = rsZeroI32s(nIn);
+    this.at = rsZeroI32s(nIn);
+  }
+}
+
+/** The token that stands for a group the output's token `o` opens, of kind `gk`, which both walks left out. */
+const rsLeftOut = (o: i32, gk: i32): u64 => {
+  const h = rsFnvByte(rsFnvByte(rsFnvByte(rsFnvOffset(), 8), gk), o & 255);
+  return rsMix(rsFold(h, toU64(o >= 0 ? o : 0)));
 };
 
 /** The canonical walk over one source's print tokens (the rules at the top of this file). */
@@ -466,9 +1080,13 @@ class RsCodeWalk {
   abiC: u64;
   bracketOpen: u64;
   bracketClose: u64;
-  constructor(x: RsCodeToks, p: RsCodePrint) {
+  // WM_ALL, or what rsKeptCode's walks leave out (emitGroup), with `skip`.
+  mode: i32 = 0;
+  skip: RsCodeSkip;
+  constructor(x: RsCodeToks, p: RsCodePrint, skip: RsCodeSkip) {
     this.x = x;
     this.p = p;
+    this.skip = skip;
     this.abiC = rsLitHashStr(T_STR, '"C"');
     this.bracketOpen = rsFnvByte(rsFnvByte(rsFnvOffset(), 1), 91);
     this.bracketClose = rsFnvByte(rsFnvByte(rsFnvOffset(), 1), 93);
@@ -494,7 +1112,7 @@ class RsCodeWalk {
 
   mAt(i: i32): i32 {
     const m = this.x.m;
-    if (i >= 0 && i < m.length) {
+    if (i >= 0 && i < this.x.n && i < m.length) {
       return m[i];
     }
     fault();
@@ -502,24 +1120,15 @@ class RsCodeWalk {
   }
 
   hAt(i: i32): u64 {
-    const h = this.x.h;
-    if (i >= 0 && i < h.length) {
-      return h[i];
-    }
-    fault();
-    return 0;
+    return rsTokHash(this.x, i);
   }
 
   emit(i: i32): void {
-    const at = this.x.at;
-    this.p.seq.push(this.hAt(i));
-    this.p.at.push(i >= 0 && i < at.length ? at[i] : -1);
+    this.p.add(this.hAt(i), this.p.track ? rsTokAt(this.x, i) : -1);
   }
 
   emitHash(h: u64, i: i32): void {
-    const at = this.x.at;
-    this.p.seq.push(h);
-    this.p.at.push(i >= 0 && i < at.length ? at[i] : -1);
+    this.p.add(h, this.p.track ? rsTokAt(this.x, i) : -1);
   }
 
   /** The hash of tokens [a, e) folded after `h`. */
@@ -922,8 +1531,83 @@ class RsCodeWalk {
     return -1;
   }
 
-  /** Emits the delimited group opened at `o` of kind `gk`, nested parentheses collapsed. */
-  emitGroup(o0: i32, gk: i32): void {
+  /**
+   * Emits the delimited group opened at `o` of kind `gk`. What it emits
+   * depends on its tokens, `gk`, the two tokens before it (callLike) and
+   * the one after it, and nothing else. So rsKeptCode's walks may leave out
+   * a group of the output whose tokens from two before to one after are
+   * one run of pairs of the input's, if the input's walk leaves out its pair
+   * with the same `gk`: each writes one token for it (rsLeftOut), and both
+   * would write the same tokens and units in its place.
+   */
+  emitGroup(o: i32, gk: i32): void {
+    const mode = this.mode;
+    if (mode === WM_OUT) {
+      const i = this.pairOf(o);
+      const sk = this.skip;
+      const sgk = sk.gk;
+      const sat = sk.at;
+      if (i >= 0 && i < sgk.length && i < sat.length) {
+        sgk[i] = add32(gk, 1);
+        sat[i] = o;
+        this.emitHash(rsLeftOut(o, gk), o);
+        return;
+      }
+    } else if (mode === WM_IN) {
+      const sk = this.skip;
+      const sgk = sk.gk;
+      const sat = sk.at;
+      if (o >= 0 && o < sgk.length && o < sat.length && sgk[o] === add32(gk, 1)) {
+        this.emitHash(rsLeftOut(sat[o], gk), o);
+        return;
+      }
+    }
+    this.emitGroupHere(o, gk);
+  }
+
+  /** The input's print token paired with the output's group at `o` and the tokens around it, or -1 (emitGroup). */
+  pairOf(o: i32): i32 {
+    const x = this.x;
+    const lts = x.lt;
+    const sk = this.skip;
+    const runs = sk.runs;
+    const amap = sk.amap;
+    const c = this.mAt(o);
+    const before = sub32(o, 2);
+    const after = add32(c, 1);
+    if (
+      c <= o ||
+      after >= x.n ||
+      before < 0 ||
+      before >= lts.length ||
+      o < 0 ||
+      o >= lts.length ||
+      after < 0 ||
+      after >= lts.length
+    ) {
+      return -1;
+    }
+    const jb = lts[before];
+    const ja = lts[after];
+    const j = lts[o];
+    if (jb < 0 || jb >= runs.length || ja < 0 || ja >= runs.length || j < 0 || j >= amap.length) {
+      return -1;
+    }
+    const r = runs[jb];
+    if (r < 0 || runs[ja] !== r) {
+      return -1;
+    }
+    // Lexed token `j` is a pair, and so are the print tokens it makes.
+    const i = sub32(amap[j], 1);
+    const first = x.first;
+    const firstIn = sk.firstIn;
+    if (i < 0 || i >= firstIn.length || j >= first.length) {
+      return -1;
+    }
+    return add32(firstIn[i], sub32(o, first[j]));
+  }
+
+  emitGroupHere(o0: i32, gk: i32): void {
     let o = o0;
     let c = this.mAt(o);
     if (gk === GK_PAREN && !this.callLike(o)) {
@@ -1196,14 +1880,65 @@ class RsCodeWalk {
 
 /** Prints the code of lexed source `t` into `p`; `p.bad` when it cannot be printed. */
 export const rsCodePrint = (t: RsTokens, p: RsCodePrint): void => {
-  const x = new RsCodeToks();
-  if (!rsCodeToks(t, x)) {
+  const x = rsCodeToks(t);
+  if (x === null) {
     p.bad = true;
     return;
   }
   rsCodeComments(t, p);
-  const w = new RsCodeWalk(x, p);
-  w.walk(0, toI32(x.k.length), GK_FILE, -1);
+  const w = new RsCodeWalk(x, p, new RsCodeSkip([], [], [], 0));
+  w.walk(0, x.n, GK_FILE, -1);
+};
+
+/** Whether print `b`, compared with print `a` as it was made, is of the same code. */
+const rsSameCodeSeen = (a: RsCodePrint, b: RsCodePrint): boolean =>
+  b.ok && b.pos === toI32(a.seq.length) && a.unitSum === b.unitSum && a.unitMix === b.unitMix && a.nUnit === b.nUnit;
+
+/**
+ * Whether lexed input `a` and its output `b` hold the same code: what
+ * rsSameCode answers for their prints, made faster. The tokens are paired
+ * (rsAlignToks), and the same tokens throughout are the same code. Else
+ * the output's walk leaves out the groups it pairs with the input's, and
+ * the input's those of them it walks with the same kind (emitGroup): prints
+ * that agree so are of the same code. Prints that do not are made again in
+ * full and compared, for the answer rsSameCode gives.
+ */
+export const rsKeptCode = (a: RsTokens, b: RsTokens): boolean => {
+  if (a.failed || b.failed || !rsSameComments(a, b)) {
+    return false;
+  }
+  const amap = rsAlignToks(a, b);
+  if (rsAllPaired(amap, a.nt, b.nt)) {
+    return true;
+  }
+  const xa = rsCodeToks(a);
+  const xb = rsCodeToks(b);
+  if (xa === null || xb === null) {
+    return false;
+  }
+  const skip = new RsCodeSkip(amap, rsPairRuns(b, amap), xa.first, xa.n);
+  const pb = new RsCodePrint();
+  const wb = new RsCodeWalk(xb, pb, skip);
+  wb.mode = WM_OUT;
+  wb.walk(0, xb.n, GK_FILE, -1);
+  const pa = new RsCodePrint();
+  pa.cmp = true;
+  pa.ref = pb.seq;
+  const wa = new RsCodeWalk(xa, pa, skip);
+  wa.mode = WM_IN;
+  wa.walk(0, xa.n, GK_FILE, -1);
+  if (rsSameCodeSeen(pb, pa)) {
+    return true;
+  }
+  // Every group, as rsSameCode compares them.
+  const none = new RsCodeSkip([], [], [], 0);
+  const fa = new RsCodePrint();
+  new RsCodeWalk(xa, fa, none).walk(0, xa.n, GK_FILE, -1);
+  const fb = new RsCodePrint();
+  fb.cmp = true;
+  fb.ref = fa.seq;
+  new RsCodeWalk(xb, fb, none).walk(0, xb.n, GK_FILE, -1);
+  return rsSameCodeSeen(fa, fb);
 };
 
 /** Whether two prints are of the same code. */

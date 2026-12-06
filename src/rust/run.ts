@@ -9,7 +9,7 @@ import { rsDump } from "./dump";
 import { rsFormatSource, rsHasTrailingWhitespaceError } from "./format";
 import { RsTokens, rsLex } from "./lexer";
 import { RsParser } from "./parser";
-import { RsCodePrint, rsCodePrint, rsSameCode, rsSameCodeWhy } from "./samecode";
+import { RsCodePrint, rsCodePrint, rsKeptCode, rsSameCode, rsSameCodeWhy } from "./samecode";
 import { rsConfigWithMaxWidth } from "./shape";
 import { add32, newU8s } from "../core/arr";
 import { fault } from "../core/fault";
@@ -137,7 +137,6 @@ export const formatRust = (e: RustEngine, path: string, src0: u8[], n0: i32, out
   // The run must have kept the code (samecode.ts): one that did not is a
   // nishfmt bug, and the file is left as it was.
   if (e.checkCode && !rsSameBytes(src, n, b)) {
-    const before = new RsCodePrint();
     const t0 = r.tokens;
     const tb = t0 !== null ? t0 : new RsTokens(src, n, e.edition);
     if (t0 === null) {
@@ -153,15 +152,20 @@ export const formatRust = (e: RustEngine, path: string, src0: u8[], n0: i32, out
       fault();
       return false;
     }
-    rsCodePrint(tb, before);
-    const after = new RsCodePrint();
     const nb = toI32(b.length);
     const ta = new RsTokens(b, nb, e.edition);
     rsLex(ta);
-    rsCodePrint(ta, after);
-    if (!rsSameCode(before, after)) {
+    if (!rsKeptCode(tb, ta)) {
       if (e.debug) {
-        console.error(`${path}: formatting would change the code: ${rsSameCodeWhy(before, after)}`);
+        // The prints in full, to say where they differ.
+        const before = new RsCodePrint();
+        before.track = true;
+        rsCodePrint(tb, before);
+        const after = new RsCodePrint();
+        after.track = true;
+        rsCodePrint(ta, after);
+        const why = rsSameCode(before, after) ? "the prints agree" : rsSameCodeWhy(before, after);
+        console.error(`${path}: formatting would change the code: ${why}`);
       }
       fault();
       return false;

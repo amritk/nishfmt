@@ -208,6 +208,18 @@ bare trait object; `#[derive]` merging; `extern` as `extern "C"`;
 index float `x.0.1` as `x.0 .1`; the indentation after a `\` line
 continuation in a string; and unicode whitespace between tokens.
 
+Most of an output's tokens are its input's, and `rsKeptCode` answers what
+that comparison answers with less work. It pairs the output's lexed tokens
+with the input's (`rsAlignToks`): the same tokens throughout are the same
+code. Otherwise the output's walk leaves out each group whose tokens, from
+two before it to one after it, are one run of pairs, since what a group
+prints depends on nothing else, and writes a marker for it; the input's
+walk leaves out the same groups when it reaches them with the same kind,
+and compares its print with the output's as it goes. Prints that differ
+are made again in full and compared, so a difference the shortcut cannot
+vouch for gets the full comparison's answer. The comments come from the
+lexer (`RsTokens.cs`), compared in order before as a multiset.
+
 Over `bench/work/corpus/rust` and `rust2`, the inputs and the references,
 the check finds nothing. Each
 allowance has a guard: an ordinary case that fails under a one-line
@@ -766,10 +778,15 @@ with let chains that now parse and are formatted.
 The code check (`samecode.ts`) and the lost-comment test in `pushRewrite`
 cost about 28% more CPU on `rust/raw` (user time at `-j 1`, the median of
 five interleaved runs, both builds without PGO: 5.93 s before, 7.58 s
-after; callgrind over every 40th file: 988M instructions to 1300M). The
-check runs only on files the run changes, reuses the input's tokens, and
-lexes the output once; the rest is the canonical walk and its hashes, which
-no one place dominates.
+after; callgrind over every 40th file: 988M instructions to 1300M).
+Pairing the tokens (`rsKeptCode`, "The code check") took about a third of
+that off: over every 40th file 1091M instructions without the check,
+1432M with the full prints, 1330M paired; at `-j 1`, the median of 15
+interleaved pairs on a loaded machine, 9.14 s to 8.65 s, against 7.68 s
+without the check. The check runs only on files the run changes and reuses
+the input's tokens; what is left is lexing the output (about 85M of those
+instructions), the print tokens (57M), and the alignment and the groups the
+walks cannot leave out. The lost-comment test is about 11M.
 
 rustfmt given file arguments also formats each file's out-of-line modules,
 so the batch numbers include some repeated work; stdin per file is the
