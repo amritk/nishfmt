@@ -121,13 +121,28 @@ file. Never pin a skip with a `.expected` equal to the input.
 
 **A fault case is `tests/cases/<lang>/fault_<name>.<ext>`, with no
 `.expected`**: a file a formatter is known to write different code for, which
-the language's `samecode.ts` (C++, Java, Kotlin) must catch. `tests/run.sh` requires the "formatter
-fault" message and an unchanged file; once the formatter is fixed, the case
-becomes an ordinary one.
+the language's code check (`src/<lang>/samecode.ts`; Ruby's
+`src/ruby/samecomments.ts`) must catch. `tests/run.sh` requires the
+"formatter fault" message and an unchanged file; once the formatter is
+fixed, the case becomes an ordinary one.
 
 **The worker-crash cases in `tests/run.sh` take a worker down with
 `NISHFMT_TEST_CRASH`** (see the comment above `crash_src`): no formatter
 panics on any input, so the trigger is a panic `src/main.ts` raises on purpose.
+
+**nishfmt formats; it never deletes or changes code.** It changes layout,
+comment wrapping and the meaning-preserving normalizations the reference
+makes by design (sorted or unused imports, trailing commas, modifier order,
+quote style, RuboCop's safe corrections), and nothing else. Where the
+reference drops or changes code (a comment, an attribute, a modifier, a
+string's contents), that is a bug in the reference, not a layout to port:
+nishfmt keeps the code, laid out as the reference lays out the nearest form
+it handles, and neither copies the loss nor skips the file. The case's
+`.expected` is that output, and the language's NOTES says what the
+reference does when run on it. Every language checks each output against
+its input (`src/<lang>/samecode.ts`, Ruby's `samecomments.ts`), allowing
+only the normalizations it lists, and reports a mismatch as a formatter
+fault; a check that fires on a corpus file is a nishfmt bug to fix.
 
 **A file the reference rejects may be formatted.** The objective is that the
 reference finds nothing to change once nishfmt has run, not that nishfmt
