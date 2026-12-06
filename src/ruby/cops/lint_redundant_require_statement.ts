@@ -156,6 +156,21 @@ const lrrsWholeLine = (src: RbSource, s: i32, e: i32): boolean => {
   return true;
 };
 
+/** Where the comment after `e` on its line starts, or -1 for none. */
+const lrrsCommentAfter = (src: RbSource, e: i32): i32 => {
+  const le = src.lineEnd(src.line(e));
+  for (let i = e; i < le; i++) {
+    const c = src.at(i);
+    if (c === 35) {
+      return i;
+    }
+    if (!(c === 32 || c === 9 || c === 13 || c === 12 || c === 11)) {
+      return -1;
+    }
+  }
+  return -1;
+};
+
 export class CopLintRedundantRequireStatement {
   c: RbCop;
 
@@ -183,7 +198,14 @@ export class CopLintRedundantRequireStatement {
         k.insertAfter(a.exS(p), a.exE(p), "\nend");
         k.remove(a.exS(n), rbSpaceEnd(src, a.exE(n), 2, true, false, false));
       } else {
-        k.remove(lrrsStatementRemovalS(src, a.exS(n), a.exE(n)), lrrsStatementRemovalE(src, a.exS(n), a.exE(n)));
+        const c = lrrsWholeLine(src, a.exS(n), a.exE(n)) ? lrrsCommentAfter(src, a.exE(n)) : -1;
+        if (c >= 0) {
+          // RuboCop removes the line with the comment on it (nishfmt keeps
+          // the comment, where the statement stood).
+          k.remove(a.exS(n), c);
+        } else {
+          k.remove(lrrsStatementRemovalS(src, a.exS(n), a.exE(n)), lrrsStatementRemovalE(src, a.exS(n), a.exE(n)));
+        }
       }
       this.c.commit(k);
     }

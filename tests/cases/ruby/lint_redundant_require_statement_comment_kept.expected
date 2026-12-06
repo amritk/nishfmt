@@ -1,0 +1,7 @@
+# frozen_string_literal: true
+
+# we need sets
+def build
+  # for Fiber
+  Set.new
+end

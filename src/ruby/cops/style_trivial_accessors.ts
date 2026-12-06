@@ -4,6 +4,7 @@
 // Ported from RuboCop 1.92.3 (MIT License, Copyright (c) 2012-24 Bozhidar
 // Batsov).
 
+import { rbCommentsOutside } from "../help";
 import {
   F_KEYWORD,
   NT_ARG,
@@ -150,6 +151,13 @@ export class CopStyleTrivialAccessors {
         }
         const indent = ind.join("");
         k.replace(a.exS(n), a.exE(n), `class << self\n${indent}  ${acc}\n${indent}end`);
+      }
+      // RuboCop drops the method's comments (`def a=(a) # :nodoc:`); nishfmt
+      // writes them on lines of their own above the accessor.
+      const kept = rbCommentsOutside(src, a.exS(n), a.exE(n), 0, 0);
+      if (kept.length > 0) {
+        const ls = src.lineStart(src.line(a.exS(n)));
+        k.insertBefore(ls, ls, kept);
       }
       this.c.commit(k);
     }

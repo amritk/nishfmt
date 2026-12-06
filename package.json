@@ -515,6 +515,7 @@
       "src/ruby/registry.ts",
       "src/ruby/rewriter.ts",
       "src/ruby/run.ts",
+      "src/ruby/samecomments.ts",
       "src/ruby/source.ts",
       "src/ruby/tables.ts",
       "src/ruby/team.ts",

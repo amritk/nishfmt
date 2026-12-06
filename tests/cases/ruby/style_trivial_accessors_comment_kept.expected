@@ -1,0 +1,15 @@
+# frozen_string_literal: true
+
+# Fetches specs.
+class Fetcher
+  # :nodoc:
+  class << self
+    attr_writer :fetcher
+  end
+
+  # :nodoc:
+  attr_writer :installing
+
+  # the name it was given
+  attr_reader :name
+end

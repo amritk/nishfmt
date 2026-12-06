@@ -1,0 +1,14 @@
+# frozen_string_literal: true
+
+def load(name)
+  value = cache[name]
+  # not cached yet
+  value ||= fetch(name)
+  value
+end
+
+def proxy(env)
+  uri = env['HTTP_PROXY']
+  uri ||= env['CGI_HTTP_PROXY'] # none set
+  uri
+end

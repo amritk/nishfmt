@@ -100,3 +100,36 @@ export const rbAtOff = (src: RbSource, x: i32, k: i32): i32 => {
   }
   return -1;
 };
+
+/**
+ * The comments in [s, e) but those in [ks, ke), each on a line of its own
+ * at the indentation of the line `s` is on: what a correction that replaces
+ * [s, e) with [ks, ke) would drop (RuboCop's do), for nishfmt's to write
+ * above the line.
+ */
+export const rbCommentsOutside = (src: RbSource, s: i32, e: i32, ks: i32, ke: i32): string => {
+  const ls = src.lineStart(src.line(s));
+  let ind = ls;
+  while (ind < s && (src.at(ind) === 32 || src.at(ind) === 9)) {
+    ind++;
+  }
+  const indent = src.src(ls, ind);
+  let out = "";
+  const commS = src.commS;
+  const commE = src.commE;
+  for (let i = 0; i < commS.length && i < commE.length; i++) {
+    const cs = commS[i];
+    const ce = commE[i] > src.n ? src.n : commE[i];
+    if (cs < s || cs >= e || (cs >= ks && cs < ke)) {
+      continue;
+    }
+    const t = src.src(cs, ce);
+    if (t.startsWith("=begin")) {
+      // (An `=begin` comment starts its line, and ends with one.)
+      out = t.endsWith("\n") ? `${out}${t}` : `${out}${t}\n`;
+    } else {
+      out = `${out}${indent}${t}\n`;
+    }
+  }
+  return out;
+};
