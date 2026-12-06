@@ -1,0 +1,10 @@
+// why
+/* a */
+/* b */
+import java.util.List;
+import java.util.Map;
+
+class C {
+  List<String> x;
+  Map<String, String> m;
+}

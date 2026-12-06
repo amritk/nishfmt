@@ -12,6 +12,7 @@ import { fault, faulted } from "../core/fault";
 import { stableSort } from "../core/sort";
 import { Out } from "../core/out";
 import { GInput } from "../gdoc/input";
+import { gscByte, gscOffset } from "../gdoc/samecode";
 import { JTree, LIT_STRING, N_BINARY, N_LITERAL, N_MEMBER_SELECT, OP_PLUS } from "./ast";
 
 const COLUMN_LIMIT: i32 = 100;
@@ -234,6 +235,29 @@ export class StringWrapper {
       repls.push(this.wrapLong(x));
     }
     return repls;
+  }
+
+  /**
+   * Whether each replacement spells the string its literals spelled.
+   * StringWrapper.wrap parses its result and throws ("Something has gone
+   * terribly wrong") when the tree changed, which a split can do: a piece
+   * that ends in a short octal escape joins the digits after it (`"\1" +
+   * "23"` becomes `"\123"`). gjf then fails, and nishfmt leaves the file.
+   */
+  keepingValues(repls: Repl[]): Repl[] {
+    const src = this.inp.src;
+    const kept: Repl[] = [];
+    for (const r of repls) {
+      const before = swChainValue(gscOffset(), src, r.start, r.end);
+      const text: u8[] = [];
+      for (let i = 0; i < toI32(r.text.length); i++) {
+        text.push(toU8(r.text.charCodeAt(i)));
+      }
+      if (swChainValue(gscOffset(), text, 0, toI32(text.length)) === before) {
+        kept.push(r);
+      }
+    }
+    return kept;
   }
 
   /** applyReplacements: writes the parsed text with `repls` applied into `out`. */
@@ -464,6 +488,75 @@ export class StringWrapper {
     return result;
   }
 }
+
+const swIsOctal = (c: i32): boolean => c >= 48 && c <= 55;
+
+/**
+ * `h` with the value of a literal's text `s[a, e)` hashed in: an octal escape
+ * as its value (after a byte UTF-8 never has), any other escape as written,
+ * and with `lines`, a backslash before a line break as nothing (a text
+ * block's).
+ */
+export const swLiteralValue = (h0: u64, s: u8[], a: i32, e: i32, lines: boolean): u64 => {
+  let h = h0;
+  let i = a < 0 ? 0 : a;
+  while (i >= 0 && i < e && i < s.length) {
+    const c = toI32(s[i]);
+    const i1 = i + 1;
+    if (c !== 92 || i1 >= e || i1 >= s.length) {
+      h = gscByte(h, c);
+      i = i1;
+      continue;
+    }
+    const d = toI32(s[i1]);
+    if (lines && d === 10) {
+      i = i1 + 1;
+      continue;
+    }
+    if (!swIsOctal(d)) {
+      h = gscByte(gscByte(h, 92), d);
+      i = i1 + 1;
+      continue;
+    }
+    // \[0-7], \[0-7][0-7], \[0-3][0-7][0-7].
+    let v = d - 48;
+    let j = i1 + 1;
+    const most = d <= 51 ? 3 : 2;
+    let k = 1;
+    while (k < most && j < e && j < s.length && swIsOctal(toI32(s[j]))) {
+      v = (v << 3) | (toI32(s[j]) - 48);
+      j++;
+      k++;
+    }
+    h = gscByte(gscByte(h, 254), v);
+    i = j;
+  }
+  return h;
+};
+
+/**
+ * `h` with the values of the string literals in `s[a, e)` hashed in, one
+ * after the other: what a `+` chain of them spells.
+ */
+export const swChainValue = (h0: u64, s: u8[], a: i32, e: i32): u64 => {
+  let h = h0;
+  let i = a < 0 ? 0 : a;
+  while (i >= 0 && i < e && i < s.length) {
+    if (toI32(s[i]) !== 34) {
+      i++;
+      continue;
+    }
+    // A literal: to its closing quote.
+    const from = i + 1;
+    let j = from;
+    while (j >= 0 && j < e && j < s.length && toI32(s[j]) !== 34) {
+      j = toI32(s[j]) === 92 ? add32(j, 2) : j + 1;
+    }
+    h = swLiteralValue(h, s, from, j, false);
+    i = add32(j, 1);
+  }
+  return h;
+};
 
 /** The keys of the TreeRangeMap the replacements are put into, as [start, end) pairs in order: a later range splits what it overlaps. */
 export const replacementRanges = (repls: Repl[]): i32[] => {

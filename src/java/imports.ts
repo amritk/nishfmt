@@ -223,6 +223,13 @@ export class ImportFixer {
         const c = impBefore(imp, imps[q]);
         if (c === 0) {
           dup = true;
+          // The set keeps the first, and with it only the first's trailing
+          // comment: gjf drops this one's. nishfmt keeps it, after the
+          // first's, as the trailing comment lines gjf moves with an import.
+          if (!isBlankString(imp.trailing)) {
+            const kept = imps[q];
+            kept.trailing = impJoinTrailing(kept.trailing, imp.trailing, sep);
+          }
           break;
         }
         if (c < 0) {
@@ -426,7 +433,19 @@ export class ImportFixer {
     const n = inp.n;
     const sep = guessSeparator(src, n);
     out.n = 0;
-    let at = 0;
+    // gjf deletes an unused import's text, and a comment inside it with it.
+    // nishfmt keeps each such comment, on a line of its own before the first
+    // import: a comment between imports would end them (ImportOrderer's
+    // "Imports not contiguous"), and one before them is the prefix it keeps.
+    const firstStart = t.len(imports) > 0 ? atI32(t.start, t.at(imports, 0)) : 0;
+    out.range(src, 0, firstStart);
+    let at = firstStart;
+    for (let i = 0; i < t.len(imports) && i < fate.length; i++) {
+      if (fate[i] === 1) {
+        const imp = t.at(imports, i);
+        this.keepComments(inp, atI32(t.start, imp), atI32(t.end, imp), sep, out);
+      }
+    }
     let any = false;
     for (let i = 0; i < t.len(imports) && i < fate.length; i++) {
       if (fate[i] !== 1) {
@@ -463,6 +482,23 @@ export class ImportFixer {
     }
     out.range(src, at, n);
     return 1;
+  }
+
+  /** Writes each comment among bytes [a, e) of `inp`, then `sep`, to `out`. */
+  private keepComments(inp: GInput, a: i32, e: i32, sep: string, out: Out): void {
+    const tPos = inp.tPos;
+    const tEnd = inp.tEnd;
+    const tFlags = inp.tFlags;
+    for (let k = 0; k < inp.nToks && k < tPos.length && k < tEnd.length && k < tFlags.length; k++) {
+      const p = tPos[k];
+      if (p >= e) {
+        return;
+      }
+      if (p >= a && (tFlags[k] & (TF_LINE_COMMENT | TF_BLOCK_COMMENT)) !== 0) {
+        out.range(inp.src, p, tEnd[k]);
+        out.str(sep);
+      }
+    }
   }
 
   private unmark(inp: GInput, t: JTree, q: i32, used: NameSet): void {
@@ -631,6 +667,26 @@ const matchesAt = (src: u8[], at: i32, s: string): boolean => {
     p = p + 1;
   }
   return true;
+};
+
+/**
+ * The trailing text of an import that keeps `more`, a repeated import's, as
+ * well: `more` from its first comment on, on the line after `kept`'s
+ * comments, or `more` itself when `kept` has none.
+ */
+const impJoinTrailing = (kept: string, more: string, sep: string): string => {
+  if (isBlankString(kept)) {
+    return more;
+  }
+  let a = 0;
+  const m = toI32(more.length);
+  while (a < m && isJavaWs(more.charCodeAt(a))) {
+    a++;
+  }
+  const k = toI32(kept.length);
+  const last = k > 0 ? kept.charCodeAt(k - 1) : 0;
+  const head = last === 10 || last === 13 ? kept : kept + sep;
+  return head + more.substring(a, m);
 };
 
 const isBlankString = (s: string): boolean => {

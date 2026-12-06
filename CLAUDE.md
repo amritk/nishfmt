@@ -121,7 +121,7 @@ file. Never pin a skip with a `.expected` equal to the input.
 
 **A fault case is `tests/cases/<lang>/fault_<name>.<ext>`, with no
 `.expected`**: a file a formatter is known to write different code for, which
-`src/cpp/samecode.ts` must catch. `tests/run.sh` requires the "formatter
+the language's `samecode.ts` (C++, Java) must catch. `tests/run.sh` requires the "formatter
 fault" message and an unchanged file; once the formatter is fixed, the case
 becomes an ordinary one.
 

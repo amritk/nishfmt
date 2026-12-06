@@ -1,0 +1,9 @@
+package a;
+
+import java.util.List; // lists
+import java.util.Map; // maps
+
+class C {
+  List<String> x;
+  Map<String, String> m;
+}

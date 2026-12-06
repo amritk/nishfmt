@@ -36,7 +36,7 @@ const jIsDigit = (c: i32): boolean => c >= 48 && c <= 57;
 const jIsIdentChar = (c: i32): boolean => jIsLetter(c) || jIsDigit(c);
 
 /** The length of the longest Java operator at `src[i]` (javac's grouping). */
-const opLength = (src: u8[], i: i32, n: i32): i32 => {
+export const opLength = (src: u8[], i: i32, n: i32): i32 => {
   if (i < 0 || i >= src.length) {
     fault();
     return 1;

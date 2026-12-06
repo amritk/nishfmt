@@ -20,6 +20,7 @@ import { partialFormat } from "./partial";
 import { reorderModifiers } from "./modifiers";
 import { JavaCleanups, cleanupComments } from "./cleanups";
 import { fault } from "../core/fault";
+import { JscPrint, jscPrint, jscSame } from "./samecode";
 
 /** One worker's reusable Java state. */
 export class JavaEngine {
@@ -36,7 +37,15 @@ export class JavaEngine {
   cleanups: JavaCleanups;
   root: i32 = -1;
   debug: boolean = false;
+  // A second token table, to check that a run kept the code (samecode.ts):
+  // the prints of the input and of the output, and scratch for comments.
+  chk: GInput;
+  before: JscPrint = new JscPrint();
+  after: JscPrint = new JscPrint();
+  scratch: Out;
   constructor() {
+    this.chk = new GInput();
+    this.scratch = new Out(256);
     this.imports = new ImportFixer();
     this.buf1 = new Out(1 << 12);
     this.buf2 = new Out(1 << 12);
@@ -83,6 +92,8 @@ export const formatJava = (e: JavaEngine, path: string, src0: u8[], n0: i32, out
     }
     return false;
   }
+  // The input's code, for the check at the end (jKeptCode).
+  jscPrint(e.inp, e.before, e.scratch);
   if (!parseJava(e, path)) {
     return false;
   }
@@ -167,7 +178,8 @@ export const formatJava = (e: JavaEngine, path: string, src0: u8[], n0: i32, out
     if (lexJava(e.inp, fmt, toI32(fmt.length))) {
       const root2 = e.parser.parse();
       if (!e.parser.err) {
-        let repls = e.wrapper.replacements("\n");
+        // (A replacement that would change a string's value is not made.)
+        let repls = e.wrapper.keepingValues(e.wrapper.replacements("\n"));
         if (repls.length > 0) {
           // getFormatReplacements(input, ranges): the text is formatted again
           // and the regions around the ranges are taken from that.
@@ -201,7 +213,7 @@ export const formatJava = (e: JavaEngine, path: string, src0: u8[], n0: i32, out
             if (e.parser.err) {
               return false;
             }
-            repls = e.wrapper.replacements("\n");
+            repls = e.wrapper.keepingValues(e.wrapper.replacements("\n"));
           }
           e.wrapper.apply(repls, e.buf3);
           res = e.buf3;
@@ -230,7 +242,42 @@ export const formatJava = (e: JavaEngine, path: string, src0: u8[], n0: i32, out
       }
     }
   }
+  // A run that changed the file must have kept its code: one that did not
+  // is a nishfmt bug or a change google-java-format makes to the code, and
+  // the file is left as it was.
+  if (!jSameBytes(src0, n0, out.buf, out.n)) {
+    const differs = jKeptCode(e, out);
+    if (differs !== 0) {
+      if (e.debug) {
+        console.error(`${path}: the output's code is not the input's (${differs})`);
+      }
+      fault();
+      return false;
+    }
+  }
   return true;
+};
+
+const jSameBytes = (a: u8[], an: i32, b: u8[], bn: i32): boolean => {
+  if (an !== bn) {
+    return false;
+  }
+  for (let i = 0; i < an && i < a.length && i < b.length; i++) {
+    if (a[i] !== b[i]) {
+      return false;
+    }
+  }
+  return an <= a.length && an <= b.length;
+};
+
+/** 0 when `out` keeps the code of the input (printed into `e.before`), else what differs (samecode.ts's jscSame; -1, a text that does not lex). */
+const jKeptCode = (e: JavaEngine, out: Out): i32 => {
+  const chk = e.chk;
+  if (!lexJava(chk, out.buf, out.n)) {
+    return -1;
+  }
+  jscPrint(chk, e.after, e.scratch);
+  return jscSame(e.before, e.after, chk);
 };
 
 /** Parses the lexed text into `e.root`; answers false on a syntax error. */
