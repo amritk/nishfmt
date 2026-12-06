@@ -168,16 +168,23 @@ generates it.
 ## Keeping the code
 
 nishfmt formats; it does not change the code. google-java-format changes it
-in three places, and there nishfmt keeps every token and comment and lays
-the kept code out the way gjf lays out the nearest form it handles. Each
-case's `.expected` is nishfmt's output, which main at 4bf1edc does not
-write; the last column says what gjf 2.0.0 does when run on that output:
+in one place, and there nishfmt keeps every token and lays the kept code out
+the way gjf lays out the nearest form it handles. The case's `.expected` is
+nishfmt's output, which main at 4bf1edc does not write; the last column says
+what gjf 2.0.0 does when run on that output:
 
 | Case | What gjf does | gjf on nishfmt's output |
 | --- | --- | --- |
-| `import_repeated_comment` | ImportOrderer keeps one of two equal imports (an `ImmutableSortedSet`), and with it only the first one's trailing comment: a repeat's goes. nishfmt appends it to the kept import's (`impJoinTrailing` in `src/java/imports.ts`), as the trailing comment lines gjf moves with an import. Looks unintended | unchanged |
-| `unused_import_comment` | RemoveUnusedImports deletes an unused import's whole range, the comments inside it with it. nishfmt writes those comments before the first import (`keepComments`). Looks unintended: nothing checks for comments | unchanged |
 | `string_split_octal` | StringWrapper re-flows `"\0" + "1..."` into literals that spell `"\01..."`, an octal escape with another value; gjf's own check then fails ("Something has gone terribly wrong", exit 1), on the input and on nishfmt's output alike. nishfmt leaves a chain whose value a re-flow would change as it is (`keepingValues` in `src/java/strings.ts`) and wraps the rest. A bug in gjf, which its check catches | rejects it (exit 1), as it rejects the input |
+
+The imports gjf removes by design go with their own comments, as gjf
+removes them, and nishfmt does the same (`src/java/imports.ts`, a port):
+
+| Case | What gjf does |
+| --- | --- |
+| `unused_import_comment_dropped` | `RemoveUnusedImports.buildReplacements` deletes an unused import from its start to its end (`getEndPosition`, after the `;`), then the spaces and one line break after it: a comment inside that range goes, one after the `;` stays (`// kept`), and trails the import before once the line is gone |
+| `import_repeated_comment_dropped` | `ImportOrderer.scanImports` adds each import, with its trailing text (the spaces, a line break, and the `//` comment lines that follow, `Import.trailing`), to an `ImmutableSortedSet` ordered by type and name, which keeps the first of two equal imports: the second goes with its trailing comment lines (`// second`, `// own line`). A `/* */` comment after an import is no part of it and stays (`/* blk */`) |
+| `import_repeated_unused_comment_dropped` | the two together: once RemoveUnusedImports deleted the unused imports after a repeated one, their trailing comment lines (`// u`, `// own`) are the repeat's, and go with it |
 
 ### The safety net
 
@@ -190,8 +197,14 @@ hashes the code tokens in order and the comments' text apart from them;
 what gjf changes by design is allowed, each allowance listed at the top of
 the module, and the comment text goes through `src/gdoc/samecode.ts`, which
 Kotlin shares. A mismatch is a formatter fault: the file is left as it was
-and nishfmt reports it. It catches each change in the table above with its
-fix reverted, and fires on no file of either corpus.
+and nishfmt reports it. It catches `string_split_octal` with its fix
+reverted, and fires on no file of either corpus.
+
+The comments among the imports are a multiset of words, less the words of
+the comments that go with a removed import: those inside an import that
+went, and the trailing comment lines (`jscTrail`, as `scanImports` reads
+them) of a repeated import that went, with those of the unused imports
+after it that RemoveUnusedImports deleted.
 
 Javadoc's paragraph markup counts as reflow: JavadocFormatter infers `<p>`
 at a blank line, drops it before the first text, standardizes `<P>` and
@@ -206,10 +219,13 @@ last three):
 
 | Allowance | Mutation | Guards that fail |
 | --- | --- | --- |
-| imports as a set | compared in order | `net_import_order`, `net_import_implicit`, `import_repeated_comment` |
+| imports as a set | compared in order | `net_import_order`, `net_import_implicit`, `import_repeated_comment_dropped` |
 | an import that went was unused | the removal check always fires | `net_import_unused`, `pass_order_unused_import` |
 | ... or from `java.lang` or the file's package | `free` not read | `net_import_implicit` |
-| comments among the imports, as words | the region test off | `net_import_order`, `import_repeated_comment` |
+| comments among the imports, as words | the region test off | `net_import_order`, `import_repeated_comment_dropped` |
+| ... less those inside an unused import | `left.take(own[j])` gone for an import that went | `unused_import_comment_dropped` |
+| ... and a repeat's trailing comment lines | `left.take(trail[j])` gone | `import_repeated_comment_dropped`, `import_repeated_unused_comment_dropped` |
+| ... with those of the unused imports deleted after it | `left.take(cont[x])` gone | `import_repeated_unused_comment_dropped` |
 | a `;` after an import | the import loop stops at it | `net_import_semicolon` |
 | a run of modifiers, sorted | not sorted | `net_modifier_order` |
 | a redundant `;` | kept | `cleanup_redundant_semicolons` |
@@ -227,10 +243,7 @@ core, the median of 7 interleaved runs, went from 8.54 s to 9.40 s of CPU
 (on a shared machine). A lighter lex of the output, the input printed only
 when needed, and keeping the lex when ImportOrderer writes the same text
 brought a run back under main's before the check (9.45 s against 9.77 s,
-5 pairs; instructions on a quarter of the corpus 18.38 G against 18.50 G). In the language corpus one file now differs from gjf's
-output, `DoubleStaticImport.java`, for `import_repeated_comment`'s reason: a
-repeated static import's `// dup` is kept, and gjf leaves nishfmt's output
-unchanged.
+5 pairs; instructions on a quarter of the corpus 18.38 G against 18.50 G).
 
 ## Files that are not UTF-8
 

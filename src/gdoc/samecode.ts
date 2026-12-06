@@ -91,6 +91,24 @@ export class GscBag {
     return this.n === o.n && this.sum === o.sum && this.mix === o.mix;
   }
 
+  /** Makes this bag `o`'s copy. */
+  copy(o: GscBag): void {
+    this.sum = o.sum;
+    this.mix = o.mix;
+    this.n = o.n;
+  }
+
+  /**
+   * Takes `o`'s hashes out of this bag (the sums wrap). A bag that did not
+   * hold them all stands for no multiset, and is the same as one that does
+   * but by chance.
+   */
+  take(o: GscBag): void {
+    this.sum = this.sum - o.sum;
+    this.mix = this.mix - o.mix;
+    this.n = sub32(this.n, o.n);
+  }
+
   clear(): void {
     this.sum = 0;
     this.mix = 0;

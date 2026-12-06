@@ -15,9 +15,14 @@
 //   code names it, outside a member select), from java.lang or from the
 //   file's own package;
 // - comments between the package declaration and the first type, but
-//   javadoc: a line comment moves with the import it follows, and one in a
-//   removed or repeated import moves before the imports or after the one
-//   kept (src/java/imports.ts), so they are a multiset of words;
+//   javadoc: a line comment moves with the import it follows, so they are a
+//   multiset of words; and the words of an import's own comments go with
+//   the import: RemoveUnusedImports deletes an unused import's text,
+//   `import` to `;`, and the comments inside it (not the ones after it), and
+//   ImportOrderer's set keeps the first of two equal imports, the second's
+//   trailing comment lines (Import.trailing) going with it, among them the
+//   lines that follow it once RemoveUnusedImports deleted the imports after
+//   it (jscTrail);
 // - a run of modifiers: ModifierOrderer sorts it, so it is compared sorted;
 // - a redundant semicolon, one after `;`, `{`, `}` or `:` or first in the
 //   file: the cleanups drop it; and one after the last import, which
@@ -62,13 +67,88 @@ export class JscPrint {
   imps: u64[]; // each import declaration
   names: u64[]; // its simple name (`*` for an import on demand)
   free: boolean[]; // whether it imports from java.lang or the file's package
+  // Each import's comments, as words: those inside it; its trailing comment
+  // lines, and the import whose `import` they run up to (or -1); and the
+  // lines that trail it once RemoveUnusedImports deleted it, and the import
+  // those run up to.
+  own: GscBag[];
+  trail: GscBag[];
+  link: i32[];
+  cont: GscBag[];
+  contLink: i32[];
+  left: GscBag = new GscBag(); // scratch
   walk: JscWalk = new JscWalk(); // scratch
   constructor() {
     this.imps = [];
     this.names = [];
     this.free = [];
+    this.own = [];
+    this.trail = [];
+    this.link = [];
+    this.cont = [];
+    this.contLink = [];
   }
 }
+
+/** A run of comment lines after an import: bytes [a, e), and where the scan stopped. */
+class JscSpan {
+  a: i32 = 0;
+  e: i32 = 0;
+  stop: i32 = 0;
+}
+
+/** The length of the line break at `src[i]` (`\r\n`, `\n` or `\r`), or 0. */
+const jscBreak = (src: u8[], n: i32, i: i32): i32 => {
+  const c = i >= 0 && i < n && i < src.length ? toI32(src[i]) : -1;
+  if (c === 10) {
+    return 1;
+  }
+  if (c !== 13) {
+    return 0;
+  }
+  const k = add32(i, 1);
+  return k >= 0 && k < n && k < src.length && toI32(src[k]) === 10 ? 2 : 1;
+};
+
+/** `src[i]`, or -1 past `n`. */
+const jscByteAt = (src: u8[], n: i32, i: i32): i32 => (i >= 0 && i < n && i < src.length ? toI32(src[i]) : -1);
+
+/**
+ * The `//` comment lines from byte `from` of `src` that ImportOrderer's
+ * scanImports reads as an import's trailing text (Import.trailing), into
+ * `r`: from `from`, just after the import's `;`, its other `;`s, the spaces
+ * and one line break, then each `//` comment that starts right there, with
+ * the one line break after it. With `deleted`, `from` ends an import
+ * RemoveUnusedImports deleted, its spaces (but no tab) and one line break
+ * with it: the text after them goes on the lines that trail the import
+ * before.
+ */
+const jscTrail = (src: u8[], n: i32, from: i32, deleted: boolean, r: JscSpan): void => {
+  let i = from;
+  if (!deleted) {
+    while (jscByteAt(src, n, i) === 59) {
+      i = add32(i, 1);
+    }
+  }
+  for (;;) {
+    const c = jscByteAt(src, n, i);
+    if (c !== 32 && (deleted || (c !== 9 && c !== 12))) {
+      break;
+    }
+    i = add32(i, 1);
+  }
+  i = add32(i, jscBreak(src, n, i));
+  r.a = i;
+  r.e = i;
+  while (jscByteAt(src, n, i) === 47 && jscByteAt(src, n, add32(i, 1)) === 47) {
+    while (i < n && jscByteAt(src, n, i) !== 10 && jscByteAt(src, n, i) !== 13) {
+      i = add32(i, 1);
+    }
+    r.e = i;
+    i = add32(i, jscBreak(src, n, i));
+  }
+  r.stop = i;
+};
 
 /** The hash of an import on demand's name, which no identifier has. */
 const jscStarName = (): u64 => gscByte(gscOffset(), 42);
@@ -290,6 +370,13 @@ export const jscPrint = (inp: GInput, p: JscPrint, buf: Out): void => {
   p.imps = [];
   p.names = [];
   p.free = [];
+  p.own = [];
+  p.trail = [];
+  p.link = [];
+  p.cont = [];
+  p.contLink = [];
+  const impAt: i32[] = [];
+  const impEnd: i32[] = [];
   let q = start;
   while (q < nc && (w.is(q, "import") || w.isOp(q, 59))) {
     if (w.isOp(q, 59)) {
@@ -312,6 +399,8 @@ export const jscPrint = (inp: GInput, p: JscPrint, buf: Out): void => {
       k++;
     }
     unit = gscByte(unit, 59);
+    impAt.push(w.at(q));
+    impEnd.push(k < nc ? w.end(k) : n);
     p.imps.push(unit);
     p.names.push(star ? jscStarName() : name);
     p.free.push(w.qualifierIs(q, k, star, javaLang) || (pk >= 0 && w.qualifierIs(q, k, star, pkg)));
@@ -319,6 +408,30 @@ export const jscPrint = (inp: GInput, p: JscPrint, buf: Out): void => {
   }
   const areaEnd = q;
   const regionEnd = q < nc ? w.at(q) : n;
+  // Each import's trailing comment lines, as the input has them and once
+  // it is deleted.
+  const nImp = toI32(impAt.length);
+  const trailAt: i32[] = [];
+  const trailEnd: i32[] = [];
+  const contAt: i32[] = [];
+  const contEnd: i32[] = [];
+  const span = new JscSpan();
+  for (let j = 0; j < nImp && j < impEnd.length; j++) {
+    const nx = add32(j, 1);
+    const next = nx >= 0 && nx < nImp && nx < impAt.length ? impAt[nx] : -1;
+    const from = impEnd[j];
+    jscTrail(src, n, from, false, span);
+    trailAt.push(span.a);
+    trailEnd.push(span.e);
+    p.link.push(span.stop === next ? nx : -1);
+    jscTrail(src, n, from, true, span);
+    contAt.push(span.a);
+    contEnd.push(span.e);
+    p.contLink.push(span.stop === next ? nx : -1);
+    p.own.push(new GscBag());
+    p.trail.push(new GscBag());
+    p.cont.push(new GscBag());
+  }
   // The code tokens.
   let h = gscOffset();
   let nTok = 0;
@@ -455,6 +568,9 @@ export const jscPrint = (inp: GInput, p: JscPrint, buf: Out): void => {
     if (!javadoc && a >= regionStart && a < regionEnd) {
       // Allowance: the comments among the imports, as words.
       gscWords(p.words, buf.buf, buf.n);
+      jscImportWords(a, impAt, impEnd, p.own, buf);
+      jscImportWords(a, trailAt, trailEnd, p.trail, buf);
+      jscImportWords(a, contAt, contEnd, p.cont, buf);
       continue;
     }
     // (No mark between comments: a wrapped line comment is two.)
@@ -676,6 +792,67 @@ class JscWalk {
   }
 }
 
+/** Adds the words of comment text `buf` at byte `a` to `bags[j]`, for the range [`ats[j]`, `ends[j]`) that holds `a`. */
+const jscImportWords = (a: i32, ats: i32[], ends: i32[], bags: GscBag[], buf: Out): void => {
+  for (let j = 0; j < ats.length && j < ends.length && j < bags.length; j++) {
+    if (a >= ats[j] && a < ends[j]) {
+      gscWords(bags[j], buf.buf, buf.n);
+      return;
+    }
+  }
+};
+
+/**
+ * The words of the comments among the imports of `a` (the input's print)
+ * that the output keeps, given its imports `bi`, into `a.left`: all but
+ * those of an import that went (RemoveUnusedImports deletes the text of
+ * an unused import, comments inside it included) and of a repeated
+ * import (ImportOrderer's ImmutableSortedSet keeps the first of two equal
+ * imports, and only its trailing comment lines).
+ */
+const jscKeptWords = (a: JscPrint, bi: u64[]): boolean => {
+  const ai = a.imps;
+  const left = a.left;
+  left.copy(a.words);
+  const own = a.own;
+  const trail = a.trail;
+  const link = a.link;
+  const cont = a.cont;
+  const contLink = a.contLink;
+  const m = ai.length;
+  if (own.length !== m || trail.length !== m || link.length !== m || cont.length !== m || contLink.length !== m) {
+    fault();
+    return false;
+  }
+  for (let j = 0; j < ai.length && j < own.length && j < trail.length && j < link.length; j++) {
+    const u = ai[j];
+    const oj = own[j];
+    const tj = trail[j];
+    let x = link[j];
+    if (bi.indexOf(u) < 0) {
+      left.take(oj);
+      continue;
+    }
+    if (ai.indexOf(u) === j) {
+      continue;
+    }
+    left.take(oj);
+    left.take(tj);
+    // The lines of the deleted imports after it trail it too.
+    while (x > j && x >= 0 && x < ai.length && x < cont.length && x < contLink.length) {
+      const ux = ai[x];
+      const cx = cont[x];
+      const next = contLink[x];
+      if (bi.indexOf(ux) >= 0) {
+        break;
+      }
+      left.take(cx);
+      x = next;
+    }
+  }
+  return true;
+};
+
 /**
  * Whether an identifier of the lexed file `inp`, outside its package and
  * import declarations, hashes to `name`: RemoveUnusedImports keeps an import
@@ -743,11 +920,11 @@ export const jscSame = (a: JscPrint, b: JscPrint, outInp: GInput): i32 => {
   if (a.com !== b.com) {
     return 2;
   }
-  if (!a.words.same(b.words)) {
-    return 3;
-  }
   const ai = a.imps;
   const bi = b.imps;
+  if (!jscKeptWords(a, bi) || !a.left.same(b.words)) {
+    return 3;
+  }
   for (let j = 0; j < toI32(bi.length); j++) {
     if (ai.indexOf(bi[j]) < 0) {
       return 4;

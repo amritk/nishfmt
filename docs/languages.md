@@ -16,8 +16,9 @@ ordering, the javadoc formatter, and long-string wrapping with the partial
 reformat google-java-format runs before it. Constructs javac 21 rejects,
 such as module imports and value classes, are left untouched; the notes are
 in `tools/java/NOTES.md`. Where google-java-format would change the code
-(a comment in a repeated or unused import, a string re-flow that changes an
-escape), nishfmt keeps it, and a changed file whose code is not the input's
+(a string re-flow that changes an escape), nishfmt keeps it; an unused import goes
+with the comments inside it and a repeated one with its trailing comment
+lines, as google-java-format removes them. A changed file whose code is not the input's
 is a formatter fault (`src/java/samecode.ts`; the notes' "Keeping the
 code"). The corpus is the Java sources of public
 repositories as found (the first corpus, `bench/corpus/repos.txt`), 7627
