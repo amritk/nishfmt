@@ -493,7 +493,8 @@ const swHoistStrayImports = (f: SwFormatter): boolean => {
         hoisted.push(t);
       }
       // A comment between two of the group's imports that belongs to neither goes with them:
-      // SwiftFormat drops it with the group's lines.
+      // SwiftFormat drops it with the group's lines. (parseImports gives an import the comment
+      // lines above it, so no file is known to have one there.)
       if (q + 1 < items.length) {
         const gapHi = items[q + 1].lo;
         if (r.hi < gapHi && f.hasCommentIn(r.hi, gapHi)) {
@@ -556,8 +557,9 @@ export const swRuleSortImports = (f: SwFormatter): boolean => {
         final.push(toks[q]);
       }
     }
-    // A comment between two imports that belongs to neither (one that duplicateImports kept
-    // where it removed an import) goes after them: SwiftFormat's replacement drops it.
+    // A comment between two imports that belongs to neither goes after them: SwiftFormat's
+    // replacement drops it. (parseImports gives an import the comment lines above it, so no
+    // file is known to have one there.)
     for (let q = 1; q < nr && q < rs.length; q++) {
       const gapLo = rs[q - 1].hi;
       const gapHi = rs[q].lo;
@@ -613,23 +615,12 @@ const swIsSubset = (a: string[], b: string[]): boolean => {
 };
 
 /**
- * Removes the import in [lo, hi), a duplicate. SwiftFormat removes the comment lines above it
- * and a comment after it on its line with it; nishfmt keeps them: the lines above stay where
- * they are, and a comment after the import takes its place. The rule goes on to parse the
- * imports again and passes over one with a comment in it, so the range goes whole and the
- * comments come back once the rule is done (removeCodeHeld), and the rule decides as
- * SwiftFormat does.
+ * Removes the import in [lo, hi), a duplicate, with its own comments: parseImports extends an
+ * import's range over the comment lines above it and the comment after it on its line, and
+ * SwiftFormat removes the range whole.
  */
 const swRemoveImport = (f: SwFormatter, lo: i32, hi: i32): void => {
-  let from = lo;
-  const code = f.indexInType(SW_T_NON_SPACE_OR_COMMENT_OR_LINEBREAK, lo, hi);
-  if (code > lo) {
-    const lb = f.indexBefore(SW_T_LINEBREAK, code);
-    if (lb > lo) {
-      from = lb;
-    }
-  }
-  f.removeCodeHeld(lo, hi, from);
+  f.dropTokens(lo, hi);
 };
 
 /** Where import r's range starts now (duplicateImports). */
@@ -760,5 +751,4 @@ export const swRuleDuplicateImports = (f: SwFormatter): void => {
     }
     swRemoveImportGroupLines(f, r, r);
   }
-  f.restoreHeld();
 };

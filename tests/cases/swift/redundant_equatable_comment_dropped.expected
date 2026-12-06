@@ -1,10 +1,6 @@
 struct S: Equatable {
     let a: Int
 
-    // MARK: - Equatable
-
-    // Compares a.
-
     // MARK: - Other
 
     func z() {}

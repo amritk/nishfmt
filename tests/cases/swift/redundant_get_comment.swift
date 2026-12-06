@@ -6,9 +6,17 @@ struct S {
     }
   }
 
-  var b: Int {
-    get /* getter */ {
+  var b: Int { // b's note
+    get {
       2
+    }
+    // after the getter
+  }
+
+  var d: Int {
+    // d's getter
+    get /* g */ {
+      4
     } // end of get
   }
 }

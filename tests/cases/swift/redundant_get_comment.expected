@@ -4,9 +4,13 @@ struct S {
         1
     }
 
-    var b: Int {
-        /* getter */
+    var b: Int { // b's note
         2
-        // end of get
+        // after the getter
+    }
+
+    var d: Int {
+        // d's getter
+        4
     }
 }

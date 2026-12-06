@@ -278,7 +278,7 @@ export const swRuleRedundantInit = (f: SwFormatter): void => {
       continue;
     }
     if (f.tok(open, SW_START, "(")) {
-      f.removeCode(toI32(toU32(initIndex) + 1), open);
+      f.dropTokens(toI32(toU32(initIndex) + 1), open);
     }
     let endOfTypeIndex = startOfTypeIndex;
     for (let q = dotIndex - 1; q >= startOfTypeIndex; q = toI32(toU32(q) - 1)) {
@@ -288,6 +288,7 @@ export const swRuleRedundantInit = (f: SwFormatter): void => {
         break;
       }
     }
-    f.removeCode(toI32(toU32(endOfTypeIndex) + 1), toI32(toU32(initIndex) + 1));
+    // `.init`, with the comments between the type and `init`.
+    f.dropTokens(toI32(toU32(endOfTypeIndex) + 1), toI32(toU32(initIndex) + 1));
   }
 };

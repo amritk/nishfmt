@@ -1,6 +1,5 @@
 func testReassignment() {
-    let c // note
-        = 12
+    let c = 12
     c = 32
     _ = c
 }

@@ -40,7 +40,7 @@ import {
 } from "./token";
 import { add32, sub32 } from "../core/arr";
 import { fault } from "../core/fault";
-import { SW_NET_COMMENT, SW_NET_LEN, swNetBase, swNetClass, swNetHash, swNetMix } from "./samecode";
+import { SW_NET_COMMENT, SW_NET_DROPPED, SW_NET_LEN, swNetBase, swNetClass, swNetHash, swNetMix } from "./samecode";
 
 /** The line after a linebreak's original line (its aux value). */
 const swLineAfter = (v: i32): i32 => {
@@ -78,9 +78,6 @@ export class SwFormatter {
   refLo: i32[];
   refHi: i32[];
   refLive: boolean[];
-  // removeCodeHeld's comments, each with the reference (a handle) to the place they go back to.
-  heldAt: i32[];
-  heldToks: SwTok[][];
   // Incremented on every change (Formatter.mutationCount).
   mutations: i32 = 0;
   path: string = "";
@@ -120,6 +117,8 @@ export class SwFormatter {
   // The net's ledger (samecode.ts): what the edits since lgReset removed and inserted, per
   // class a count and two sums of hashes, each wrapping.
   lg: u64[];
+  // Whether the edit under way is dropTokens': its comments enter the ledger as dropped.
+  lgDrop: boolean = false;
 
   constructor(t: SwTokList) {
     this.t = t;
@@ -127,8 +126,6 @@ export class SwFormatter {
     this.refLo = [];
     this.refHi = [];
     this.refLive = [];
-    this.heldAt = [];
-    this.heldToks = [];
     this.enc = [];
     this.eoVal = [];
     this.eoGen = [];
@@ -166,8 +163,8 @@ export class SwFormatter {
     const h = swNetHash(s, c === SW_NET_COMMENT);
     const m = swNetMix(h);
     const lg = this.lg;
-    const b = swNetBase(c);
-    if (b < 0 || b > 9 || lg.length < SW_NET_LEN) {
+    const b = swNetBase(c === SW_NET_COMMENT && this.lgDrop ? SW_NET_DROPPED : c);
+    if (b < 0 || b > 12 || lg.length < SW_NET_LEN) {
       fault();
       return;
     }
@@ -755,6 +752,24 @@ export class SwFormatter {
     this.bump();
   }
 
+  /**
+   * removeTokens(in: lo ..< hi) where SwiftFormat removes a construct on purpose with its own
+   * comments: the comments go too, entered in the ledger as dropped (samecode.ts allows that
+   * only of the rules it names).
+   */
+  dropTokens(lo: i32, hi: i32): void {
+    this.lgDrop = true;
+    this.removeTokens(lo, hi);
+    this.lgDrop = false;
+  }
+
+  /** replaceTokens(in: lo ..< hi, with: toks), dropping the comments there as dropTokens does. */
+  dropReplaceTokens(lo: i32, hi: i32, toks: SwTok[]): void {
+    this.lgDrop = true;
+    this.replaceTokens(lo, hi, toks);
+    this.lgDrop = false;
+  }
+
   /** Whether a comment token lies in [lo, hi). */
   hasCommentIn(lo: i32, hi: i32): boolean {
     for (let j = lo < 0 ? 0 : lo; j < hi && j < this.count(); j++) {
@@ -766,9 +781,10 @@ export class SwFormatter {
   }
 
   /**
-   * removeTokens(in: lo ..< hi), but for the comments there: where SwiftFormat deletes code
-   * with the comments in it or after it on its line, nishfmt keeps the comments where the code
-   * was (a `//` comment with its linebreak), apart by a space, and later rules lay them out.
+   * removeTokens(in: lo ..< hi), but for the comments there: where SwiftFormat rewrites code
+   * into another form and deletes the comments in it or after it on its line, nishfmt keeps the
+   * comments where the code was (a `//` comment with its linebreak), apart by a space, and
+   * later rules lay them out.
    */
   removeCode(lo: i32, hi: i32): void {
     if (!this.hasCommentIn(lo, hi)) {
@@ -776,45 +792,6 @@ export class SwFormatter {
       return;
     }
     this.replaceTokens(lo, hi, this.codeKeep(lo, hi));
-  }
-
-  /**
-   * removeCode(lo, hi), but for a rule whose later steps must see the tokens SwiftFormat's do:
-   * the range goes as removeTokens takes it, and the comments come back where it was (after
-   * `above`, tokens before the range that stay) at restoreHeld.
-   */
-  removeCodeHeld(lo: i32, hi: i32, above: i32): void {
-    const from = above < lo ? lo : above > hi ? hi : above;
-    if (!this.hasCommentIn(lo, hi)) {
-      this.removeTokens(lo, hi);
-      return;
-    }
-    const keep = this.slice(lo, from);
-    for (const t of this.codeKeep(from, hi)) {
-      keep.push(t);
-    }
-    this.removeTokens(lo, hi);
-    this.heldAt.push(this.ref(lo, lo));
-    this.heldToks.push(keep);
-  }
-
-  /** Puts back the comments removeCodeHeld took, each where its range was. */
-  restoreHeld(): void {
-    const at = this.heldAt;
-    const toks = this.heldToks;
-    this.heldAt = [];
-    this.heldToks = [];
-    for (let q = 0; q < at.length && q < toks.length; q++) {
-      const h = at[q];
-      const ts = toks[q];
-      const p = this.refLoOf(h);
-      this.unref(h);
-      if (p < 0 || p > this.count()) {
-        fault();
-        return;
-      }
-      this.insertToks(ts, p);
-    }
   }
 
   /** The tokens removeCode leaves in place of [lo, hi): its comments, laid out. */

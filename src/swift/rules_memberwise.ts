@@ -454,7 +454,8 @@ export const swRuleRedundantMemberwiseInit = (f: SwFormatter): void => {
         break;
       }
     }
-    f.removeCode(s, toI32(toU32(e) + 1));
+    // The declaration's range, with its leading comments.
+    f.dropTokens(s, toI32(toU32(e) + 1));
   }
   swReleaseDecls(f, all);
 };

@@ -1,6 +1,4 @@
 public import D // warn d
-
-// warn d2
 internal import B
 private import A
 private import C

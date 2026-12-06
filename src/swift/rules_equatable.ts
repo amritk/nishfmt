@@ -30,10 +30,8 @@ import {
   SW_OP,
   SW_OP_INFIX,
   SW_OP_POSTFIX,
-  SW_SPACE,
   SW_START,
   SW_T_NON_SPACE_OR_COMMENT_OR_LINEBREAK,
-  SW_T_NON_SPACE_OR_LINEBREAK,
 } from "./token";
 
 // Token indices, token counts and line numbers stay below the token count, far from the
@@ -295,20 +293,8 @@ export const swRuleRedundantEquatable = (f: SwFormatter): void => {
     if (nonEquatable) {
       continue;
     }
-    // SwiftFormat removes the comments before the declaration and in it with it; nishfmt keeps
-    // them, and the linebreaks after the declaration that part them from the next.
-    const lo = swDeclLo(f, fn);
-    const hi = toI32(toU32(swDeclHi(f, fn)) + 1);
-    let start = f.indexInType(SW_T_NON_SPACE_OR_COMMENT_OR_LINEBREAK, lo, hi);
-    const end = f.lastIndexInType(SW_T_NON_SPACE_OR_LINEBREAK, lo, hi);
-    if (start >= lo && end >= start && f.hasCommentIn(lo, hi)) {
-      while (start > lo && f.k(toI32(toU32(start) - 1)) === SW_SPACE) {
-        start = toI32(toU32(start) - 1);
-      }
-      f.removeCode(start, toI32(toU32(end) + 1));
-    } else {
-      f.removeTokens(lo, hi);
-    }
+    // Declaration.remove(): the declaration's range, with its leading comments.
+    f.dropTokens(swDeclLo(f, fn), toI32(toU32(swDeclHi(f, fn)) + 1));
   }
   swReleaseDecls(f, decls);
 };

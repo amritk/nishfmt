@@ -13,7 +13,10 @@
 // - commas;
 // - string bodies: the text of a string literal outside its interpolations;
 // - comments: their delimiters and bodies, without whitespace (a rule may
-//   re-indent a comment or put a space after `//`).
+//   re-indent a comment or put a space after `//`);
+// - dropped comments: the comments an edit removes or inserts while the
+//   rule removes a construct SwiftFormat deletes on purpose with its own
+//   comments (SwFormatter.dropTokens), kept apart from the others.
 //
 // A class's ledger is a multiset (a count and two sums of hashes), so a
 // token moved from one place to another leaves it unchanged. After each
@@ -21,9 +24,15 @@
 // they were: a layout rule (indent, braces, sortImports' neighbours that
 // only move whitespace or tokens) changes none of them, but wrapArguments
 // removes a trailing comma as it unwraps; a rule that rewrites code changes
-// no string or comment, but where it is named below. Where SwiftFormat
-// deletes a comment with the code around it (redundantGet, duplicateImports
-// and others: SwFormatter.removeCode) or writes other code than it means to
+// no string or comment, but where it is named below. A rule that removes a
+// redundant or duplicate construct (a `==` or an init the compiler
+// synthesizes, a duplicate import, a redundant type, `.init` or `get {`)
+// drops the construct's own comments with it as SwiftFormat does, through
+// dropTokens, and only those: its other edits still may not change a
+// comment. Where SwiftFormat deletes the comments of code it rewrites into
+// another form (unusedArguments, redundantVariable, sortImports,
+// simplifyGenericConstraints, the property's comments around a removed
+// `get {`: SwFormatter.removeCode) or writes other code than it means to
 // (repeatedGuard's `guard a,, b`, modifierOrder dropping a repeated
 // modifier), the port keeps the comment or the code (tools/swift/NOTES.md,
 // Code check). A rule that breaks its class is a nishfmt bug: the file is
@@ -40,17 +49,19 @@ export const SW_NET_CODE: i32 = 0;
 export const SW_NET_STRING: i32 = 1;
 export const SW_NET_COMMENT: i32 = 2;
 export const SW_NET_COMMA: i32 = 3;
-export const SW_NET_LEN: i32 = 12;
+export const SW_NET_DROPPED: i32 = 4;
+export const SW_NET_LEN: i32 = 15;
 
 /** Where class `c`'s three u64s start in the ledger. */
 export const swNetBase = (c: i32): i32 =>
-  c === SW_NET_CODE ? 0 : c === SW_NET_STRING ? 3 : c === SW_NET_COMMENT ? 6 : 9;
+  c === SW_NET_CODE ? 0 : c === SW_NET_STRING ? 3 : c === SW_NET_COMMENT ? 6 : c === SW_NET_COMMA ? 9 : 12;
 
 // What a rule may change, swNetAllows' bits.
 const SW_MAY_CODE: i32 = 1;
 const SW_MAY_STRINGS: i32 = 2;
 const SW_MAY_COMMENTS: i32 = 4;
 const SW_MAY_COMMAS: i32 = 8;
+const SW_MAY_DROP: i32 = 16;
 
 /**
  * The ledger class of token (k, s), or -1 for whitespace and linebreaks, and
@@ -134,14 +145,30 @@ const SW_NET_STRING_RULES: string = " extensionAttributes redundantRawValues rep
 // The layout rules that also remove a trailing comma: wrapArguments, as it unwraps.
 const SW_NET_COMMA_RULES: string = " wrapArguments ";
 
+// The rules that remove a construct with its own comments (SwFormatter.dropTokens), as
+// SwiftFormat does by design: duplicateImports removes an ImportRange, which parseImports
+// extends over the comment lines above the import and the comment after it; redundantEquatable
+// and redundantMemberwiseInit remove a Declaration's range, which takes in its leading
+// comments (RedundantMemberwiseInit.swift: "the declaration's range which includes leading
+// comments"; it keeps an init with a doc comment or a comment in its body); redundantType
+// removes the type annotation or the type before `.init` / a literal, redundantInit `.init`,
+// and redundantGet `get` up to its `{` and its `}` with the rest of that line.
+const SW_NET_DROP_RULES: string =
+  " duplicateImports redundantEquatable redundantGet redundantInit redundantMemberwiseInit redundantType ";
+
 /**
  * What the rule `name` may change: SW_MAY_CODE (with commas), SW_MAY_COMMAS,
- * SW_MAY_STRINGS and SW_MAY_COMMENTS. A layout rule changes none of them,
- * the comma rules only commas; a comment rule only comments; any other rule
- * rewrites code, and the string rules strings too.
+ * SW_MAY_STRINGS, SW_MAY_COMMENTS and SW_MAY_DROP. A layout rule changes none
+ * of them, the comma rules only commas; a comment rule only comments; any
+ * other rule rewrites code, the string rules strings too, and the drop rules
+ * drop the comments of what they remove.
  */
 const swNetAllows = (name: string): i32 => {
   const key = ` ${name} `;
+  const drop = SW_NET_DROP_RULES;
+  if (drop.indexOf(key) >= 0) {
+    return SW_MAY_CODE | SW_MAY_COMMAS | SW_MAY_DROP;
+  }
   const layout = SW_NET_LAYOUT_RULES;
   const commas = SW_NET_COMMA_RULES;
   const comments = SW_NET_COMMENT_RULES;
@@ -165,7 +192,7 @@ const swNetAllows = (name: string): i32 => {
 const swNetClassHeld = (lg: u64[], c: i32): boolean => {
   const b = swNetBase(c);
   const zero: u64 = 0;
-  if (lg.length < SW_NET_LEN || b < 0 || b > 9) {
+  if (lg.length < SW_NET_LEN || b < 0 || b > 12) {
     return false;
   }
   return lg[b] === zero && lg[b + 1] === zero && lg[b + 2] === zero;
@@ -178,6 +205,7 @@ export const swNetHeld = (lg: u64[], name: string): boolean => {
     ((may & SW_MAY_CODE) !== 0 || swNetClassHeld(lg, SW_NET_CODE)) &&
     ((may & SW_MAY_COMMAS) !== 0 || swNetClassHeld(lg, SW_NET_COMMA)) &&
     ((may & SW_MAY_STRINGS) !== 0 || swNetClassHeld(lg, SW_NET_STRING)) &&
-    ((may & SW_MAY_COMMENTS) !== 0 || swNetClassHeld(lg, SW_NET_COMMENT))
+    ((may & SW_MAY_COMMENTS) !== 0 || swNetClassHeld(lg, SW_NET_COMMENT)) &&
+    ((may & SW_MAY_DROP) !== 0 || swNetClassHeld(lg, SW_NET_DROPPED))
   );
 };

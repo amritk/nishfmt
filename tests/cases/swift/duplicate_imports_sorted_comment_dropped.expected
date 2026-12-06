@@ -6,5 +6,3 @@ internal import Original // note b
 
 // --- a.swift
 import Original
-
-// note c
