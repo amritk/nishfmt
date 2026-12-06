@@ -42,40 +42,66 @@ against clang-format's behaviour and source.
   comments, as a multiset of words, which reflow and sorting keep (the
   prefix a line comment repeats on each line it is split into, a block
   comment's decoration and all slashes, which a banner's split leaves on
-  lines of their own, do not count). The one comment clang-format may drop
-  is a namespace end marker right after a `}`, of its own shape
-  (`// namespace a`, `// end of anonymous namespace`) or one that says
-  nothing but the names (`// cv::dnn`): it renames or replaces it. Any other
-  comment there, which clang-format would replace and so lose, nishfmt moves
-  onto a line of its own above the `}` before formatting
-  (`Formatter.moveEndComments`; `tests/cases/cpp/namespace_end_comment_prose_moved.cpp`,
-  which clang-format leaves unchanged). clang-format means to own that
-  comment (NamespaceEndCommentsFixer replaces any that its pattern does not
-  match), and loses the text as a side effect. On the corpora clang-format
-  leaves nishfmt's output unchanged on all 99 files with such a comment.
-  A repeated using-declaration goes, as clang-format's
-  UsingDeclarationsSorter drops it, but its comments stay, on a line of their
-  own where the run's last line was (`Formatter.endUsingRun`;
-  `tests/cases/cpp/using_repeated_comment_kept.cpp`, which clang-format
-  leaves unchanged). Since NamespaceEndCommentsFixer runs before the sorter,
-  a namespace that dropping one leaves a single line long still gets its end
-  comment (`Formatter.endCommentsBeforeDedup`;
-  `tests/cases/cpp/using_repeated_dropped.cpp`). When a `#` stands in code, which
-  clang-format may move to the
-  start of a line and so make a directive, the directives are not compared.
-  A difference is a nishfmt bug, reported as a formatter fault
-  (`tests/cases/cpp/fault_*`). Five guard cases keep what clang-format may
+  lines of their own, do not count). Three of clang-format's removals take
+  comments with them, by design, and the comparison allows each:
+  - an #include whose whole line, comments included, repeats one before
+    it goes (sortCppIncludes, "Deduplicate #includes"), so the comments on
+    an #include's line count once for each distinct line
+    (`tests/cases/cpp/include_repeated_comment_dropped.cpp`);
+  - a using-declaration that repeats one before it in its run goes with
+    the comments on its line (before the `using`, after the `;`, and the
+    line comments under it that continue that line's last), as
+    UsingDeclarationsSorter's endUsingDeclarationBlock deletes the whole
+    line (`Formatter.endUsingRun`;
+    `tests/cases/cpp/using_repeated_comment_dropped.cpp`), so each distinct
+    using-declaration's comments count once, its first's (`CppUse`). Since
+    NamespaceEndCommentsFixer runs before the sorter, a namespace that
+    dropping one leaves a single line long still gets its end comment
+    (`Formatter.endCommentsBeforeDedup`;
+    `tests/cases/cpp/using_repeated_dropped.cpp`);
+  - a namespace end marker right after a `}` (or `};`) may go: after any
+    `}`, one of clang-format's own shape (`// namespace a`, `// end of
+    anonymous namespace`) or one that says nothing but the names
+    (`// cv::dnn`), and after a namespace's `}`, any comment on its line,
+    which NamespaceEndCommentsFixer replaces with its end comment when
+    validEndComment does not read it as one (updateEndComment;
+    FixNamespaceComments "fixes invalid existing ones"). nishfmt replaces
+    it too (`tests/cases/cpp/namespace_end_comment_prose_replaced.cpp`).
+    Which `}` closes a namespace the comparison reads from the braces
+    outside directives, each `#if` branch from the braces open at the
+    `#if`, and on, after the `#endif`, from those open at the end of its
+    first branch, as clang-format's first pass reads them (`CppBraces`). A
+    comment after the replaced one on its line is a fault: clang-format
+    ends its end comment with a newline there and keeps that comment, which
+    nishfmt joins to the end comment
+    (`tests/cases/cpp/fault_namespace_end_comment_then_comment.cpp`).
+
+  When a `#` stands in code, which clang-format may move to the start of a
+  line and so make a directive, the directives are not compared. A
+  difference is a nishfmt bug, reported as a formatter fault
+  (`tests/cases/cpp/fault_*`). Nine guard cases keep what clang-format may
   change accepted, each failing on a one-line mutation that was run:
   `samecode_include_repeated.cpp` (includes counted as a multiset; the
   same mutation for using-declarations faults on
-  `cpp/using_repeated_dropped.cpp` and `cpp/using_repeated_comment_kept.cpp`),
-  `samecode_using_sorted.cpp` (no using-declaration taken out of the order),
+  `cpp/using_repeated_dropped.cpp` and
+  `cpp/using_repeated_comment_dropped.cpp`), `samecode_using_sorted.cpp`
+  (no using-declaration taken out of the order),
   `samecode_string_split.cpp` (adjacent string literals not joined),
   `cpp/comments_kept_through_reflow_and_sorting.cpp` (slashes counted, a
   decoration `*` counted, a `//!` prefix counted, or comments compared in
-  order: each faults) and `cpp/namespace_end_markers_replaced.cpp` (a
-  names-only marker, or one of clang-format's shape, moved rather than
-  replaced).
+  order: each faults), `cpp/namespace_end_marker_in_if_zero.cpp` (a
+  names-only marker counted where an `#if 0` branch, which clang-format
+  does not read, leaves the braces unbalanced, so the `}` is not taken for
+  the namespace's; it passes on main 4bf1edc too),
+  `cpp/namespace_end_comment_prose_replaced.cpp` (a namespace `}`'s
+  comment counted), `cpp/namespace_end_comment_prose_after_branches.cpp`
+  (the braces not taken, after an `#endif`, from those open at the end of
+  the first branch), `cpp/using_repeated_comment_dropped.cpp` (a repeated
+  using-declaration's comments counted, those before the `using` not read
+  as its own, or the line comments under its line not read as its own)
+  and `cpp/include_repeated_comment_dropped.cpp` (a repeated #include
+  line's comments counted, or the comments on an #include's line not read
+  as its own).
   Two marks go into the comparison that nishfmt's own tokens cannot show.
   A token that only a line splice parts from the one before it, which
   clang reads as one token with it (`0xffff\`, newline, `eeee_r`), is
@@ -209,8 +235,8 @@ identifiers, `::`, `.`, `inline`, and `[...]` and `(...)` whole. A keyword
 there (`__attribute__`, `alignas`) ends it, and the body is an ordinary block,
 indented, though the namespace still gets its end comment
 (`tests/cases/cpp/namespace_attribute_ordinary_block.cpp`; clang's
-`SemaCXX/pragma-visibility.cpp`, where nishfmt left the body at column 0
-and a comment there was then indented by clang-format).
+`SemaCXX/pragma-visibility.cpp`, where nishfmt left the body at column
+0).
 
 A chained conditional is aligned as clang-format 23 aligns it: a line that
 continues an operand moves with the operand's line, and counts in the width

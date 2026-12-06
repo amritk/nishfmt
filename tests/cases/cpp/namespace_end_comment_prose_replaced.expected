@@ -1,33 +1,25 @@
+namespace b {} // namespace b
 namespace a {
 int x;
-// one line, prose
 } // namespace a
-namespace b {
-// empty, prose
-}
 namespace c {
 namespace d {
 int y;
 int z;
-// inner done here
 } // namespace d
-// outer done here
 } // namespace c
 namespace e {
 int y;
 int z;
-// with a semi, prose
 }; // namespace e
 namespace f {
 int y;
 int z;
-/* block prose */
 } // namespace f
 int after_it;
 namespace g {
 int y;
 int z;
-// first part of a long remark
 } // namespace g
   // that continues on this line
 int w;
@@ -35,22 +27,18 @@ int w;
 namespace h {
 int y;
 int z;
-// in a branch, prose
 } // namespace h
 #else
 namespace h {
 int y;
-// other branch, prose
 } // namespace h
 #endif
 namespace i {
 void f() {}
-// done with i, see 12
 } // namespace i
 namespace j {
 int y;
 int z;
-// spliced remark \
-// on two lines
 }; // namespace j
+   // on two lines
 int v;

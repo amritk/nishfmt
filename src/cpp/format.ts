@@ -8,7 +8,6 @@
 import { LT_OTHER, P_ARROW, P_ARROWSTAR, P_COLONCOLON, P_LPAREN, P_PERIOD } from "./tok";
 import { Classifier, isTrailingComment, spaceBefore } from "./classify";
 import { Doc } from "./doc";
-import { cppEndMarker, cppNamespaceNames } from "./samecode";
 import { add32, bytesText, copyU8s, growI32, newI32s, newI64s, sliceU8s, sub32 } from "../core/arr";
 import { fault, faulted } from "../core/fault";
 import { Annot } from "./annotate";
@@ -387,12 +386,6 @@ export class Formatter {
   sFinal: i32[];
   bracesBalanced: boolean = true;
   endCommentsInserted: boolean = false; // insertContinuedEndComments ran on this file
-  // The author's comments after a namespace's `}` that this pass found, to
-  // move above it (moveEndComments): per comment, where the `}` starts,
-  // whether it starts its line, where the code before the comment ends, and
-  // the comment's start and end.
-  endMoves: i32[] = [];
-  endMoveRuns: i32 = 0; // the times moveEndComments rewrote this file
   bcLa: i32[]; // block comment lines being written: line, content and content column
   bcLe: i32[];
   bcCa: i32[];
@@ -1087,64 +1080,6 @@ export class Formatter {
     return true;
   }
 
-  /**
-   * Moves the comments fixEndComment found after namespace `}`s onto lines of
-   * their own above them, in the text, and answers true to start over:
-   * `} // end of foo, see bug 12` becomes `// end of foo, see bug 12` and `}`,
-   * which then gets its end comment. A `}` that does not start its line
-   * (`namespace a { int b; } // c`) goes to a line of its own too.
-   */
-  moveEndComments(): boolean {
-    const d = this.d;
-    const m = this.endMoves;
-    if (m.length === 0) {
-      return false;
-    }
-    if (this.endMoveRuns >= 64) {
-      // (Each run takes the comments from after the `}`s it moves.)
-      fault();
-      return false;
-    }
-    this.endMoveRuns = fwAdd(this.endMoveRuns, 1);
-    const src = d.src;
-    const out: u8[] = [];
-    let from = 0;
-    let prevAt = -1;
-    for (let i = 0; i < m.length && i < 2147483643; i += 5) {
-      const at = m[i];
-      const first = fwAt(m, i + 1) === 1;
-      const cut = fwAt(m, i + 2);
-      const cs = fwAt(m, i + 3);
-      const ce = fwAt(m, i + 4);
-      if (at === prevAt) {
-        // (The same `}`, found twice.)
-        continue;
-      }
-      prevAt = at;
-      if (!(from <= at && at < cut && cut <= cs && cs < ce && ce <= d.n)) {
-        fault();
-        return false;
-      }
-      if (d.at(fwSub(ce, 1)) === 92) {
-        // (A splice would join the `}` to the comment above it.)
-        fault();
-        return false;
-      }
-      fwPushBytes(out, src, from, at);
-      if (!first) {
-        out.push(10);
-      }
-      fwPushBytes(out, src, cs, ce);
-      out.push(10);
-      fwPushBytes(out, src, at, cut);
-      from = ce;
-    }
-    fwPushBytes(out, src, from, d.n);
-    this.endMoves = [];
-    d.reset(out, toI32(out.length));
-    return true;
-  }
-
   /** Whether the document's `{` and `}` balance. */
   bracesBalance(): boolean {
     const d = this.d;
@@ -1218,30 +1153,6 @@ export class Formatter {
       after = fwAt(d.nxt, after);
     }
     if (after < 0 || fwAt(d.kind, after) !== K_COMMENT) {
-      return;
-    }
-    if (
-      fwAt(d.nl, after) === 0 &&
-      !cppEndMarker(d.src, fwAt(d.start, after), fwAt(d.end, after), cppNamespaceNames(d))
-    ) {
-      // clang-format would replace the author's comment with an end comment,
-      // and lose what it says: the comment moves above the `}` instead.
-      const m = this.endMoves;
-      m.push(fwAt(d.start, rb));
-      m.push(fwAt(d.nl, rb) > 0 ? 1 : 0);
-      m.push(fwAt(d.end, fwAt(d.prv, after)));
-      // (A comment that ends in a line splice goes with the comment on the
-      // line below, which the lexer cut from it.)
-      let last = after;
-      while (d.at(fwSub(fwAt(d.end, last), 1)) === 92) {
-        const nx = fwAdd(last, 1);
-        if (nx >= d.ntok || fwAt(d.kind, nx) !== K_COMMENT) {
-          break;
-        }
-        last = nx;
-      }
-      m.push(fwAt(d.start, after));
-      m.push(fwAt(d.end, last));
       return;
     }
     const name = this.namespaceName(o);
@@ -3174,7 +3085,6 @@ export class Formatter {
     let mayRestart = true;
     let restarts = 0; // using-declarations sorted in a later pass restart it all
     this.endCommentsInserted = false;
-    this.endMoveRuns = 0;
     while (true) {
       const np = this.planPasses();
       if (getenv("FFPASS") !== null) console.error(`passes ${np} tokens ${d.ntok}`);
@@ -3429,15 +3339,9 @@ export class Formatter {
     for (let t = 0; t < nt; t++) {
       keepWs[t] = 0;
     }
-    this.endMoves = [];
     this.emitList(d.topHead, 0, false);
     if (d.failed) {
       return PASS_FAIL;
-    }
-    if (this.moveEndComments()) {
-      // (What this pass emitted is of the text before.)
-      this.reset();
-      return PASS_RESTART;
     }
     const t4 = monotonicNanos();
     this.alignChainedConditionals();
@@ -4298,7 +4202,8 @@ export class Formatter {
     let run: i32[] = [];
     let labels: u8[][] = [];
     // Triples: replaced range [a, b), then the source line put there, or -1
-    // to delete the range, or -2 - k to put `texts[k]` there.
+    // to delete the range, or -2 - k to put `texts[k]` there (the end
+    // comments endCommentsBeforeDedup adds).
     const edits0: i32[] = [];
     const texts: u8[][] = [];
     let off = false;
@@ -4314,7 +4219,7 @@ export class Formatter {
         label = this.usingLabel(f);
       }
       if (!candidate || fwAt(d.nl, lf) > 1 || label.length === 0) {
-        this.endUsingRun(run, labels, edits0, texts);
+        this.endUsingRun(run, labels, edits0);
         run = [];
         labels = [];
       }
@@ -4333,7 +4238,7 @@ export class Formatter {
         }
       }
     }
-    this.endUsingRun(run, labels, edits0, texts);
+    this.endUsingRun(run, labels, edits0);
     if (edits0.length === 0) {
       return false;
     }
@@ -4462,21 +4367,6 @@ export class Formatter {
     return all;
   }
 
-  /** The comments on line `l`, one to a line, as the source has them. */
-  lineComments(l: i32): u8[] {
-    const d = this.d;
-    const r: u8[] = [];
-    for (let t = fwAt(d.lFirst, l); t >= 0; t = fwAt(d.nxt, t)) {
-      if (fwAt(d.kind, t) === K_COMMENT) {
-        if (r.length > 0) {
-          r.push(10);
-        }
-        fwPushBytes(r, d.src, fwAt(d.start, t), fwAt(d.end, t));
-      }
-    }
-    return r;
-  }
-
   /** The sort label of the using-declaration at `u`, or empty when it is not one. */
   usingLabel(u: i32): u8[] {
     const d = this.d;
@@ -4511,7 +4401,7 @@ export class Formatter {
   }
 
   /** Records the edits that sort the run of using lines `run`. */
-  endUsingRun(run: i32[], labels: u8[][], edits: i32[], texts: u8[][]): void {
+  endUsingRun(run: i32[], labels: u8[][], edits: i32[]): void {
     const d = this.d;
     const n = toI32(run.length);
     if (n > 1) {
@@ -4553,7 +4443,6 @@ export class Formatter {
         order[j] = i;
       }
       const kept: i32[] = [];
-      const dropped: i32[] = [];
       for (let i = 0; i < n; i++) {
         const oi = fwAt(order, i);
         const nk = kept.length;
@@ -4565,7 +4454,6 @@ export class Formatter {
             return;
           }
           if (sameBytes(labels[kl], labels[oi])) {
-            dropped.push(fwAt(run, oi));
             continue;
           }
         }
@@ -4574,18 +4462,10 @@ export class Formatter {
       for (let i = 0; i < n; i++) {
         const l = fwAt(run, i);
         if (i >= toI32(kept.length)) {
-          // A repeated declaration goes. Its comments stay, on a line of
-          // their own where the last line of the run was.
-          const cm = this.lineComments(fwAt(dropped, fwSub(i, toI32(kept.length))));
-          if (cm.length > 0) {
-            edits.push(fwAt(d.start, fwAt(d.lFirst, l)));
-            edits.push(fwAt(d.end, fwAt(d.lLast, l)));
-            edits.push(fwSub(-2, toI32(texts.length)));
-            texts.push(cm);
-            continue;
-          }
-          // Without comments, the line goes, from the end of the token
-          // before it (in the text: `prv` stops at its line's start).
+          // A repeated declaration goes, its comments with it, as
+          // UsingDeclarationsSorter deletes the whole line: from the end of
+          // the token before it (in the text: `prv` stops at its line's
+          // start).
           const f = fwAt(d.lFirst, l);
           edits.push(f > 0 ? fwAt(d.end, f - 1) : 0);
           edits.push(fwAt(d.end, fwAt(d.lLast, l)));

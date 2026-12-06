@@ -1,16 +1,12 @@
 using A; // y
 using B; // x
-// z
 int q;
+// not this one
 
 namespace N {
 using A::b;
-// expected-error{{redeclaration of using declaration}}
 } // namespace N
 
 struct S {
   using A::b; /* one */ // two
-  /* lead */
-  /* three */
-  // four
 };

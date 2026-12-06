@@ -1,7 +1,10 @@
 using B; // x
 using A; // y
 using A; // z
+         // that goes on here
+         // and here
 int q;
+  // not this one
 
 namespace N {
 using A::b;

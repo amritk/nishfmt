@@ -16,14 +16,25 @@
 //   comment with it (cppFoldComment);
 // - the order of #include lines and of using-declarations, and a line that
 //   repeats one before it, which clang-format drops: both are sets
-//   (cppCodePrint);
+//   (cppCodePrint). A repeated using-declaration goes with the comments on
+//   its line, before the `using` and after the `;`, and the line comments
+//   under it that continue that line's last, as
+//   UsingDeclarationsSorter's endUsingDeclarationBlock deletes the whole
+//   line ("This using declaration has been deduplicated, delete it"): those
+//   count with the declaration, once for each distinct one (CppUse). An
+//   #include goes when its whole line, comments included, repeats one
+//   before it (sortCppIncludes: "Deduplicate #includes"): the comments on
+//   an #include's line count once for each distinct line (cppCmpLine);
 // - adjacent string literals, which are joined;
 // - a namespace end marker right after a `}` (or `};`), which clang-format
 //   adds, renames or replaces: one of its own shape (`// namespace a`,
 //   cppIsEndComment), or the author's that says nothing but the names
-//   (`// cv::dnn`, cppNamesOnly). Any other comment there, which clang-format
-//   would replace and lose, Formatter.moveEndComments moves above the `}`
-//   first, so here it counts as any comment does.
+//   (`// cv::dnn`, cppNamesOnly), after any `}`; and any comment right after
+//   a namespace's `}` (or `};`) on its line, which NamespaceEndCommentsFixer
+//   replaces with its own end comment when validEndComment does not read it
+//   as one (updateEndComment: FixNamespaceComments "fixes invalid existing
+//   ones"); which `}` closes a namespace is read through #if branches as
+//   clang-format's first pass reads them (CppBraces).
 
 import { Doc } from "./doc";
 import { splicedToPrevious } from "./lexer";
@@ -46,6 +57,10 @@ import {
   P_RPAREN,
   P_RSQUARE,
   P_SEMI,
+  PP_ELIF,
+  PP_ELSE,
+  PP_ENDIF,
+  PP_IF,
   PP_INCLUDE,
 } from "./tok";
 import { add32, sub32 } from "../core/arr";
@@ -112,6 +127,155 @@ export const cppSameCode = (a: CppCodePrint, b: CppCodePrint): boolean =>
   a.nUse === b.nUse &&
   a.useSum === b.useSum &&
   a.useMix === b.useMix;
+
+/**
+ * A using-declaration clang-format sorts, and the comments on its line: of
+ * a declaration that repeats one before it, which UsingDeclarationsSorter
+ * deletes with its line, the comments go too.
+ */
+class CppUse {
+  h: u64;
+  c: CppCodePrint; // its comments' words
+  constructor(h: u64, c: CppCodePrint) {
+    this.h = h;
+    this.c = c;
+  }
+}
+
+/** Adds the comments' words counted in `c` to those of `p`. */
+const cppAddComments = (p: CppCodePrint, c: CppCodePrint): void => {
+  p.cmtSum = p.cmtSum + c.cmtSum;
+  p.cmtMix = p.cmtMix + c.cmtMix;
+  // (Each count is below the file's length.)
+  p.nCmt = add32(p.nCmt, c.nCmt);
+};
+
+/** Comments that start a line, and those after them on it, not yet counted. */
+class CppLead {
+  a: i32[] = [];
+  e: i32[] = [];
+
+  /** Adds the comments' words to `p`, and forgets them. */
+  fold(p: CppCodePrint, src: u8[]): void {
+    const a = this.a;
+    const e = this.e;
+    for (let i = 0; i < a.length && i < e.length; i++) {
+      cppFoldComment(p, src, a[i], e[i]);
+    }
+    this.a = [];
+    this.e = [];
+  }
+}
+
+/** A copy of `xs`. */
+const cppCopyBools = (xs: boolean[]): boolean[] => {
+  const r: boolean[] = [];
+  for (let i = 0; i < xs.length; i++) {
+    r.push(xs[i]);
+  }
+  return r;
+};
+
+/**
+ * The open braces, each with whether it opens a namespace, read through
+ * #if branches as one: each branch from the braces open at its #if, and on
+ * from those open at the end of the first, as clang-format's first pass
+ * reads it, so that a `{` written once in each branch (`void f() {`,
+ * `#else`, `void f(int) {`) is one brace.
+ */
+class CppBraces {
+  open: boolean[] = [];
+  atIf: boolean[][] = []; // per open #if, the braces open at it
+  afterFirst: boolean[][] = []; // and those open at the end of its first branch
+  hasFirst: boolean[] = []; // (whether that branch has ended)
+
+  ppIf(): void {
+    this.atIf.push(cppCopyBools(this.open));
+    const none: boolean[] = [];
+    this.afterFirst.push(none);
+    this.hasFirst.push(false);
+  }
+
+  ppElse(): void {
+    const atIf = this.atIf;
+    const after = this.afterFirst;
+    const has = this.hasFirst;
+    const i = atIf.length - 1;
+    if (i < 0 || i >= atIf.length || i >= after.length || i >= has.length) {
+      // (An #else without its #if.)
+      return;
+    }
+    const back = atIf[i];
+    if (!has[i]) {
+      const end = cppCopyBools(this.open);
+      if (i < after.length && i < has.length) {
+        after[i] = end;
+        has[i] = true;
+      }
+    }
+    this.open = cppCopyBools(back);
+  }
+
+  ppEndif(): void {
+    const atIf = this.atIf;
+    const after = this.afterFirst;
+    const has = this.hasFirst;
+    const i = atIf.length - 1;
+    if (i < 0 || i >= atIf.length || i >= after.length || i >= has.length) {
+      // (An #endif without its #if.)
+      return;
+    }
+    if (has[i]) {
+      this.open = after[i];
+    }
+    if (atIf.length > 0) {
+      atIf.pop();
+    }
+    if (after.length > 0) {
+      after.pop();
+    }
+    if (has.length > 0) {
+      has.pop();
+    }
+  }
+
+  /** Closes the innermost brace: whether it opened a namespace. */
+  close(): boolean {
+    const o = this.open;
+    if (o.length > 0) {
+      return o.pop() === true;
+    }
+    return false;
+  }
+}
+
+/** Whether comment `src[a, e)` is a line comment. */
+const cppLineComment = (src: u8[], a: i32, e: i32): boolean => {
+  if (a < 0 || a >= e || e > src.length || a >= src.length) {
+    return false;
+  }
+  const b = a + 1;
+  return b < e && b < src.length && src[a] === 47 && src[b] === 47;
+};
+
+const cppCmpUse = (a: CppUse, b: CppUse): i32 => (a.h < b.h ? -1 : a.h > b.h ? 1 : 0);
+
+/** Orders lines by their code, then by their comments' words. */
+const cppCmpLine = (a: CppUse, b: CppUse): i32 => {
+  const c = cppCmpUse(a, b);
+  if (c !== 0) {
+    return c;
+  }
+  const x = a.c;
+  const y = b.c;
+  if (x.cmtSum !== y.cmtSum) {
+    return x.cmtSum < y.cmtSum ? -1 : 1;
+  }
+  if (x.cmtMix !== y.cmtMix) {
+    return x.cmtMix < y.cmtMix ? -1 : 1;
+  }
+  return x.nCmt < y.nCmt ? -1 : x.nCmt > y.nCmt ? 1 : 0;
+};
 
 const cppFnvByte = (h: u64, b: i32): u64 => (h ^ toU64(b & 255)) * cppFnvPrime();
 
@@ -595,7 +759,23 @@ export const cppCodePrint = (d: Doc, p: CppCodePrint): void => {
   let stray = false;
   let unit = cppFnvOffset();
   const incs: u64[] = [];
-  const uses: u64[] = [];
+  const incLines: CppUse[] = []; // each #include, with the comments on its line
+  let incCmt = new CppCodePrint();
+  const uses: CppUse[] = [];
+  // The comments that start a line, and those after them on it, while no
+  // code has followed: a using-declaration's own when it follows on the line.
+  const lead = new CppLead();
+  let useCmt = new CppCodePrint(); // the comments of the using-declaration being read
+  let leadTok = -1; // the first of `lead`
+  let useCol = 0; // the column the using-declaration's line starts at
+  let trail: CppUse | null = null; // the using-declaration whose line this is, after its `;`
+  let trailMin = 0; // the least column of a line comment that continues its line
+  // Outside directives: whether a `namespace` head is being read, the open
+  // braces, and the `}` that last closed a namespace.
+  let nsHead = false;
+  const braces = new CppBraces();
+  let nsClosed = -1;
+  let prevTok = -1; // the token before, comments included
   let incSum = toU64(0);
   let incMix = toU64(0);
   let useSum = toU64(0);
@@ -621,14 +801,59 @@ export const cppCodePrint = (d: Doc, p: CppCodePrint): void => {
       break;
     }
     const pp = t < inPP.length && inPP[t] === 1;
+    const sameLine = t < nl.length && nl[t] === 0 && prevTok >= 0;
+    const before = prevTok;
+    prevTok = t;
     if (k === K_COMMENT) {
       const ca = start[t];
       const ce = end[t];
-      if (!(t < nl.length && nl[t] === 0) || !cppAfterBrace(kind, last, last2) || !cppEndMarker(src, ca, ce, names)) {
+      if (sameLine && cppAfterBrace(kind, last, last2)) {
+        // An end comment clang-format may write in its place.
+        if (cppEndMarker(src, ca, ce, names)) {
+          continue;
+        }
+        const rb = last >= 0 && last < kind.length && kind[last] === P_RBRACE ? last : last2;
+        if (before === last && rb === nsClosed) {
+          continue;
+        }
+      }
+      if (inInclude && sameLine) {
+        cppFoldComment(incCmt, src, ca, ce);
+      } else if (trail !== null && sameLine) {
+        cppFoldComment(trail.c, src, ca, ce);
+      } else if (
+        trail !== null &&
+        t < nl.length &&
+        nl[t] === 1 &&
+        cppLineComment(src, ca, ce) &&
+        before >= 0 &&
+        before < kind.length &&
+        before < start.length &&
+        before < end.length &&
+        kind[before] === K_COMMENT &&
+        cppLineComment(src, start[before], end[before]) &&
+        d.origCol(t) >= trailMin
+      ) {
+        // A line comment under the line's last, which continues it
+        // (UnwrappedLineParser's continuesLineCommentSection), is of the
+        // line, and goes with it.
+        cppFoldComment(trail.c, src, ca, ce);
+        trailMin = d.origCol(t);
+      } else if (sameLine && lead.a.length > 0) {
+        lead.a.push(ca);
+        lead.e.push(ce);
+      } else if (sameLine) {
         cppFoldComment(p, src, ca, ce);
+      } else {
+        lead.fold(p, src);
+        trail = null;
+        leadTok = t;
+        lead.a.push(ca);
+        lead.e.push(ce);
       }
       continue;
     }
+    trail = null;
     const opens = pp && t < ppId.length && ppId[t] === t;
     const a = start[t];
     const e = end[t];
@@ -647,10 +872,12 @@ export const cppCodePrint = (d: Doc, p: CppCodePrint): void => {
     // An #include ends where its directive does.
     if (inInclude && (!pp || opens)) {
       incs.push(unit);
+      incLines.push(new CppUse(unit, incCmt));
       inInclude = false;
     }
     if (opens && t < ppKind.length && ppKind[t] === PP_INCLUDE) {
       inInclude = true;
+      incCmt = new CppCodePrint();
       unit = cppFnvOffset();
     }
     // A using-declaration, which clang-format may move among its neighbours.
@@ -666,6 +893,39 @@ export const cppCodePrint = (d: Doc, p: CppCodePrint): void => {
         inUsing = true;
         depth = 0;
         unit = cppFnvOffset();
+        useCmt = new CppCodePrint();
+        useCol = d.origCol(t);
+        // (The comments before it on its line are its own.)
+        if (sameLine && lead.a.length > 0) {
+          lead.fold(useCmt, src);
+          useCol = d.origCol(leadTok);
+        }
+      }
+    }
+    lead.fold(p, src);
+    if (opens && t < ppKind.length) {
+      const pk = ppKind[t];
+      if (pk === PP_IF) {
+        braces.ppIf();
+      } else if (pk === PP_ELIF || pk === PP_ELSE) {
+        braces.ppElse();
+      } else if (pk === PP_ENDIF) {
+        braces.ppEndif();
+      }
+    }
+    if (!pp) {
+      if (k === KW_NAMESPACE) {
+        nsHead = true;
+      } else if (k === P_LBRACE) {
+        braces.open.push(nsHead);
+        nsHead = false;
+      } else if (k === P_RBRACE) {
+        nsHead = false;
+        if (braces.close()) {
+          nsClosed = t;
+        }
+      } else if (k === P_SEMI) {
+        nsHead = false;
       }
     }
     // (A string's pieces count once, and the includes and using-declarations
@@ -728,7 +988,11 @@ export const cppCodePrint = (d: Doc, p: CppCodePrint): void => {
           unit = cppFnvByte(unit, 34);
           pend = false;
         }
-        uses.push(unit);
+        const u = new CppUse(unit, useCmt);
+        uses.push(u);
+        trail = u;
+        // (Past the line's first column, as continuesLineComment wants.)
+        trailMin = add32(useCol, 1);
         inUsing = false;
       }
     }
@@ -745,6 +1009,23 @@ export const cppCodePrint = (d: Doc, p: CppCodePrint): void => {
   }
   if (inInclude) {
     incs.push(unit);
+    incLines.push(new CppUse(unit, incCmt));
+  }
+  // The #include lines' comments, once for each distinct line:
+  // sortCppIncludes drops an #include whose line, its comments included,
+  // repeats one before it ("Deduplicate #includes").
+  stableSort(incLines, cppCmpLine);
+  let prevLine: CppUse | null = null;
+  for (let i = 0; i < incLines.length; i++) {
+    const u = incLines[i];
+    if (prevLine === null || cppCmpLine(prevLine, u) !== 0) {
+      cppAddComments(p, u.c);
+    }
+    prevLine = u;
+  }
+  if (inUsing) {
+    // (The comments of a statement the file ends inside count as any do.)
+    cppAddComments(p, useCmt);
   }
   // The includes as a set: sorted, each distinct one once.
   stableSort(incs, cppCmpU64);
@@ -760,17 +1041,22 @@ export const cppCodePrint = (d: Doc, p: CppCodePrint): void => {
     }
     prevInc = x;
   }
-  // The using-declarations as a set, the same way.
-  stableSort(uses, cppCmpU64);
+  lead.fold(p, src);
+  // The using-declarations as a set, the same way, each with the comments
+  // of its first instance: clang-format keeps the first of a run's repeats
+  // (a stable sort, then `std::unique`), and those after it go with theirs.
+  stableSort(uses, cppCmpUse);
   let prevUse = cppFnvOffset();
   for (let i = 0; i < uses.length; i++) {
-    const x = uses[i];
+    const u = uses[i];
+    const x = u.h;
     if (i === 0 || x !== prevUse) {
       useSum = useSum + x;
       useMix = useMix + cppMix(x);
       if (nUse < 2147483647) {
         nUse++;
       }
+      cppAddComments(p, u.c);
     }
     prevUse = x;
   }

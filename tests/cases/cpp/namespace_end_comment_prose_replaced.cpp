@@ -1,5 +1,5 @@
-namespace a { int x; } // one line, prose
 namespace b {} // empty, prose
+namespace a { int x; } // one line, prose
 namespace c {
 namespace d {
 int y;
