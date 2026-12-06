@@ -32,7 +32,9 @@ import {
 import { add32, sub32 } from "../../core/arr";
 import { fault } from "../../core/fault";
 import { RbCop } from "../cop";
+import { rbKeepComments, rbNoRanges } from "../help";
 import { rnHeredoc } from "../node";
+import { leiEmpty } from "./lint_empty_interpolation";
 import { rbReplaceAll } from "../util";
 import { RbSource } from "../source";
 import { ssxBasicLiteral, ssxFE, ssxFS, ssxHas, ssxIs } from "./style_syntax_help";
@@ -369,6 +371,12 @@ export class CopLintLiteralInInterpolation {
     let repl = v;
     if (ssxIs(src, f, NT_STR) && !lliValidUtf8(a.text(a.kid(f, 0)))) {
       repl = this.stripQuotes(src.nodeSrc(f));
+    }
+    // (RuboCop drops a comment in it: nishfmt writes it above the line,
+    // unless Lint/EmptyInterpolation, which removes the same interpolation
+    // in the same pass, does.)
+    if (!leiEmpty(src, b)) {
+      rbKeepComments(src, k, a.exS(b), a.exE(b), rbNoRanges());
     }
     k.replace(a.exS(b), a.exE(b), repl);
     this.c.commit(k);

@@ -67,18 +67,28 @@ job. A file whose output would not parse is skipped.
 An `=begin` comment that ends the file without a newline faults on main
 and here (the file is left as it is); RuboCop writes `# =enil` for one.
 
-Other corrections drop comments too, and nishfmt does not port their
-keeping yet: on the corpus the check catches them, as a formatter fault,
-and leaves 8 files of corpus-lang as they are (main wrote RuboCop's output
-for them): Lint/RedundantSplatExpansion (`when *[` with comments in the
-array, `lib/resolv.rb`), Lint/EmptyInterpolation and LiteralInInterpolation
-(`"#{''  # c`, `lib/unicode_normalize/tables.rb`),
-Style/ExplicitBlockArgument (a block body's comment,
-`spec/ruby/language/fixtures/yield.rb`), Lint/LiteralAsCondition (`if
-false # c` and its body, `test/ruby/test_settracefunc.rb`),
-Style/SoleNestedConditional (`test/ruby/test_time_tz.rb`, and likely
-`test/ruby/test_yjit.rb`), and two not yet traced (`dir.rb`,
-`test/ruby/test_iseq.rb`).
+Seven more corrections drop comments, found where the check fired on 8
+files of corpus-lang (main wrote RuboCop's output for them). nishfmt's ports
+keep the words the same way, above the line of the code they replace
+(`rbKeepComments`, `src/ruby/help.ts`), or above the first line of the
+statement where that line is continued by a `\` or starts inside a string,
+symbol, regexp or %-array, which a comment line would change. `rubocop -a`
+leaves each output unchanged, and each case fails on main (4bf1edc):
+
+| Case | RuboCop | nishfmt | Reference bug or intended |
+| --- | --- | --- | --- |
+| `lint_literal_as_condition_comment_kept.rb` | removes `class << File` ... `end if false` and `def` ... `end if false` whole, with their comments (`dir.rb`, `test/ruby/test_iseq.rb`), and `if false # c` with its comment (`test/ruby/test_settracefunc.rb`); `if true # a` keeps the branch only | removes the same code, and keeps the comments it held but those of the code kept | intended removal of dead code; the comments go with it as a side effect |
+| `lint_redundant_splat_expansion_comment_kept.rb` | `when *[` / `# c` / `a, b, # d` / `]` becomes `when a, b`, without the comments (`lib/resolv.rb`) | the comments above the `when` | a bug: the elements are joined from their sources alone |
+| `lint_empty_interpolation_comment_kept.rb` | `"#{''  # c` / `}"` becomes `''` (Lint/EmptyInterpolation and LiteralInInterpolation), without the comment (`lib/unicode_normalize/tables.rb`) | the comment above the statement | a bug: the interpolation is removed with what it holds |
+| `style_explicit_block_argument_comment_kept.rb` | a block that only yields becomes `&block`, without its body's comment (`spec/ruby/language/fixtures/yield.rb`) | the comment above the call | a bug, as above |
+| `style_sole_nested_conditional_comment_kept.rb` | `if a # c` / `if b` ... becomes `if a && b`, without `# c`, and drops a comment after the outer `end` (`test/ruby/test_time_tz.rb`) | moves them above the `if`, where RuboCop moves the comments it keeps | a bug: correct_for_comment moves only the inner branch's comments |
+| `layout_space_after_not_comment_kept.rb` | `! # c` / `y` becomes `!y`, without the comment; Style/BlockDelimiters puts one there (`(a \|\| !x.all? { ... }) # c` past the line limit, `test/ruby/test_yjit.rb`) | the comment above the line | a bug: the space removed holds the comment |
+
+Lint/LiteralInInterpolation leaves the keeping to Lint/EmptyInterpolation
+where both remove the same interpolation in one pass (`#{''  # c}`), or the
+comment would be written twice; with Lint/EmptyInterpolation disabled, the
+comment is lost there and the check faults. A comment written above a line
+inside a heredoc's body would become text, and the check faults too.
 
 ### Guard cases
 

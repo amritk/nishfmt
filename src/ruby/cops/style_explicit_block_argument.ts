@@ -33,6 +33,7 @@ import {
   V_NIL,
 } from "../ast";
 import { RbCop } from "../cop";
+import { rbKeepComments, rbNoRanges } from "../help";
 import { RbRewriter } from "../rewriter";
 import { RbSource } from "../source";
 import { sbhMethodName } from "./style_body_help";
@@ -188,6 +189,8 @@ export class CopStyleExplicitBlockArgument {
       // add_block_argument raises (a lambda's map has no name): nothing is corrected.
       return;
     }
+    // (RuboCop drops the block's comments: nishfmt writes them above the line.)
+    rbKeepComments(src, k, a.exE(sendNode), ssxFE(src, b, F_END), rbNoRanges());
     k.remove(a.exE(sendNode), ssxFE(src, b, F_END));
     this.addBlockArgument(src, k, sendNode, name);
     if (!this.defs.has(def)) {

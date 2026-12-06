@@ -1,0 +1,28 @@
+# frozen_string_literal: true
+
+# :markup: markdown
+#
+# call-seq:
+#   File.fnmatch(pattern, path, flags = 0) -> true or false
+
+def show(ms)
+  # show all events
+
+  ms
+end
+
+# line 2
+# line 5
+# TODO: now, it is only for C APIs.
+
+def kept(x)
+  # always
+  # the body
+  # never
+  x.call
+end
+
+def kept_rhs(y)
+  # first
+  y.call
+end

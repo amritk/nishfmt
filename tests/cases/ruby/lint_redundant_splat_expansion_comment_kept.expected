@@ -1,0 +1,18 @@
+# frozen_string_literal: true
+
+def bind(platform)
+  case platform
+  # https://www.rfc-editor.org/rfc/rfc6056.txt
+  # Appendix A. Survey of the Algorithms
+  # the same as FreeBSD
+  when /freebsd/, /linux/, /netbsd/, /openbsd/, /solaris/, /darwin/
+    1
+  else
+    2
+  end
+end
+
+def call_it
+  # one
+  run(1, 2)
+end

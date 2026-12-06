@@ -25,6 +25,7 @@ import {
   V_NIL,
 } from "../ast";
 import { RbCop } from "../cop";
+import { rbKeepComments } from "../help";
 import { RbSource } from "../source";
 import { ssxFE, ssxFS, ssxGlobalConst, ssxHas, ssxIs, ssxIsCall, ssxMeth } from "./style_syntax_help";
 
@@ -106,14 +107,24 @@ export class CopLintRedundantSplatExpansion {
       // replacement_range_and_content
       if (lrseArrayNew(src, v)) {
         const r = ssxIs(src, p, NT_ARRAY) ? p : n;
+        rbKeepComments(src, k, a.exS(r), a.exE(r), [a.exS(v), a.exE(v)]);
         k.replace(a.exS(r), a.exE(r), src.nodeSrc(v));
       } else if (vt !== NT_ARRAY) {
         let repl = src.nodeSrc(v);
         if (ssxIs(src, p, NT_ARRAY) && !ssxHas(src, p, F_BEGIN)) {
           repl = `[${repl}]`;
         }
+        rbKeepComments(src, k, a.exS(n), a.exE(n), [a.exS(v), a.exE(v)]);
         k.replace(a.exS(n), a.exE(n), repl);
       } else if (ssxIs(src, p, NT_WHEN) || methodArg || partOfArray || ssxIs(src, src.parent(p), NT_RESBODY)) {
+        // RuboCop drops the comments between the elements: nishfmt writes
+        // them above the line.
+        const keeps: i32[] = [];
+        for (let i = 0; i < a.nKid(v); i++) {
+          keeps.push(a.exS(a.kid(v, i)));
+          keeps.push(a.exE(a.kid(v, i)));
+        }
+        rbKeepComments(src, k, a.exS(n), a.exE(n), keeps);
         k.replace(a.exS(n), a.exE(n), this.removeBrackets(src, v));
       } else {
         k.replace(ssxFS(src, n, F_OPERATOR), ssxFE(src, n, F_OPERATOR), "");

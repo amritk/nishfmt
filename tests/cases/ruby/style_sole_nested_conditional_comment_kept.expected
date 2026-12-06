@@ -1,0 +1,17 @@
+# frozen_string_literal: true
+
+CORRECT = with_tz('Asia/Tokyo') do
+  # noon, DST
+  # outer
+  if Time.local(1951, 5, 6, 12, 0, 0).dst? && Time.local(1951, 5, 6, 1, 0, 0).dst? # DST with fixed tzdata
+    Time.local(1951, 9, 8, 23, 0, 0).dst? ? '2018f' : '2018e'
+  end
+end
+
+def check(a, b)
+  return unless a # first
+  # about b
+  return unless b
+
+  run
+end

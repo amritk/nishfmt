@@ -1,0 +1,12 @@
+# frozen_string_literal: true
+
+module Fixtures
+  def self.define_deep(&inned_block)
+    # should yield to inner_block
+    define_method 'deep', &inned_block
+  end
+
+  def each_item(&block)
+    items.each(&block) # pass each on
+  end
+end

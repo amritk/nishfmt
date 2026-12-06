@@ -38,6 +38,7 @@ import {
   V_NIL,
 } from "../ast";
 import { RbCop } from "../cop";
+import { rbKeepComments, rbNoRanges } from "../help";
 import { LalIgnored } from "./layout_align_help";
 import { RbRewriter } from "../rewriter";
 import { RbSource } from "../source";
@@ -117,16 +118,22 @@ export class CopLintLiteralAsCondition {
     if (this.voidValue(src, rhs)) {
       return;
     }
-    this.replaceNode(src, k, n, src.nodeSrc(rhs));
+    this.replaceNode(src, k, n, src.nodeSrc(rhs), [a.exS(rhs), a.exE(rhs)]);
   }
 
-  /** replace_node: skipped inside a node an earlier correction replaced. */
-  private replaceNode(src: RbSource, k: RbRewriter, n: i32, repl: string): void {
+  /**
+   * replace_node: skipped inside a node an earlier correction replaced.
+   * `keeps` are the ranges of the code `repl` keeps (pairs of offsets): the
+   * comments in `n` outside them, which RuboCop drops, nishfmt writes above
+   * the line.
+   */
+  private replaceNode(src: RbSource, k: RbRewriter, n: i32, repl: string, keeps: i32[]): void {
     for (let p = src.parent(n); p !== V_NIL; p = src.parent(p)) {
       if (this.ign.has(p)) {
         return;
       }
     }
+    rbKeepComments(src, k, src.a.exS(n), src.a.exE(n), keeps);
     k.replace(src.a.exS(n), src.a.exE(n), repl);
     this.c.commit(k);
     this.ign.add(n);
@@ -174,9 +181,9 @@ export class CopLintLiteralAsCondition {
       return;
     }
     if (sameSense) {
-      this.replaceNode(src, k, cond, keep);
+      this.replaceNode(src, k, cond, keep, rbNoRanges());
     } else {
-      this.replaceNode(src, k, n, this.removable(src, n) ? "" : "nil");
+      this.replaceNode(src, k, n, this.removable(src, n) ? "" : "nil", rbNoRanges());
     }
   }
 
@@ -209,6 +216,7 @@ export class CopLintLiteralAsCondition {
         k,
         n,
         `${ns.substring(0, at)}${keep}${ns.substring(add32(at, toI32(cs.length)), toI32(ns.length))}`,
+        [a.exS(n), a.exS(cond), a.exE(cond), a.exE(n)],
       );
       return;
     }
@@ -217,13 +225,16 @@ export class CopLintLiteralAsCondition {
     }
     const body = a.kid(n, 1);
     const parts: string[] = [];
+    const keeps: i32[] = [];
     for (let i = 0; i < a.nKid(body); i++) {
       const ch = a.kid(body, i);
       if (a.isNode(ch)) {
         parts.push(src.nodeSrc(ch));
+        keeps.push(a.exS(ch));
+        keeps.push(a.exE(ch));
       }
     }
-    this.replaceNode(src, k, n, parts.join("\n"));
+    this.replaceNode(src, k, n, parts.join("\n"), keeps);
   }
 
   /** orphans_loop_control_keyword?. */
@@ -391,6 +402,8 @@ export class CopLintLiteralAsCondition {
       return;
     }
     let repl = "";
+    // The code the replacement keeps.
+    let keeps: i32[] = [];
     if (elsif && result) {
       if (!this.built) {
         this.as.build(src);
@@ -398,19 +411,24 @@ export class CopLintLiteralAsCondition {
       }
       const r = scnRangeWithComments(src, this.as, ib);
       repl = `else\n  ${src.src(r[0], r[1])}`;
+      keeps = [r[0], r[1]];
     } else if (elsif && !result) {
       repl = `else\n  ${src.nodeSrc(eb)}`;
+      keeps = [a.exS(eb), a.exE(eb)];
     } else if (ib !== V_NIL && result) {
       repl = src.nodeSrc(ib);
+      keeps = [a.exS(ib), a.exE(ib)];
     } else if (scnElsifConditional(src, n)) {
+      keeps = [a.exS(eb), a.exE(eb)];
       const es = src.nodeSrc(eb);
       const at = es.indexOf("elsif");
       repl = at < 0 ? `${es}\nend` : `${es.substring(0, at)}if${es.substring(add32(at, 5), toI32(es.length))}\nend`;
     } else if (hasElse || ssxHas(src, n, F_QUESTION)) {
       repl = src.nodeSrc(eb);
+      keeps = [a.exS(eb), a.exE(eb)];
     } else if (!this.removable(src, n)) {
       repl = "nil";
     }
-    this.replaceNode(src, k, n, repl);
+    this.replaceNode(src, k, n, repl, keeps);
   }
 }

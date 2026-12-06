@@ -31,7 +31,7 @@ import {
   V_NIL,
 } from "../ast";
 import { RbCop } from "../cop";
-import { rbAtOff, rbSpaceBegin } from "../help";
+import { rbAtOff, rbKeepComments, rbNoRanges, rbSpaceBegin } from "../help";
 import { rnE, rnFieldSrc, rnHas, rnMethod, rnS } from "../node";
 import { RbSource } from "../source";
 import { LspToks, lspIsBlank, lspIsWs, lspSpaceAfter } from "./layout_space_help";
@@ -166,6 +166,8 @@ export class CopLayoutSpaceAfterNot {
       }
       const k = this.c.offense(a.exS(n), a.exE(n));
       if (k !== null) {
+        // (RuboCop drops a comment there: nishfmt writes it above the line.)
+        rbKeepComments(src, k, rnE(src, n, F_SELECTOR), a.exS(recv), rbNoRanges());
         k.remove(rnE(src, n, F_SELECTOR), a.exS(recv));
         this.c.commit(k);
       }
