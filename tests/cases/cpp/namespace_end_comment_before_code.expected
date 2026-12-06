@@ -1,0 +1,11 @@
+namespace f {
+int y;
+int z;
+} // namespace f
+int after_it;
+namespace g {
+int y;
+int z;
+} // namespace g
+  // that continues on this line
+int w;

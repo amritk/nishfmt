@@ -1,0 +1,19 @@
+namespace cv {
+namespace dnn {
+int a;
+int b;
+} // namespace dnn
+int c;
+} // namespace cv
+namespace foo {
+int a;
+int b;
+} // namespace foo
+namespace {
+int a;
+int b;
+} // namespace
+namespace outer::inner {
+int a;
+int b;
+}; // namespace outer::inner

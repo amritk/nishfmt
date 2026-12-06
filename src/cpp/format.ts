@@ -8,6 +8,7 @@
 import { LT_OTHER, P_ARROW, P_ARROWSTAR, P_COLONCOLON, P_LPAREN, P_PERIOD } from "./tok";
 import { Classifier, isTrailingComment, spaceBefore } from "./classify";
 import { Doc } from "./doc";
+import { cppEndMarker, cppNamespaceNames } from "./samecode";
 import { add32, bytesText, copyU8s, growI32, newI32s, newI64s, sliceU8s, sub32 } from "../core/arr";
 import { fault, faulted } from "../core/fault";
 import { Annot } from "./annotate";
@@ -386,6 +387,12 @@ export class Formatter {
   sFinal: i32[];
   bracesBalanced: boolean = true;
   endCommentsInserted: boolean = false; // insertContinuedEndComments ran on this file
+  // The author's comments after a namespace's `}` that this pass found, to
+  // move above it (moveEndComments): per comment, where the `}` starts,
+  // whether it starts its line, where the code before the comment ends, and
+  // the comment's start and end.
+  endMoves: i32[] = [];
+  endMoveRuns: i32 = 0; // the times moveEndComments rewrote this file
   bcLa: i32[]; // block comment lines being written: line, content and content column
   bcLe: i32[];
   bcCa: i32[];
@@ -1001,7 +1008,7 @@ export class Formatter {
     if (this.endCommentsInserted) {
       return false;
     }
-    const at: i32[] = []; // source offset, line of the namespace
+    const at: i32[] = []; // source offset, line of the namespace, newline after
     let trigger = false;
     let off = false; // inside a `// clang-format off` region
     let ct = 0;
@@ -1040,6 +1047,10 @@ export class Formatter {
       const end = nrb >= 0 ? nrb : rb;
       at.push(fwAt(d.end, end));
       at.push(o);
+      // computeEndCommentText ends it with a newline when code follows on
+      // the line (`} int a;`), which it would otherwise comment out.
+      const next = fwAdd(end, 1);
+      at.push(next < d.ntok && fwAt(d.kind, next) !== K_EOF && fwAt(d.nl, next) === 0 ? 1 : 0);
       // The comments up to the next code token, directive lines between
       // them included, are read while the `}` line is pending.
       for (let c = fwAdd(end, 1); c < d.ntok && (fwAt(d.kind, c) === K_COMMENT || fwAt(d.inPP, c) === 1); c++) {
@@ -1060,22 +1071,76 @@ export class Formatter {
     this.endCommentsInserted = true;
     const out: u8[] = [];
     let from = 0;
-    for (let i = 0; i < at.length; i += 2) {
+    for (let i = 0; i < at.length && i < 2147483645; i += 3) {
       const e = at[i];
-      if (i + 1 >= at.length || i >= 2147483646) {
-        // (Where `at[i + 1]` or `i += 2` panicked.)
-        fault();
-        return false;
-      }
-      const o = at[i + 1];
+      // (Where `at[i + 2]` panicked, fwAt faults.)
+      const o = fwAt(at, i + 1);
       fwPushBytes(out, d.src, from, e);
-      const text = ` ${this.endCommentText(o)}`;
+      const text = fwAt(at, i + 2) === 1 ? ` ${this.endCommentText(o)}\n` : ` ${this.endCommentText(o)}`;
       for (let k = 0; k < toI32(text.length); k++) {
         out.push(toU8(text.charCodeAt(k)));
       }
       from = e;
     }
     fwPushBytes(out, d.src, from, d.n);
+    d.reset(out, toI32(out.length));
+    return true;
+  }
+
+  /**
+   * Moves the comments fixEndComment found after namespace `}`s onto lines of
+   * their own above them, in the text, and answers true to start over:
+   * `} // end of foo, see bug 12` becomes `// end of foo, see bug 12` and `}`,
+   * which then gets its end comment. A `}` that does not start its line
+   * (`namespace a { int b; } // c`) goes to a line of its own too.
+   */
+  moveEndComments(): boolean {
+    const d = this.d;
+    const m = this.endMoves;
+    if (m.length === 0) {
+      return false;
+    }
+    if (this.endMoveRuns >= 64) {
+      // (Each run takes the comments from after the `}`s it moves.)
+      fault();
+      return false;
+    }
+    this.endMoveRuns = fwAdd(this.endMoveRuns, 1);
+    const src = d.src;
+    const out: u8[] = [];
+    let from = 0;
+    let prevAt = -1;
+    for (let i = 0; i < m.length && i < 2147483643; i += 5) {
+      const at = m[i];
+      const first = fwAt(m, i + 1) === 1;
+      const cut = fwAt(m, i + 2);
+      const cs = fwAt(m, i + 3);
+      const ce = fwAt(m, i + 4);
+      if (at === prevAt) {
+        // (The same `}`, found twice.)
+        continue;
+      }
+      prevAt = at;
+      if (!(from <= at && at < cut && cut <= cs && cs < ce && ce <= d.n)) {
+        fault();
+        return false;
+      }
+      if (d.at(fwSub(ce, 1)) === 92) {
+        // (A splice would join the `}` to the comment above it.)
+        fault();
+        return false;
+      }
+      fwPushBytes(out, src, from, at);
+      if (!first) {
+        out.push(10);
+      }
+      fwPushBytes(out, src, cs, ce);
+      out.push(10);
+      fwPushBytes(out, src, at, cut);
+      from = ce;
+    }
+    fwPushBytes(out, src, from, d.n);
+    this.endMoves = [];
     d.reset(out, toI32(out.length));
     return true;
   }
@@ -1153,6 +1218,30 @@ export class Formatter {
       after = fwAt(d.nxt, after);
     }
     if (after < 0 || fwAt(d.kind, after) !== K_COMMENT) {
+      return;
+    }
+    if (
+      fwAt(d.nl, after) === 0 &&
+      !cppEndMarker(d.src, fwAt(d.start, after), fwAt(d.end, after), cppNamespaceNames(d))
+    ) {
+      // clang-format would replace the author's comment with an end comment,
+      // and lose what it says: the comment moves above the `}` instead.
+      const m = this.endMoves;
+      m.push(fwAt(d.start, rb));
+      m.push(fwAt(d.nl, rb) > 0 ? 1 : 0);
+      m.push(fwAt(d.end, fwAt(d.prv, after)));
+      // (A comment that ends in a line splice goes with the comment on the
+      // line below, which the lexer cut from it.)
+      let last = after;
+      while (d.at(fwSub(fwAt(d.end, last), 1)) === 92) {
+        const nx = fwAdd(last, 1);
+        if (nx >= d.ntok || fwAt(d.kind, nx) !== K_COMMENT) {
+          break;
+        }
+        last = nx;
+      }
+      m.push(fwAt(d.start, after));
+      m.push(fwAt(d.end, last));
       return;
     }
     const name = this.namespaceName(o);
@@ -3085,6 +3174,7 @@ export class Formatter {
     let mayRestart = true;
     let restarts = 0; // using-declarations sorted in a later pass restart it all
     this.endCommentsInserted = false;
+    this.endMoveRuns = 0;
     while (true) {
       const np = this.planPasses();
       if (getenv("FFPASS") !== null) console.error(`passes ${np} tokens ${d.ntok}`);
@@ -3339,9 +3429,15 @@ export class Formatter {
     for (let t = 0; t < nt; t++) {
       keepWs[t] = 0;
     }
+    this.endMoves = [];
     this.emitList(d.topHead, 0, false);
     if (d.failed) {
       return PASS_FAIL;
+    }
+    if (this.moveEndComments()) {
+      // (What this pass emitted is of the text before.)
+      this.reset();
+      return PASS_RESTART;
     }
     const t4 = monotonicNanos();
     this.alignChainedConditionals();

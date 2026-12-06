@@ -36,17 +36,40 @@ against clang-format's behaviour and source.
 - whole files on which a run would change the code, not only its layout
   (`src/cpp/samecode.ts`). Each run that changes a file has its input and its
   output lexed again and compared: the same tokens in the same directives,
-  once comments are set aside, adjacent string literals joined, and the
-  #include lines (a set: clang-format drops a repeated one) and
-  using-declarations (a multiset) taken out of the order, since clang-format
-  sorts them. When a `#` stands in code, which clang-format may move to the
+  adjacent string literals joined, and the #include lines (a set:
+  clang-format drops a repeated one) and using-declarations (a multiset)
+  taken out of the order, since clang-format sorts them; and the same
+  comments, as a multiset of words, which reflow and sorting keep (the
+  prefix a line comment repeats on each line it is split into, a block
+  comment's decoration and all slashes, which a banner's split leaves on
+  lines of their own, do not count). The one comment clang-format may drop
+  is a namespace end marker right after a `}`, of its own shape
+  (`// namespace a`, `// end of anonymous namespace`) or one that says
+  nothing but the names (`// cv::dnn`): it renames or replaces it. Any other
+  comment there, which clang-format would replace and so lose, nishfmt moves
+  onto a line of its own above the `}` before formatting
+  (`Formatter.moveEndComments`; `tests/cases/cpp/namespace_end_comment_prose_moved.cpp`,
+  which clang-format leaves unchanged). clang-format means to own that
+  comment (NamespaceEndCommentsFixer replaces any that its pattern does not
+  match), and loses the text as a side effect. On the corpora clang-format
+  leaves nishfmt's output unchanged on all but one of the 99 files with such
+  a comment: in clang's `SemaCXX/pragma-visibility.cpp` the moved comment
+  follows a `#pragma` split over two lines, and clang-format indents it by
+  two. clang-format also drops a using-declaration that repeats another;
+  nishfmt faults on those, as main does. When a `#` stands in code, which
+  clang-format may move to the
   start of a line and so make a directive, the directives are not compared.
   A difference is a nishfmt bug, reported as a formatter fault
-  (`tests/cases/cpp/fault_*`). Three guard cases keep what clang-format may
+  (`tests/cases/cpp/fault_*`). Five guard cases keep what clang-format may
   change accepted, each failing on a one-line mutation that was run:
   `samecode_include_repeated.cpp` (includes counted as a multiset),
-  `samecode_using_sorted.cpp` (no using-declaration taken out of the order)
-  and `samecode_string_split.cpp` (adjacent string literals not joined).
+  `samecode_using_sorted.cpp` (no using-declaration taken out of the order),
+  `samecode_string_split.cpp` (adjacent string literals not joined),
+  `cpp/comments_kept_through_reflow_and_sorting.cpp` (slashes counted, a
+  decoration `*` counted, a `//!` prefix counted, or comments compared in
+  order: each faults) and `cpp/namespace_end_markers_replaced.cpp` (a
+  names-only marker, or one of clang-format's shape, moved rather than
+  replaced).
   Two marks go into the comparison that nishfmt's own tokens cannot show.
   A token that only a line splice parts from the one before it, which
   clang reads as one token with it (`0xffff\`, newline, `eeee_r`), is
