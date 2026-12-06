@@ -1,0 +1,12 @@
+using A::b;
+int q;
+
+namespace N {
+using A::b;
+using A::c;
+} // namespace N
+
+namespace M {
+using A::b;
+} // namespace M
+int r;

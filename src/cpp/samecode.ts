@@ -14,8 +14,9 @@
 //   re-wraps a comment and joins or splits line comments, keeps them, and so
 //   does sorting, which moves an #include's or a using-declaration's trailing
 //   comment with it (cppFoldComment);
-// - the order of #include lines, which are a set, and of using-declarations,
-//   a multiset (cppCodePrint);
+// - the order of #include lines and of using-declarations, and a line that
+//   repeats one before it, which clang-format drops: both are sets
+//   (cppCodePrint);
 // - adjacent string literals, which are joined;
 // - a namespace end marker right after a `}` (or `};`), which clang-format
 //   adds, renames or replaces: one of its own shape (`// namespace a`,
@@ -73,7 +74,8 @@ const cppMixMul = (): u64 => {
  * but for comments, each marked as code, directive or a directive's `#`, with
  * adjacent string literals joined. #include directives are left out of it and
  * counted as a set, since clang-format sorts them and drops one that repeats
- * another; the using-declarations it sorts, as a multiset.
+ * another; the using-declarations it sorts, as a set too, since it drops
+ * one that repeats another (UsingDeclarationsSorter's `std::unique`).
  */
 export class CppCodePrint {
   seq: u64 = 0;
@@ -593,6 +595,7 @@ export const cppCodePrint = (d: Doc, p: CppCodePrint): void => {
   let stray = false;
   let unit = cppFnvOffset();
   const incs: u64[] = [];
+  const uses: u64[] = [];
   let incSum = toU64(0);
   let incMix = toU64(0);
   let useSum = toU64(0);
@@ -725,11 +728,7 @@ export const cppCodePrint = (d: Doc, p: CppCodePrint): void => {
           unit = cppFnvByte(unit, 34);
           pend = false;
         }
-        useSum = useSum + unit;
-        useMix = useMix + cppMix(unit);
-        if (nUse < 2147483647) {
-          nUse++;
-        }
+        uses.push(unit);
         inUsing = false;
       }
     }
@@ -760,6 +759,20 @@ export const cppCodePrint = (d: Doc, p: CppCodePrint): void => {
       }
     }
     prevInc = x;
+  }
+  // The using-declarations as a set, the same way.
+  stableSort(uses, cppCmpU64);
+  let prevUse = cppFnvOffset();
+  for (let i = 0; i < uses.length; i++) {
+    const x = uses[i];
+    if (i === 0 || x !== prevUse) {
+      useSum = useSum + x;
+      useMix = useMix + cppMix(x);
+      if (nUse < 2147483647) {
+        nUse++;
+      }
+    }
+    prevUse = x;
   }
   if (inUsing) {
     // (A statement the file ends inside: in the order it came.)

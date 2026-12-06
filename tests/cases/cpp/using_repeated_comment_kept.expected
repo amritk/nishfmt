@@ -1,0 +1,16 @@
+using A; // y
+using B; // x
+// z
+int q;
+
+namespace N {
+using A::b;
+// expected-error{{redeclaration of using declaration}}
+} // namespace N
+
+struct S {
+  using A::b; /* one */ // two
+  /* lead */
+  /* three */
+  // four
+};

@@ -36,9 +36,9 @@ against clang-format's behaviour and source.
 - whole files on which a run would change the code, not only its layout
   (`src/cpp/samecode.ts`). Each run that changes a file has its input and its
   output lexed again and compared: the same tokens in the same directives,
-  adjacent string literals joined, and the #include lines (a set:
-  clang-format drops a repeated one) and using-declarations (a multiset)
-  taken out of the order, since clang-format sorts them; and the same
+  adjacent string literals joined, and the #include lines and the
+  using-declarations taken out of the order, since clang-format sorts them,
+  as sets, since it drops a line that repeats one before it; and the same
   comments, as a multiset of words, which reflow and sorting keep (the
   prefix a line comment repeats on each line it is split into, a block
   comment's decoration and all slashes, which a banner's split leaves on
@@ -52,17 +52,23 @@ against clang-format's behaviour and source.
   which clang-format leaves unchanged). clang-format means to own that
   comment (NamespaceEndCommentsFixer replaces any that its pattern does not
   match), and loses the text as a side effect. On the corpora clang-format
-  leaves nishfmt's output unchanged on all but one of the 99 files with such
-  a comment: in clang's `SemaCXX/pragma-visibility.cpp` the moved comment
-  follows a `#pragma` split over two lines, and clang-format indents it by
-  two. clang-format also drops a using-declaration that repeats another;
-  nishfmt faults on those, as main does. When a `#` stands in code, which
+  leaves nishfmt's output unchanged on all 99 files with such a comment.
+  A repeated using-declaration goes, as clang-format's
+  UsingDeclarationsSorter drops it, but its comments stay, on a line of their
+  own where the run's last line was (`Formatter.endUsingRun`;
+  `tests/cases/cpp/using_repeated_comment_kept.cpp`, which clang-format
+  leaves unchanged). Since NamespaceEndCommentsFixer runs before the sorter,
+  a namespace that dropping one leaves a single line long still gets its end
+  comment (`Formatter.endCommentsBeforeDedup`;
+  `tests/cases/cpp/using_repeated_dropped.cpp`). When a `#` stands in code, which
   clang-format may move to the
   start of a line and so make a directive, the directives are not compared.
   A difference is a nishfmt bug, reported as a formatter fault
   (`tests/cases/cpp/fault_*`). Five guard cases keep what clang-format may
   change accepted, each failing on a one-line mutation that was run:
-  `samecode_include_repeated.cpp` (includes counted as a multiset),
+  `samecode_include_repeated.cpp` (includes counted as a multiset; the
+  same mutation for using-declarations faults on
+  `cpp/using_repeated_dropped.cpp` and `cpp/using_repeated_comment_kept.cpp`),
   `samecode_using_sorted.cpp` (no using-declaration taken out of the order),
   `samecode_string_split.cpp` (adjacent string literals not joined),
   `cpp/comments_kept_through_reflow_and_sorting.cpp` (slashes counted, a
@@ -197,6 +203,14 @@ left as written. `tests/cases/block_comment_before_closer_no_layout.cpp`
 guards that last part: it passes on main 22b6162 too, and fails when the
 column past the comment is taken to be the line's indent, a one-line
 mutation that was run.
+
+A namespace's name is read as clang-format's parseNamespace reads it:
+identifiers, `::`, `.`, `inline`, and `[...]` and `(...)` whole. A keyword
+there (`__attribute__`, `alignas`) ends it, and the body is an ordinary block,
+indented, though the namespace still gets its end comment
+(`tests/cases/cpp/namespace_attribute_ordinary_block.cpp`; clang's
+`SemaCXX/pragma-visibility.cpp`, where nishfmt left the body at column 0
+and a comment there was then indented by clang-format).
 
 A chained conditional is aligned as clang-format 23 aligns it: a line that
 continues an operand moves with the operand's line, and counts in the width

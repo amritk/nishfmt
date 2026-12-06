@@ -1260,16 +1260,35 @@ export class Parser {
   parseNamespace(): void {
     const d = this.d;
     this.push(); // namespace
+    // Brackets open after the name, which clang-format skips whole.
+    let depth = 0;
     while (true) {
       const k = this.cur();
       if (k === P_LBRACE || k === P_SEMI || k === K_EOF || k === P_RBRACE) {
         break;
       }
-      // clang-format reads a namespace's name from words, `::`, `inline`
-      // and attributes only: anything else (`fL##x`) ends it, and the rest
-      // is a statement with an ordinary block.
+      // clang-format reads a namespace's name from identifiers, `::`, `.`,
+      // `inline` and `[...]` and `(...)` only: anything else ends it (`fL##x`,
+      // and a keyword, as `__attribute__` and `alignas` are), and the rest is
+      // a statement with an ordinary block, indented as one. (Comments are
+      // not tokens there.)
       if (k === P_HASHHASH || k === P_HASH) {
         this.parseStatement();
+        return;
+      }
+      if (k === P_LPAREN || k === P_LSQUARE) {
+        depth = depth < 1073741823 ? depth + 1 : depth;
+      } else if ((k === P_RPAREN || k === P_RSQUARE) && depth > 0) {
+        depth = depth - 1;
+      } else if (
+        depth === 0 &&
+        !(k === K_IDENT || k === K_COMMENT || k >= CW_OVERRIDE || k === P_COLONCOLON || k === P_PERIOD || k === KW_INLINE)
+      ) {
+        // (Its NamespaceEndCommentsFixer reads the line's first word, and
+        // still takes the block for a namespace's.)
+        const startLine = d.nline;
+        this.parseStatement();
+        psPut(d.lNamespace, startLine, 1);
         return;
       }
       this.push();
