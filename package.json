@@ -52,6 +52,7 @@
       "src/csharp/pstmt.ts",
       "src/csharp/psyms.ts",
       "src/csharp/run.ts",
+      "src/csharp/samecode.ts",
       "src/csharp/tree.ts",
       "src/dart/ast.ts",
       "src/dart/comments.ts",

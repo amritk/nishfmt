@@ -95,6 +95,10 @@ import {
   K_IdentifierName,
   K_IfDirectiveTrivia,
   K_IgnoredDirectiveTrivia,
+  K_GlobalStatement,
+  K_LabeledStatement,
+  K_LocalFunctionStatement,
+  K_TryStatement,
   K_InterfaceDeclaration,
   K_InternalKeyword,
   K_InterpolatedMultiLineRawStringStartToken,
@@ -275,6 +279,8 @@ export class CsPrint {
   movedTrailingTrivia: boolean = false;
   reorderedModifiers: boolean = false;
   reorderedUsings: boolean = false;
+  /** The statement whose blank lines are printed above its attributes (cswStatementAttrs). */
+  extraPrinted: i32 = -1;
   comma: i32;
 
   constructor(t: CsTree, D: CsDocs, eolCr: boolean) {
@@ -543,7 +549,7 @@ export const cswExtraNewLinesRange = (P: CsPrint, a: i32, b: i32): i32 => {
 
 /** ExtraNewLines.Print(node). */
 export const cswExtraNewLines = (P: CsPrint, n: i32): i32 => {
-  if (P.pis(n, Y_GlobalStatement)) {
+  if (P.pis(n, Y_GlobalStatement) || n === P.extraPrinted) {
     return DOC_NULL;
   }
   return cswExtraNewLinesRange(P, cswLeadA(P, n), cswLeadB(P, n));
@@ -829,8 +835,11 @@ export const cswShouldIndentRawString = (P: CsPrint, arg: i32): boolean => {
 };
 
 /** The ValueText of a multi-line raw string's content text src[a, b) (Roslyn's makeContent), into buf. */
-export const cswRawValue = (P: CsPrint, buf: CsBuf, a: i32, b: i32, ia: i32, ib: i32, isFirst: boolean): void => {
-  const src = P.src;
+export const cswRawValue = (P: CsPrint, buf: CsBuf, a: i32, b: i32, ia: i32, ib: i32, isFirst: boolean): void =>
+  csRawValueOf(P.src, buf, a, b, ia, ib, isFirst);
+
+/** cswRawValue over src. */
+export const csRawValueOf = (src: u8[], buf: CsBuf, a: i32, b: i32, ia: i32, ib: i32, isFirst: boolean): void => {
   const il = sub32(ib, ia);
   if (il === 0) {
     buf.range(src, a, b);
@@ -924,7 +933,14 @@ export const cswRawIndentEnd = (src: u8[], a: i32, b: i32): i32 => {
   return i;
 };
 
-/** Pushes the lines of buf split on \r\n, \r and \n as StringDocs, each followed by a line doc chosen like the raw string printers do. */
+/**
+ * Pushes the lines of buf split on \r\n, \r and \n as StringDocs, each
+ * followed by a line doc chosen like the raw string printers do. And on
+ * U+0085, U+2028 and U+2029, which Roslyn's raw string takes for line breaks
+ * too (its indentation taken off the line after): CSharpier does not split
+ * there, so the line after keeps the old indentation and the value changes;
+ * nishfmt breaks there with the same separator (HL_SEP).
+ */
 const cswRawLines = (
   P: CsPrint,
   contents: i32[],
@@ -948,11 +964,22 @@ const cswRawLines = (
       if (c === 10 || c === 13) {
         break;
       }
+      if (cswSepLen(bb, e, n) > 0) {
+        break;
+      }
       e++;
     }
     const a = D.appendBytes(bb, s, e);
     contents.push(D.strAt(a, add32(a, sub32(e, s)), false));
     const isLast = e >= n;
+    const sl = isLast ? 0 : cswSepLen(bb, e, n);
+    if (sl > 0) {
+      const cp = csCodePoint(bb, e, n);
+      contents.push(D.hardlineSep(cp, e !== s, !lastLineIsIndented));
+      i = add32(e, sl);
+      s = i;
+      continue;
+    }
     if (!isLast || lineAfterLast) {
       contents.push(lastLineIsIndented ? (e === s ? DOC_HARDLINE : DOC_HARDLINE_NO_TRIM) : DOC_LITERAL_LINE);
     }
@@ -967,6 +994,19 @@ const cswRawLines = (
     }
     s = i;
   }
+};
+
+/** The length of the U+0085, U+2028 or U+2029 at bb[e], before n; 0 if there is none there. */
+const cswSepLen = (bb: u8[], e: i32, n: i32): i32 => {
+  const c = atU8(bb, e);
+  if (c === 0xc2) {
+    return add32(e, 1) < n && atU8(bb, add32(e, 1)) === 0x85 ? 2 : 0;
+  }
+  if (c === 0xe2 && add32(e, 2) < n && atU8(bb, add32(e, 1)) === 0x80) {
+    const c2 = atU8(bb, add32(e, 2));
+    return c2 === 0xa8 || c2 === 0xa9 ? 3 : 0;
+  }
+  return 0;
 };
 
 export const cswRawLinesExport = (
@@ -1092,7 +1132,12 @@ export const cswTokFull = (
     docs.push(
       D.indentIf(cswShouldIndentRawString(P, cswFindParent(P, lx.parentAt(t), Y_Argument)), D.concat(contents)),
     );
-  } else if (kind === K_InterpolatedMultiLineRawStringStartToken || kind === K_InterpolatedRawStringEndToken) {
+  } else if (kind === K_InterpolatedMultiLineRawStringStartToken) {
+    // CSharpier prints Text.Trim(), which drops the whitespace after the
+    // quotes, part of the token: nishfmt keeps it, and drops the line break
+    // only, as the multi-line raw string literal's printer does
+    docs.push(D.strSrc(a, cswNewLineStart(src, a, b)));
+  } else if (kind === K_InterpolatedRawStringEndToken) {
     let ts = a;
     let te = b;
     while (ts < te && csIsTrimByteAt(src, ts, te)) {
@@ -1125,6 +1170,28 @@ export const cswTokFull = (
     docs.push(suffix);
   }
   return D.concat(docs);
+};
+
+/** Where the line break ending src[a, b) starts: \r\n, \r, \n, U+0085, U+2028 or U+2029; b if there is none. */
+const cswNewLineStart = (src: u8[], a: i32, b: i32): i32 => {
+  const len = sub32(b, a);
+  if (len <= 0) {
+    return b;
+  }
+  const c = atU8(src, sub32(b, 1));
+  if (c === 10) {
+    return len >= 2 && atU8(src, sub32(b, 2)) === 13 ? sub32(b, 2) : sub32(b, 1);
+  }
+  if (c === 13) {
+    return sub32(b, 1);
+  }
+  if (len >= 2 && c === 0x85 && atU8(src, sub32(b, 2)) === 0xc2) {
+    return sub32(b, 2);
+  }
+  if (len >= 3 && (c === 0xa8 || c === 0xa9) && atU8(src, sub32(b, 2)) === 0x80 && atU8(src, sub32(b, 3)) === 0xe2) {
+    return sub32(b, 3);
+  }
+  return b;
 };
 
 /** te moved back over the space and [\t-\r] bytes ending src[ts, te). */
@@ -1239,7 +1306,7 @@ export const cswAppendNodeUnformatted = (P: CsPrint, buf: CsBuf, n: i32): void =
 };
 
 /** b moved back over the chars .NET's Trim removes ending s[a, b). */
-const cswTrimTrimEnd = (s: u8[], a: i32, b0: i32): i32 => {
+export const cswTrimTrimEnd = (s: u8[], a: i32, b0: i32): i32 => {
   let b = b0;
   while (b > a) {
     if (b <= 0 || b > s.length) {
@@ -1564,6 +1631,24 @@ export const cswAttributeLists = (P: CsPrint, node: i32, l: i32): i32 => {
     return printed;
   }
   return P.D.concat([printed, sep]);
+};
+
+/**
+ * Whether `n` is a statement whose attribute lists CSharpier would drop: it
+ * prints them for a local function, a labeled statement and a try only
+ * (BaseMethodDeclaration, LabeledStatement, TryStatement), and its validation
+ * then fails. nishfmt keeps them, laid out as CSharpier lays out those three
+ * statements' lists: each on its own line, above the statement.
+ */
+export const cswHasDroppedAttrs = (P: CsPrint, n: i32): boolean => {
+  if (!P.is(n, Y_Statement)) {
+    return false;
+  }
+  const k = P.k(n);
+  if (k === K_LocalFunctionStatement || k === K_LabeledStatement || k === K_TryStatement || k === K_GlobalStatement) {
+    return false;
+  }
+  return P.count(P.s(n, 0)) > 0;
 };
 
 export const cswConstraintClauses = (P: CsPrint, l: i32): i32 => {

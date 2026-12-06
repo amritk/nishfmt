@@ -101,13 +101,8 @@ Details that matter for byte equality:
   layout of the original identifier to match.
 - A file CSharpier would crash on (a preprocessor condition its
   BooleanExpressionParser rejects, a too-deep tree) is refused.
-- CSharpier's validation (`SyntaxNodeComparer`, "Failed formatting
-  validation") is not ported, on purpose: `FormattingEngine` logs the error
-  and exits 1 but still writes the formatted file, so nishfmt formats such a
-  file too. Four dotnet/roslyn files fail it (trailing whitespace after an
-  opening `$$"""`, a U+2029 inside a raw string, a trailing comma added in an
-  `#if DEBUG` branch's disabled text), and nishfmt writes what CSharpier
-  writes for each.
+- Where CSharpier writes changed code (and fails its own validation),
+  nishfmt keeps the code ([Keeping the code](#keeping-the-code)).
 
 Roslyn errors that only attach a diagnostic to a node the parser keeps, in
 the tree a valid file would have, are not ported: CSharpier refuses such a
@@ -193,6 +188,107 @@ under the one-line mutation named):
 CSharpier's own tests: 197 / 208 pass; the rest are the tab tests, the
 auto-generated tests (which assume `--include-generated`), a UTF-16 file
 and a BOM the test harness adds.
+
+## Keeping the code
+
+nishfmt writes the code it was given. CSharpier does not always: in places it
+drops or changes code, reports "Failed formatting validation", exits 1, and
+writes the file anyway. Where it is known to, nishfmt keeps the code, laid
+out as CSharpier lays out the nearest form it does print. Such a case's
+`.expected` is nishfmt's output, not CSharpier's, which changes the code;
+each fails on main 4bf1edc, which wrote what CSharpier writes. "Again" is
+what CSharpier 1.4.0 does with nishfmt's output.
+
+- Attributes on a statement other than a local function, a labeled statement
+  or a try: CSharpier prints those three statements' lists only
+  (BaseMethodDeclaration, LabeledStatement, TryStatement), and drops the
+  others with the comments before them; a global statement's are its inner
+  statement's, dropped too. nishfmt prints each list on its own line above
+  the statement, the blank lines above the lists, as for a local function
+  (`cswHasDroppedAttrs`). Under an `if`, `else` or loop head the lists go
+  where the statement would; a block's, where its `{` would; an `else if`,
+  or a nested `for`, `foreach` or `while` with attributes, is printed as any
+  other embedded statement. `statement_attributes_other.cs`,
+  `global_statement_attributes.cs`. Again: drops them, fails validation.
+- Whitespace after an interpolated multi-line raw string's opening quotes,
+  part of its start token, which CSharpier trims (`Text.Trim()`): kept, as
+  CSharpier's printer of a multi-line raw string literal keeps it.
+  `interpolated_raw_start_whitespace.cs`. Again: trims it, fails validation.
+- U+0085, U+2028 and U+2029 in a multi-line raw string, which Roslyn takes
+  for line breaks (the line after loses the closing line's indentation in
+  the value) and CSharpier's printer does not: it re-indents the string and
+  writes the line after without its indentation, a different value. nishfmt
+  breaks there with the same character and indents the line after (`HL_SEP`
+  in `doc.ts`). `raw_string_line_separators.cs`. Again: takes the
+  indentation off the line after, fails validation.
+
+Four dotnet/roslyn files fail CSharpier's validation (corpus-lang's
+failed.txt, so the gate leaves them out). nishfmt formats each:
+
+| File | CSharpier changes | Again |
+| --- | --- | --- |
+| PartialPropertiesTests.cs | whitespace after `$$"""` | trims it, fails validation |
+| ExtractMethodCodeRefactoringTests.cs | whitespace after `$$"""` | exit 0, no change (an interpolation there now spans lines, and CSharpier prints such a string as it is) |
+| CSharpJsonParserTests_NstTests.cs | U+2028 and U+2029 in raw strings | takes the indentation off, fails validation |
+| ConflictResolver.Session.cs | nothing: a trailing comma added before a comment in an `#if DEBUG` branch | exit 0, no change |
+
+The last is CSharpier's own comparer being strict: the comma is a trailing
+comma, but its disabled text comparison drops one only directly before `}`
+or `]`. nishfmt writes what CSharpier writes there, and its net allows it
+(T below); `samecode_disabled_comma_before_comment.cs`, whose `.expected` is
+CSharpier's output, is its guard.
+
+### The net
+
+`src/csharp/samecode.ts` ports CSharpier's validation (SyntaxNodeComparer
+and DisabledTextComparer) as a backstop. `formatCSharp` compares the output
+with the input token by token after the last pass, without symbols as
+CSharpier does, and after each symbol set's pass, whose code the last sees
+as disabled text only. A file whose code would change is a nishfmt bug,
+reported as a formatter fault and left untouched. It fires on no file of
+either corpus (13988 and 18264 files), nor on any case. The allowances are
+listed at the top of the module; each has guard cases, which fail under the
+one-line mutation named (run on the dev driver):
+
+- A, a trailing separator dropped (`CSX_TRAIL` test off):
+  `list_separator_semicolons.cs`, `samecode_trailing_commas.cs`.
+- B, a trailing comma added (`CSX_INSERT` test off):
+  `samecode_trailing_commas.cs`, `list_separator_semicolons.cs`,
+  `usings_and_chains.cs` and others.
+- C, a trailing `;` written as `,`: `list_separator_semicolons.cs`.
+- D, a modifier list as a multiset: `samecode_modifiers_sorted.cs`,
+  `samecode_disabled_modifiers_sorted.cs`.
+- E1, usings as a multiset (the region off): `samecode_usings_sorted.cs`,
+  `samecode_using_after_disabled.cs`, `usings_and_chains.cs`. E2, a single
+  using (the region from two on): `samecode_using_after_disabled.cs`. E3,
+  the next token's leading trivia in the region:
+  `samecode_using_after_disabled.cs`, `samecode_usings_sorted.cs`.
+- F, comment lines trimmed, and K, a directive trimmed at the end:
+  `samecode_comments_directives.cs`.
+- G, a raw string literal by value: `samecode_raw_strings.cs`,
+  `crlf_strings.cs`, `crlf_mixed.cs`, `raw_string_line_separators.cs`. H, an
+  interpolated raw string's text by value: `samecode_raw_strings.cs`,
+  `interpolated_raw_start_whitespace.cs`. I, its end by the first char:
+  `samecode_raw_strings.cs`, `crlf_mixed.cs`.
+- J, a token without `\r`: `crlf_strings.cs`, `crlf_mixed.cs`,
+  `samecode_raw_strings.cs` and others.
+- L, disabled text squashed: `samecode_disabled_text.cs` and others.
+- R, no disabled text compared once a modifier list was sorted:
+  `samecode_disabled_modifiers_sorted.cs`.
+- S, the attributes CSharpier prints left to their statements' printers
+  (else printed twice): `statement_attributes_kept.cs`.
+- T, nishfmt's own: in disabled text, a comma followed by nothing but line
+  comments before `}` or `]` dropped, as Squash drops one directly before
+  it: `samecode_disabled_comma_before_comment.cs`. The branch's own pass
+  compared that code, comma and all, token by token.
+
+Its cost, one worker (`-j 1 --check`) on the cs corpus, CPU seconds
+interleaved with main 4bf1edc, both built without PGO: 6.57 s to 8.26 s
+(mean of three) on the unformatted files, +26%; 6.22 s to 6.63 s on the
+formatted ones, within the noise, since an output identical to its input is
+not compared. On JsonSerializerTest.cs (316 KB), callgrind counts 875M
+instructions without the net and 1153M with it: 130M lexing the output,
+32M marking the input's tree, 116M comparing.
 
 ## Corpus
 

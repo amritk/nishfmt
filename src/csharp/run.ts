@@ -5,7 +5,7 @@
 // (GetLineEnding for the style's end_of_line = crlf: always "\r\n").
 
 import { K_MultiLineCommentTrivia, K_SingleLineCommentTrivia } from "./kinds";
-import { add32, copyU8s, sliceU8s } from "../core/arr";
+import { add32, copyU8s, sliceU8s, sub32 } from "../core/arr";
 import { fault } from "../core/fault";
 import { Out } from "../core/out";
 import { CsDocs, CsPrinter } from "./doc";
@@ -14,6 +14,7 @@ import { CsParser } from "./parser";
 import { cspCompilationUnit } from "./pdecl";
 import { CsPrint } from "./print";
 import { cswNode } from "./pnodes";
+import { csCodeDiffers } from "./samecode";
 import { csSymbolSets } from "./psyms";
 import { CsTree } from "./tree";
 
@@ -210,6 +211,7 @@ class CsParsed {
   t: CsTree | null;
   root: i32;
   err: string;
+  nreal: i32 = 0; // the lexer's tokens, before those the parser joined
   constructor(lx: CsLexer, t: CsTree | null, root: i32, err: string) {
     this.lx = lx;
     this.t = t;
@@ -233,7 +235,9 @@ const csParse = (src: u8[], a: i32, b: i32, syms: string[]): CsParsed => {
   if (p.err || root < 0) {
     return new CsParsed(lx, null, -1, `parse: ${p.errMsg}`);
   }
-  return new CsParsed(lx, p.t, root, "");
+  const r = new CsParsed(lx, p.t, root, "");
+  r.nreal = p.nreal;
+  return r;
 };
 
 /**
@@ -248,8 +252,30 @@ const csOutFor = (n: i32): Out => {
   return out;
 };
 
+/** Whether a[0, an) is b[bs, be): an unchanged file keeps its code, with no need to compare it. */
+const csSameBytes = (a: u8[], an: i32, b: u8[], bs: i32, be: i32): boolean => {
+  if (an < 0 || an > a.length || bs < 0 || be > b.length || be < bs || sub32(be, bs) !== an) {
+    return false;
+  }
+  let j = bs;
+  for (let i = 0; i < an && i < a.length; i++) {
+    if (j < 0 || j >= b.length || a[i] !== b[j]) {
+      return false;
+    }
+    j++;
+  }
+  return true;
+};
+
+/** What the printing passes over one file did. */
+class CsPasses {
+  // a modifier list was sorted (CSharpier's ReorderedModifiers, kept over the passes)
+  reorderedModifiers: boolean = false;
+  constructor() {}
+}
+
 /** Prints a parsed file into out; answers an error message, or "" when it printed. */
-const csPrintTree = (lx: CsLexer, root: i32, tree: CsTree, out: Out): string => {
+const csPrintTree = (lx: CsLexer, root: i32, tree: CsTree, out: Out, st: CsPasses): string => {
   // PrinterOptions.GetLineEnding: the style's end_of_line = crlf gives "\r\n",
   // whatever the input's line breaks are
   const eolCr = true;
@@ -268,6 +294,9 @@ const csPrintTree = (lx: CsLexer, root: i32, tree: CsTree, out: Out): string => 
   out.n = 0;
   const pr = new CsPrinter(D, out, 100, 4, false, eolCr);
   pr.print(doc);
+  if (P.reorderedModifiers) {
+    st.reorderedModifiers = true;
+  }
   return "";
 };
 
@@ -330,7 +359,8 @@ export const formatCSharp = (e: CSharpEngine, path: string, src: u8[], n: i32, o
     return false;
   }
   const body = csOutFor(n);
-  const msg = csPrintTree(lx, first.root, tree, body);
+  const st = new CsPasses();
+  const msg = csPrintTree(lx, first.root, tree, body, st);
   if (msg !== "") {
     if (e.debug) {
       console.error(`${path}: ${msg}`);
@@ -344,6 +374,7 @@ export const formatCSharp = (e: CSharpEngine, path: string, src: u8[], n: i32, o
     }
     return false;
   }
+  const net = !(e.debug && getenv("FFCS_NONET") !== null);
   let cur = body;
   const passes = e.debug && getenv("FFCS_NOSYMS") !== null ? 0 : toI32(sets.sets.length);
   const symSets = sets.sets;
@@ -367,14 +398,43 @@ export const formatCSharp = (e: CSharpEngine, path: string, src: u8[], n: i32, o
     if (at === null) {
       return false;
     }
-    const m2 = csPrintTree(again.lx, again.root, at, next);
+    const m2 = csPrintTree(again.lx, again.root, at, next, st);
     if (m2 !== "") {
       if (e.debug) {
         console.error(`${path}: with ${csSetKey(sets.keys, si)}: ${m2}`);
       }
       return false;
     }
+    // The pass's code, the code these symbols enable, compared token by token;
+    // the check below sees it as disabled text only, squashed.
+    const pat =
+      net && !csSameBytes(next.buf, next.n, code, 0, cn)
+        ? csCodeDiffers(again.lx, again.nreal, at, again.root, next.buf, next.n, syms, false)
+        : -1;
+    if (pat >= 0) {
+      if (e.debug) {
+        console.error(`${path}: with ${csSetKey(sets.keys, si)}: the formatted code differs at byte ${pat}`);
+      }
+      fault();
+      return false;
+    }
     cur = next;
+  }
+  // CSharpier's validation, a backstop: nishfmt keeps the code where CSharpier
+  // is known to change it, so a file whose code would change is a nishfmt bug,
+  // reported as a formatter fault, and left alone. Like CSharpier's, it does
+  // not compare disabled text once a modifier list was sorted; the passes
+  // above compared that code.
+  const at =
+    net && !csSameBytes(cur.buf, cur.n, src, s, n)
+      ? csCodeDiffers(lx, first.nreal, tree, first.root, cur.buf, cur.n, none, st.reorderedModifiers)
+      : -1;
+  if (at >= 0) {
+    if (e.debug) {
+      console.error(`${path}: the formatted code differs from the input at byte ${at}`);
+    }
+    fault();
+    return false;
   }
   out.n = 0;
   const cn = cur.n;

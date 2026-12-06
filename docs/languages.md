@@ -44,7 +44,10 @@ The corpus is Newtonsoft.Json, AutoMapper, MediatR, Polly, Serilog, Dapper,
 NUnit, xUnit, CSharpier, Humanizer, CleanArchitecture, EF Core, NLog,
 RestSharp and FluentValidation; a second corpus of the same files first
 formatted with other widths and indents (`cs2`) also matches on all 13988.
-The 4 files CSharpier refuses are left out.
+The 4 files CSharpier refuses are left out. Where CSharpier writes changed
+code (and reports that it failed its validation), nishfmt keeps the code, and
+a port of that validation checks every file it writes
+([tools/csharp/NOTES.md](../tools/csharp/NOTES.md#keeping-the-code)).
 
 ## Dart
 
