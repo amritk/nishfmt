@@ -10,7 +10,7 @@ import { JlEngine } from "./layout/engine";
 import { GInput } from "../gdoc/input";
 import { JTree } from "./ast";
 import { jxLexOk } from "./lexcheck";
-import { lexJava } from "./lexer";
+import { lexJava, lexJavaCode } from "./lexer";
 import { JParser } from "./parser";
 import { JVisitor } from "./visitor";
 import { rewriteJavaComment } from "./comments";
@@ -39,8 +39,11 @@ export class JavaEngine {
   debug: boolean = false;
   // A second token table, to check that a run kept the code (samecode.ts):
   // the prints of the input and of the output, and scratch for comments.
+  // The input's print is made from e.inp only once needed: before a pass
+  // lexes another text into it (jRelex), or at the check.
   chk: GInput;
   before: JscPrint = new JscPrint();
+  printed: boolean = false;
   after: JscPrint = new JscPrint();
   scratch: Out;
   constructor() {
@@ -92,8 +95,9 @@ export const formatJava = (e: JavaEngine, path: string, src0: u8[], n0: i32, out
     }
     return false;
   }
-  // The input's code, for the check at the end (jKeptCode).
-  jscPrint(e.inp, e.before, e.scratch);
+  // The input's code, for the check at the end (jKeptCode), is printed
+  // from this lex once needed (jPrintInput).
+  e.printed = false;
   if (!parseJava(e, path)) {
     return false;
   }
@@ -110,7 +114,7 @@ export const formatJava = (e: JavaEngine, path: string, src0: u8[], n0: i32, out
   if (removed > 0) {
     src = sliceU8s(e.buf1.buf, 0, e.buf1.n);
     n = e.buf1.n;
-    if (!lexJava(e.inp, src, n) || !parseJava(e, path)) {
+    if (!jRelex(e, src, n) || !parseJava(e, path)) {
       return false;
     }
   }
@@ -120,7 +124,7 @@ export const formatJava = (e: JavaEngine, path: string, src0: u8[], n0: i32, out
     src = sliceU8s(e.buf1.buf, 0, e.buf1.n);
     n = e.buf1.n;
     changed = true;
-    if (!lexJava(e.inp, src, n)) {
+    if (!jRelex(e, src, n)) {
       return false;
     }
     // verifyCommentsPreserved: "error: cleanups modified comments".
@@ -136,7 +140,7 @@ export const formatJava = (e: JavaEngine, path: string, src0: u8[], n0: i32, out
     src = sliceU8s(e.buf1.buf, 0, e.buf1.n);
     n = e.buf1.n;
     changed = true;
-    if (!lexJava(e.inp, src, n)) {
+    if (!jRelex(e, src, n)) {
       return false;
     }
   }
@@ -145,7 +149,7 @@ export const formatJava = (e: JavaEngine, path: string, src0: u8[], n0: i32, out
     src = sliceU8s(e.buf1.buf, 0, e.buf1.n);
     n = e.buf1.n;
     changed = true;
-    if (!lexJava(e.inp, src, n)) {
+    if (!jRelex(e, src, n)) {
       return false;
     }
   } else if (e.imports.failure !== "") {
@@ -175,7 +179,7 @@ export const formatJava = (e: JavaEngine, path: string, src0: u8[], n0: i32, out
   let res = g.out;
   if (needWrapping(g.out.buf, g.out.n)) {
     let fmt = sliceU8s(g.out.buf, 0, g.out.n);
-    if (lexJava(e.inp, fmt, toI32(fmt.length))) {
+    if (jRelex(e, fmt, toI32(fmt.length))) {
       const root2 = e.parser.parse();
       if (!e.parser.err) {
         // (A replacement that would change a string's value is not made.)
@@ -206,7 +210,7 @@ export const formatJava = (e: JavaEngine, path: string, src0: u8[], n0: i32, out
           }
           if (partialChanged === 1) {
             fmt = sliceU8s(e.buf2.buf, 0, e.buf2.n);
-            if (!lexJava(e.inp, fmt, toI32(fmt.length))) {
+            if (!jRelex(e, fmt, toI32(fmt.length))) {
               return false;
             }
             e.parser.parse();
@@ -246,7 +250,7 @@ export const formatJava = (e: JavaEngine, path: string, src0: u8[], n0: i32, out
   // is a nishfmt bug or a change google-java-format makes to the code, and
   // the file is left as it was.
   if (!jSameBytes(src0, n0, out.buf, out.n)) {
-    const differs = jKeptCode(e, out);
+    const differs = jKeptCode(e, src0, n0, out);
     if (differs !== 0) {
       if (e.debug) {
         console.error(`${path}: the output's code is not the input's (${differs})`);
@@ -270,10 +274,39 @@ const jSameBytes = (a: u8[], an: i32, b: u8[], bn: i32): boolean => {
   return an <= a.length && an <= b.length;
 };
 
-/** 0 when `out` keeps the code of the input (printed into `e.before`), else what differs (samecode.ts's jscSame; -1, a text that does not lex). */
-const jKeptCode = (e: JavaEngine, out: Out): i32 => {
+/**
+ * Prints the input's code into `e.before` from `e.inp`, unless it is
+ * printed already. Every lex into `e.inp` after the input's goes through
+ * jRelex, which calls this first, so an unprinted `e.inp` still holds the
+ * input's lex.
+ */
+const jPrintInput = (e: JavaEngine): void => {
+  if (!e.printed) {
+    jscPrint(e.inp, e.before, e.scratch);
+    e.printed = true;
+  }
+};
+
+/** Lexes `src[0, n)` into `e.inp` after the input's lex, once the input's code is printed. */
+const jRelex = (e: JavaEngine, src: u8[], n: i32): boolean => {
+  jPrintInput(e);
+  return lexJava(e.inp, src, n);
+};
+
+/**
+ * 0 when `out` keeps the code of the input `src0[0, n0)`, else what differs
+ * (samecode.ts's jscSame; -1, a text that does not lex; -2, no lex of the
+ * input left to print).
+ */
+const jKeptCode = (e: JavaEngine, src0: u8[], n0: i32, out: Out): i32 => {
+  if (!e.printed && (e.inp.src !== src0 || e.inp.n !== n0)) {
+    // A lex into e.inp that bypassed jRelex: the input's lex is gone.
+    fault();
+    return -2;
+  }
+  jPrintInput(e);
   const chk = e.chk;
-  if (!lexJava(chk, out.buf, out.n)) {
+  if (!lexJavaCode(chk, out.buf, out.n)) {
     return -1;
   }
   jscPrint(chk, e.after, e.scratch);

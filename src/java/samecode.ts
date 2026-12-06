@@ -44,7 +44,7 @@
 //
 // This is nishfmt's own code, not a port.
 
-import { add32, atI32, bytesText, sub32 } from "../core/arr";
+import { add32, bytesText, growI32, sub32 } from "../core/arr";
 import { fault } from "../core/fault";
 import { Out } from "../core/out";
 import { stableSort } from "../core/sort";
@@ -62,6 +62,7 @@ export class JscPrint {
   imps: u64[]; // each import declaration
   names: u64[]; // its simple name (`*` for an import on demand)
   free: boolean[]; // whether it imports from java.lang or the file's package
+  walk: JscWalk = new JscWalk(); // scratch
   constructor() {
     this.imps = [];
     this.names = [];
@@ -251,36 +252,10 @@ const jscJavadoc = (h0: u64, buf: u8[], n: i32): u64 => {
 export const jscPrint = (inp: GInput, p: JscPrint, buf: Out): void => {
   const src = inp.src;
   const n = inp.n;
-  const tPos = inp.tPos;
-  const tEnd = inp.tEnd;
-  const tFlags = inp.tFlags;
-  const tKind = inp.tKind;
-  const nToks = inp.nToks;
   // The code tokens, and whether each continues the operator before it.
-  const code: i32[] = [];
-  const cont: boolean[] = [];
-  let groupEnd = -1;
-  for (let t = 0; t < nToks && t < tPos.length && t < tEnd.length && t < tFlags.length && t < tKind.length; t++) {
-    if ((tFlags[t] & TF_TOKEN) === 0) {
-      continue;
-    }
-    const a = tPos[t];
-    if (tEnd[t] <= a) {
-      continue; // EOF
-    }
-    let c = false;
-    if (tKind[t] === JK_OP) {
-      if (a < groupEnd) {
-        c = true;
-      } else {
-        groupEnd = add32(a, opLength(src, a, n));
-      }
-    }
-    code.push(t);
-    cont.push(c);
-  }
-  const w = new JscWalk(inp, code, cont);
-  const nc = toI32(code.length);
+  const w = p.walk;
+  w.load(inp);
+  const nc = w.nc;
   // The package declaration, then the imports.
   let pk = -1;
   for (let i = 0; i < nc; i++) {
@@ -434,7 +409,7 @@ export const jscPrint = (inp: GInput, p: JscPrint, buf: Out): void => {
         w.isOp(add32(i, 2), 41) &&
         w.isOp(add32(i, 3), 45) &&
         w.isOp(add32(i, 4), 62) &&
-        atBool(cont, add32(i, 4))
+        w.cont(add32(i, 4))
       ) {
         // Allowance: `(x) ->` as `x ->`.
         h = w.hashTok(gscByte(h, 1), i + 1);
@@ -445,7 +420,7 @@ export const jscPrint = (inp: GInput, p: JscPrint, buf: Out): void => {
       h = gscByte(h, 1);
       // An operator's later character, but a `>`: `>>` and `> >` close the
       // same type arguments (javac reads no other `> >`).
-      if (c !== 62 && atBool(cont, i)) {
+      if (c !== 62 && w.cont(i)) {
         h = gscByte(h, 6);
       }
       h = gscByte(h, c);
@@ -463,14 +438,19 @@ export const jscPrint = (inp: GInput, p: JscPrint, buf: Out): void => {
   // The comments.
   let com = gscOffset();
   p.words.clear();
-  for (let t = 0; t < nToks && t < tPos.length && t < tEnd.length && t < tFlags.length; t++) {
-    const f = tFlags[t];
-    if ((f & TF_COMMENT) === 0) {
-      continue;
+  const coms = w.coms;
+  const tPos = inp.tPos;
+  const tEnd = inp.tEnd;
+  const tFlags = inp.tFlags;
+  for (let j = 0; j < w.nComs && j < coms.length; j++) {
+    const t = coms[j];
+    if (t < 0 || t >= tPos.length || t >= tEnd.length || t >= tFlags.length) {
+      fault();
+      return;
     }
     const a = tPos[t];
     const e = tEnd[t];
-    const javadoc = (f & TF_JAVADOC) !== 0;
+    const javadoc = (tFlags[t] & TF_JAVADOC) !== 0;
     gscCommentText(src, a, e, javadoc, buf);
     if (!javadoc && a >= regionStart && a < regionEnd) {
       // Allowance: the comments among the imports, as words.
@@ -487,89 +467,186 @@ export const jscPrint = (inp: GInput, p: JscPrint, buf: Out): void => {
   p.com = com;
 };
 
-const atBool = (xs: boolean[], i: i32): boolean => {
-  if (i >= 0 && i < xs.length) {
-    return xs[i];
-  }
-  fault();
-  return false;
-};
-
-/** Reads the code tokens of a lexed file by their index among them. */
+/**
+ * The code tokens of a lexed file, by their index among them, and its
+ * comments' toks: a print's scratch, kept from one file to the next.
+ */
 class JscWalk {
-  inp: GInput;
-  code: i32[];
-  cont: boolean[];
-  constructor(inp: GInput, code: i32[], cont: boolean[]) {
-    this.inp = inp;
-    this.code = code;
-    this.cont = cont;
+  src: u8[];
+  nc: i32 = 0;
+  ats: i32[];
+  ends: i32[];
+  kinds: i32[];
+  ops: i32[]; // an operator's character, or -1
+  conts: i32[]; // 1 when the operator character continues the one before
+  coms: i32[];
+  nComs: i32 = 0;
+  constructor() {
+    this.src = [];
+    this.ats = [];
+    this.ends = [];
+    this.kinds = [];
+    this.ops = [];
+    this.conts = [];
+    this.coms = [];
   }
 
-  tok(i: i32): i32 {
-    const code = this.code;
-    if (i >= 0 && i < code.length) {
-      return code[i];
+  /** Reads the code tokens (all but EOF) and the comments of `inp`. */
+  load(inp: GInput): void {
+    const src = inp.src;
+    const n = inp.n;
+    const tPos = inp.tPos;
+    const tEnd = inp.tEnd;
+    const tFlags = inp.tFlags;
+    const tKind = inp.tKind;
+    const nToks = inp.nToks;
+    this.src = src;
+    let nc = 0;
+    let nComs = 0;
+    let groupEnd = -1;
+    for (let t = 0; t < nToks && t < tPos.length && t < tEnd.length && t < tFlags.length && t < tKind.length; t++) {
+      const f = tFlags[t];
+      const a = tPos[t];
+      const e = tEnd[t];
+      const k = tKind[t];
+      if ((f & TF_COMMENT) !== 0) {
+        if (nComs >= toI32(this.coms.length)) {
+          this.coms = growI32(this.coms, add32(nComs, 64));
+        }
+        const coms = this.coms;
+        if (nComs < 0 || nComs >= coms.length) {
+          fault();
+          return;
+        }
+        coms[nComs] = t;
+        nComs++;
+      }
+      if ((f & TF_TOKEN) === 0) {
+        continue;
+      }
+      if (e <= a) {
+        continue; // EOF
+      }
+      let o = -1;
+      let c = 0;
+      if (k === JK_OP) {
+        o = a >= 0 && a < src.length ? toI32(src[a]) : -1;
+        if (a < groupEnd) {
+          c = 1;
+        } else {
+          groupEnd = add32(a, opLength(src, a, n));
+        }
+      }
+      if (nc >= toI32(this.ats.length)) {
+        const cap = add32(nc, 256);
+        this.ats = growI32(this.ats, cap);
+        this.ends = growI32(this.ends, cap);
+        this.kinds = growI32(this.kinds, cap);
+        this.ops = growI32(this.ops, cap);
+        this.conts = growI32(this.conts, cap);
+      }
+      const ats = this.ats;
+      const ends = this.ends;
+      const kinds = this.kinds;
+      const ops = this.ops;
+      const conts = this.conts;
+      if (
+        nc < 0 ||
+        nc >= ats.length ||
+        nc >= ends.length ||
+        nc >= kinds.length ||
+        nc >= ops.length ||
+        nc >= conts.length
+      ) {
+        fault();
+        return;
+      }
+      ats[nc] = a;
+      ends[nc] = e;
+      kinds[nc] = k;
+      ops[nc] = o;
+      conts[nc] = c;
+      nc++;
+    }
+    this.nc = nc;
+    this.nComs = nComs;
+  }
+
+  /** Where code token `i` starts. */
+  at(i: i32): i32 {
+    const xs = this.ats;
+    if (i >= 0 && i < this.nc && i < xs.length) {
+      return xs[i];
     }
     fault();
     return 0;
   }
 
-  /** Where code token `i` starts. */
-  at(i: i32): i32 {
-    return atI32(this.inp.tPos, this.tok(i));
-  }
-
   end(i: i32): i32 {
-    return atI32(this.inp.tEnd, this.tok(i));
+    const xs = this.ends;
+    if (i >= 0 && i < this.nc && i < xs.length) {
+      return xs[i];
+    }
+    fault();
+    return 0;
   }
 
   kind(i: i32): i32 {
-    return atI32(this.inp.tKind, this.tok(i));
-  }
-
-  is(i: i32, s: string): boolean {
-    const t = this.tok(i);
-    return jscBytesAre(this.inp.src, atI32(this.inp.tPos, t), atI32(this.inp.tEnd, t), s);
+    const xs = this.kinds;
+    if (i >= 0 && i < this.nc && i < xs.length) {
+      return xs[i];
+    }
+    fault();
+    return 0;
   }
 
   /** The operator character of code token `i`, or -1. */
   op(i: i32): i32 {
-    const t = this.tok(i);
-    if (atI32(this.inp.tKind, t) !== JK_OP) {
-      return -1;
+    const xs = this.ops;
+    if (i >= 0 && i < this.nc && i < xs.length) {
+      return xs[i];
     }
-    const a = atI32(this.inp.tPos, t);
-    const src = this.inp.src;
-    return a >= 0 && a < src.length ? toI32(src[a]) : -1;
+    fault();
+    return -1;
+  }
+
+  /** Whether code token `i` is an operator's later character. */
+  cont(i: i32): boolean {
+    const xs = this.conts;
+    if (i >= 0 && i < this.nc && i < xs.length) {
+      return xs[i] !== 0;
+    }
+    fault();
+    return false;
+  }
+
+  is(i: i32, s: string): boolean {
+    return jscBytesAre(this.src, this.at(i), this.end(i), s);
   }
 
   isOp(i: i32, c: i32): boolean {
-    return i >= 0 && i < this.code.length && this.op(i) === c;
+    return i >= 0 && i < this.nc && this.op(i) === c;
   }
 
   hashTok(h: u64, i: i32): u64 {
-    const t = this.tok(i);
-    return gscRange(h, this.inp.src, atI32(this.inp.tPos, t), atI32(this.inp.tEnd, t));
+    return gscRange(h, this.src, this.at(i), this.end(i));
   }
 
   /** A string literal's value, without its quotes. */
   hashValue(h: u64, i: i32): u64 {
-    const t = this.tok(i);
-    return swLiteralValue(h, this.inp.src, add32(atI32(this.inp.tPos, t), 1), sub32(atI32(this.inp.tEnd, t), 1), false);
+    return swLiteralValue(h, this.src, add32(this.at(i), 1), sub32(this.end(i), 1), false);
   }
 
   /** A modifier's rank at code token `i` (7 for `non-sealed`, three tokens), or -1. */
   modRank(i: i32): i32 {
-    if (i < 0 || i >= this.code.length || this.kind(i) !== JK_IDENT) {
+    if (i < 0 || i >= this.nc || this.kind(i) !== JK_IDENT) {
       return -1;
     }
-    const t = this.tok(i);
-    const a = atI32(this.inp.tPos, t);
-    const e = atI32(this.inp.tEnd, t);
-    const src = this.inp.src;
+    const a = this.at(i);
+    const e = this.end(i);
+    const src = this.src;
     if (jscBytesAre(src, a, e, "non")) {
-      return add32(i, 2) < this.code.length && this.isOp(add32(i, 1), 45) && this.is(add32(i, 2), "sealed") ? 7 : -1;
+      return add32(i, 2) < this.nc && this.isOp(add32(i, 1), 45) && this.is(add32(i, 2), "sealed") ? 7 : -1;
     }
     return jscModRank(src, a, e);
   }
