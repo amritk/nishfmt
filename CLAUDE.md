@@ -130,19 +130,25 @@ fixed, the case becomes an ordinary one.
 `NISHFMT_TEST_CRASH`** (see the comment above `crash_src`): no formatter
 panics on any input, so the trigger is a panic `src/main.ts` raises on purpose.
 
-**nishfmt formats; it never deletes or changes code.** It changes layout,
-comment wrapping and the meaning-preserving normalizations the reference
-makes by design (sorted or unused imports, trailing commas, modifier order,
-quote style, RuboCop's safe corrections), and nothing else. Where the
-reference drops or changes code (a comment, an attribute, a modifier, a
-string's contents), that is a bug in the reference, not a layout to port:
-nishfmt keeps the code, laid out as the reference lays out the nearest form
-it handles, and neither copies the loss nor skips the file. The case's
-`.expected` is that output, and the language's NOTES says what the
-reference does when run on it. Every language checks each output against
-its input (`src/<lang>/samecode.ts`, Ruby's `samecomments.ts`), allowing
-only the normalizations it lists, and reports a mismatch as a formatter
-fault; a check that fires on a corpus file is a nishfmt bug to fix.
+**nishfmt formats; it never changes what the code does.** It changes
+layout, comment wrapping and what the reference rewrites by design: the
+meaning-preserving normalizations (sorted imports, trailing commas,
+modifier order, quote style, an escape spelled the standard way, RuboCop's
+safe corrections) and the removals of what is redundant, unused, repeated
+or dead (an unused or repeated import, a redundant `require`, code under
+`if false`), together with that construct's own comments. Where the
+reference changes what the code does (a value, the parse), writes invalid
+code, or loses what it did not mean to remove (the comments of code it
+rewrites or keeps, an attribute, a modifier), that is a bug in the
+reference, not a layout to port: nishfmt keeps the code, laid out as the
+reference lays out the nearest form it handles, and neither copies the
+loss nor skips the file. Confirm which kind a change is in the reference's
+source before porting it. A kept case's `.expected` is nishfmt's output,
+and the language's NOTES says what the reference does when run on it.
+Every language checks each output against its input
+(`src/<lang>/samecode.ts`, Ruby's `samecomments.ts`), allowing only the
+rewrites it lists, and reports a mismatch as a formatter fault; a check
+that fires on a corpus file is a nishfmt bug to fix.
 
 **A file the reference rejects may be formatted.** The objective is that the
 reference finds nothing to change once nishfmt has run, not that nishfmt
