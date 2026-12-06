@@ -257,15 +257,19 @@ export class DtTokens {
   srcText: string = "";
   srcTextReady: boolean = false;
 
-  constructor(src: u8[], n: i32, text: string) {
+  constructor(src: u8[], n: i32, text: string, tokens: i32 = -1, comments: i32 = -1) {
     this.src = src;
     this.n = n;
     if (toI32(text.length) === n) {
       this.srcText = text;
       this.srcTextReady = true;
     }
-    // About one token per four bytes and a comment per 64; both grow.
-    const cap = (n >> 2) + 16;
+    // About one token per four bytes and a comment per 64, or about as
+    // many as the caller expects; both grow.
+    let cap = (n >> 2) + 16;
+    if (tokens >= 0 && tokens < n >> 2) {
+      cap = add32(add32(tokens, tokens >> 3), 16);
+    }
     this.kind = dtTokZeros(cap);
     this.kw = dtTokZeros(cap);
     this.start = dtTokZeros(cap);
@@ -276,7 +280,10 @@ export class DtTokens {
     this.lineE = dtTokZeros(cap);
     this.pred = dtTokFalses(cap);
     this.gt = dtTokFalses(cap);
-    const cc = (n >> 6) + 16;
+    let cc = (n >> 6) + 16;
+    if (comments >= 0 && comments < n >> 6) {
+      cc = add32(comments, 16);
+    }
     this.cStart = dtTokZeros(cc);
     this.cEnd = dtTokZeros(cc);
     this.cKind = dtTokZeros(cc);
@@ -1552,6 +1559,17 @@ export class DtScanner {
 /** Scans `src[0, n)`; `text` is those bytes as a string, or "" to make it from them. */
 export const dtScan = (src: u8[], n: i32, text: string): DtTokens => {
   const t = new DtTokens(src, n, text);
+  const s = new DtScanner(t);
+  s.scan();
+  return t;
+};
+
+/**
+ * dtScan, with room made for about `tokens` tokens and `comments` comments:
+ * the counts of a scan of much the same code.
+ */
+export const dtScanSized = (src: u8[], n: i32, text: string, tokens: i32, comments: i32): DtTokens => {
+  const t = new DtTokens(src, n, text, tokens, comments);
   const s = new DtScanner(t);
   s.scan();
   return t;

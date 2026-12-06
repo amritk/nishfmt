@@ -12,19 +12,12 @@ import { DtFeature, dtFeatures } from "./features";
 import { DtAst, dtNodeName, dtSig, N_NAMED_TYPE } from "./ast";
 import { DtParser } from "./parser";
 import { DtPiece, dtFixedState, dtKids, dtPin, dtSetStyle, dtV313 } from "./pieces";
-import { DtTokens, dtPredictionsHeld, dtScan, dtScanPlain } from "./scanner";
+import { DtTokens, dtPredictionsHeld, dtScan, dtScanPlain, dtScanSized } from "./scanner";
 import { DtBuilder, DtCache, dtEmit, dtSolve } from "./solver";
 import { DtVisitor } from "./visitor";
 import { DTS_STATE } from "./short";
 import { DtsVisitor } from "./shortvisit";
-import {
-  DtCodePrint,
-  dtCodePrint,
-  dtEqualIgnoringWhitespace,
-  dtRestoreStrings,
-  dtSameCode,
-  dtStringBreaksChange,
-} from "./samecode";
+import { dtRestoreStrings, dtSameCode, dtStringBreaksChange } from "./samecode";
 
 /** One file's Dart state; a fresh one formats each file, in a region of its own. */
 export class DartEngine {
@@ -189,8 +182,8 @@ export const formatDart = (e: DartEngine, path: string, src: u8[], n: i32, out: 
  * Whether the output in `out` keeps the code of `src[0, n)`, scanned as
  * `toks` (samecode.ts), once its strings are written back as they were
  * (dart format writes the file's line ending at each line break in a
- * string). A run that fails dart_style's own check of its output, or
- * passes it but changes the code, is a nishfmt bug, and faults.
+ * string). A run that changes the code (dtSameCode, which holds
+ * dart_style's own check of its output too) is a nishfmt bug, and faults.
  */
 const dtKeptCode = (e: DartEngine, path: string, src: u8[], n: i32, toks: DtTokens, out: Out): boolean => {
   if (dtSameBytes(src, n, out.buf, out.n)) {
@@ -205,21 +198,8 @@ const dtKeptCode = (e: DartEngine, path: string, src: u8[], n: i32, toks: DtToke
     fault();
     return false;
   }
-  if (!dtEqualIgnoringWhitespace(src, n, out.buf, out.n)) {
-    if (e.debug) {
-      console.error(`${path}: dart_style's check of its output would throw`);
-    }
-    fault();
-    return false;
-  }
-  const after = dtScan(out.buf, out.n, "");
-  const before = new DtCodePrint();
-  const printed = new DtCodePrint();
-  dtCodePrint(toks, before);
-  if (!after.failed) {
-    dtCodePrint(after, printed);
-  }
-  if (after.failed || !dtSameCode(before, printed)) {
+  const after = dtScanSized(out.buf, out.n, "", toks.count, toks.nc);
+  if (after.failed || !dtSameCode(toks, after)) {
     if (e.debug) {
       console.error(`${path}: the output's code differs from the input's`);
     }

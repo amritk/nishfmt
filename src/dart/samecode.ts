@@ -3,19 +3,23 @@
 // dart_style checks its own output: DartFormatter.formatSource throws
 // UnexpectedOutputException when the output differs from the input in more
 // than whitespace, commas, `[`, `]`, `{`, `}` and `;` (string_compare.dart's
-// equalIgnoringWhitespace, ported here as dtEqualIgnoringWhitespace), and
-// dart format writes nothing for such a file. Where dart_style drops a token
-// its tree has no place for (a `late` before `factory`, say), nishfmt keeps
-// it, so nishfmt's output passes that check: one that fails it is a nishfmt
-// bug, and formatDart faults.
+// equalIgnoringWhitespace), and dart format writes nothing for such a file.
+// Where dart_style drops a token its tree has no place for (a `late` before
+// `factory`, say), nishfmt keeps it, so nishfmt's output passes that check.
 //
 // That check ignores every comma, bracket, brace and semicolon, so it would
-// pass a run that dropped them. dtCodePrint is the stricter net: the input
-// and the output, scanned, must hold the same tokens in the same order, and
-// the same comment text in the same order once whitespace is set aside. A
-// run that differs is a nishfmt bug: formatDart faults, and the file is
-// reported as a formatter fault and left untouched. What dart format
-// changes by design is left out of the print, all of it in dtCodePrint:
+// pass a run that dropped them. dtSameCode is the stricter net, and it
+// holds dart_style's check too: the input and the output, scanned, must hold
+// the same tokens in the same order, byte for byte, and the same comment
+// text once whitespace is set aside, the same between each two tokens that
+// hold a byte dart_style's check does not skip (dtIsAnchor). The scanner
+// skips nothing but ASCII whitespace and a byte order mark, which that check
+// skips too, and the tokens dtSameCode leaves out are commas and semicolons,
+// so a run dtSameCode passes passes equalIgnoringWhitespace, which need not
+// run. A run that fails it is a nishfmt bug: formatDart faults, and the file
+// is reported as a formatter fault and left untouched. What dart format
+// changes by design is left out of the comparison, all of it in DtCodeWalk
+// and dtSameCode:
 //
 // - a trailing comma, which the tall style adds and removes: a `,` before
 //   `)`, `]` or `}`, or before the `;` that ends an enum's values (the last
@@ -23,24 +27,28 @@
 //   keeps its comma: in `(a,)` after anything but a name, a `)`, `]`, `>`
 //   or `!` (a call's arguments or a declaration's parameters), and before
 //   anything but `{`, `=>`, `async` or `sync` (a function expression's
-//   parameters), the comma stays in the print, unless the element is
-//   named (`(a: 1,)`).
+//   parameters), the comma is compared, unless the element is named
+//   (`(a: 1,)`).
 // - the `;` that ends an enum's values when no member follows, which the
 //   tall style removes.
 // - whitespace in a comment (dart_style re-indents a comment and trims the
 //   whitespace at the end of its lines), and where one comment ends and the
 //   next starts (`//` and `/*` stay in the text): the analyzer ends a `//`
 //   comment at a bare `\r` but starts no line there, so dart_style writes
-//   `// a\r// b` as one line.
+//   `// a\r// b` as one line. A comment may move across a comma, bracket,
+//   brace or semicolon, as dart_style's check lets it.
 // - how `>`s part: the scanner splits a `>>` that closes two angle brackets
 //   only where it can tell, the parser splits the rest, and `> >` is two
-//   tokens, so a run of them counts as one.
+//   tokens, so a run of them with no comment between counts as one.
 //
-// Ported in part (dtEqualIgnoringWhitespace) from dart_style 3.1.14-wip at
-// 5a9534fad9ff, the commit Dart SDK 3.14.1 pins (BSD-3-Clause, Copyright the
-// Dart project authors).
+// The comparison walks both token lists once, side by side, and compares
+// bytes where they are: nothing is copied or hashed.
+//
+// Ported in part (dtWsLen, and the bytes dtIsAnchor skips) from dart_style
+// 3.1.14-wip at 5a9534fad9ff, the commit Dart SDK 3.14.1 pins
+// (BSD-3-Clause, Copyright the Dart project authors).
 
-import { add32, sliceU8s } from "../core/arr";
+import { add32, sliceU8s, sub32 } from "../core/arr";
 import { fault } from "../core/fault";
 import { Out } from "../core/out";
 import { DtTokens, dtScan } from "./scanner";
@@ -130,61 +138,6 @@ const dtWsLen = (src: u8[], i: i32, e: i32): i32 => {
     return c1 === 0xbb && c2 === 0xbf ? 3 : 0;
   }
   return 0;
-};
-
-/** `_isWhitespace`'s length at `src[i]`: dtWsLen, or 1 for `,`, `[`, `]`, `{`, `}` and `;`. */
-const dtLooseWsLen = (src: u8[], i: i32, e: i32): i32 => {
-  if (i >= 0 && i < e && i < src.length) {
-    const c = toI32(src[i]);
-    if (c === 44 || c === 91 || c === 93 || c === 123 || c === 125 || c === 59) {
-      return 1;
-    }
-  }
-  return dtWsLen(src, i, e);
-};
-
-/** The index of the first byte at or after `i` that `_isWhitespace` does not take, or `e`. */
-const dtSkipLooseWs = (src: u8[], i0: i32, e: i32): i32 => {
-  let i = i0;
-  while (i < e) {
-    const k = dtLooseWsLen(src, i, e);
-    if (k <= 0) {
-      return i;
-    }
-    i = add32(i, k);
-  }
-  return e;
-};
-
-/**
- * string_compare.dart's equalIgnoringWhitespace over `a[0, an)` and
- * `b[0, bn)`: the same characters once whitespace, `,`, `[`, `]`, `{`, `}`
- * and `;` are skipped. (It compares UTF-16 code units; on UTF-8 bytes, with
- * whole code points skipped, the answer is the same.)
- */
-export const dtEqualIgnoringWhitespace = (a: u8[], an: i32, b: u8[], bn: i32): boolean => {
-  if (an < 0 || an > a.length || bn < 0 || bn > b.length) {
-    fault();
-    return false;
-  }
-  let i1 = 0;
-  let i2 = 0;
-  while (true) {
-    i1 = dtSkipLooseWs(a, i1, an);
-    i2 = dtSkipLooseWs(b, i2, bn);
-    if (i1 >= an || i2 >= bn) {
-      return i1 >= an === i2 >= bn;
-    }
-    if (i1 < 0 || i1 >= a.length || i2 < 0 || i2 >= b.length) {
-      fault();
-      return false;
-    }
-    if (a[i1] !== b[i2]) {
-      return false;
-    }
-    i1 = i1 + 1;
-    i2 = i2 + 1;
-  }
 };
 
 /**
@@ -291,33 +244,6 @@ export const dtRestoreStrings = (before: DtTokens, out: Out): boolean => {
   return true;
 };
 
-/** FNV-1a's 64-bit offset basis, 0xcbf29ce484222325. */
-const dtFnvOffset = (): u64 => {
-  const hi: u64 = 3421674724;
-  const lo: u64 = 2216829733;
-  return (hi << toU64(32)) | lo;
-};
-
-/** FNV-1a's 64-bit prime. */
-const dtFnvPrime = (): u64 => 1099511628211;
-
-const dtFnvByte = (h: u64, b: i32): u64 => (h ^ toU64(b & 255)) * dtFnvPrime();
-
-/**
- * The code of a scanned file: its tokens, and its comments' text as one
- * stream, `//` and `/*` included, each hashed in order.
- */
-export class DtCodePrint {
-  code: u64 = 0;
-  nCode: i32 = 0;
-  com: u64 = 0;
-  constructor() {}
-}
-
-/** Whether two prints are of the same code. */
-export const dtSameCode = (a: DtCodePrint, b: DtCodePrint): boolean =>
-  a.code === b.code && a.nCode === b.nCode && a.com === b.com;
-
 /** A token that may close angle brackets: a `>`, alone or with others. */
 const dtIsGt = (k: i32): boolean =>
   k === T_GT || k === T_SHR || k === T_USHR || k === T_GE || k === T_SHR_EQ || k === T_USHR_EQ;
@@ -339,129 +265,139 @@ const dtRecordContext = (k: i32, kw: i32): boolean => {
   return !(k === T_RPAREN || k === T_RBRACKET || k === T_BANG || dtIsGt(k));
 };
 
-// What each open bracket is, on dtCodePrint's stack.
+// What each open bracket is, on DtCodeWalk's stack.
 const DT_OPEN_PAREN: i32 = 0;
 const DT_OPEN_BRACKET: i32 = 1;
 const DT_OPEN_BRACE: i32 = 2;
 const DT_OPEN_ENUM: i32 = 3; // an enum declaration's body
 const DT_OPEN_RECORD: i32 = 4; // a `(` that may open a record
 
-/** Hashes bytes `[a, e)` of `src` into `h`, leaving out whitespace when `dropWs`. */
-const dtHashRange = (h0: u64, src: u8[], a: i32, e: i32, dropWs: boolean): u64 => {
-  let h = h0;
-  let i = a < 0 ? 0 : a;
-  while (i >= 0 && i < e && i < src.length) {
-    if (dropWs) {
-      const k = dtWsLen(src, i, e);
-      if (k > 0) {
-        i = add32(i, k);
-        continue;
-      }
-    }
-    h = dtFnvByte(h, toI32(src[i]));
-    i = i + 1;
-  }
-  return h;
-};
-
 /**
- * Prints the code of the scanned `t` into `p`. The allowances, what dart
- * format may change without changing the code, are made here (see the top
- * of this file).
+ * One file's side of dtSameCode: a walk over its scanned tokens that stops
+ * at each token the comparison keeps. The allowances, what dart format may
+ * change without changing the code, are made here (see the top of this
+ * file).
  */
-export const dtCodePrint = (t: DtTokens, p: DtCodePrint): void => {
-  const src = t.src;
-  const kind = t.kind;
-  const kws = t.kw;
-  const start = t.start;
-  const end = t.end;
-  const cFirst = t.cFirst;
-  const cCount = t.cCount;
-  const cStart = t.cStart;
-  const cEnd = t.cEnd;
-  const count = t.count;
-  if (
-    count > kind.length ||
-    count > kws.length ||
-    count > start.length ||
-    count > end.length ||
-    count > cFirst.length ||
-    count > cCount.length
-  ) {
-    fault();
-    return;
-  }
-  let code = dtFnvOffset();
-  let com = dtFnvOffset();
-  let nCode = 0;
+class DtCodeWalk {
+  t: DtTokens;
   // The open brackets: what each is, and for a `(` the commas in it so far.
-  const open: i32[] = [];
-  const commas: i32[] = [];
-  const openAt: i32[] = [];
+  open: i32[] = [];
+  commas: i32[] = [];
+  openAt: i32[] = [];
+  // The next token to look at.
+  i: i32 = 0;
   // After `enum`, until its body opens at the same depth.
-  let enumAt = -1;
-  let prevGt = false;
-  for (let i = 0; i < count && i < kind.length && i < kws.length && i < start.length && i < end.length; i++) {
-    // The comments before the token, EOF's included.
-    if (i < cFirst.length && i < cCount.length) {
-      const c0 = cFirst[i];
+  enumAt: i32 = -1;
+  // The comments before the tokens walked so far, and the first of them
+  // not yet compared.
+  cSeen: i32 = 0;
+  cDone: i32 = 0;
+  // A token kept and walked past that next answers first, or -1.
+  pend: i32 = -1;
+  constructor(t: DtTokens) {
+    this.t = t;
+  }
+
+  /**
+   * Walks to the next token kept (EOF, last, included) and answers its
+   * index, the comments before it counted in cSeen; -1 when the tokens run
+   * out before EOF.
+   */
+  next(): i32 {
+    const pend = this.pend;
+    if (pend >= 0) {
+      this.pend = -1;
+      return pend;
+    }
+    const t = this.t;
+    const kind = t.kind;
+    const cFirst = t.cFirst;
+    const cCount = t.cCount;
+    const count = t.count;
+    let i = this.i;
+    while (i >= 0 && i < count && i < kind.length && i < cFirst.length && i < cCount.length) {
+      // The comments before the token, EOF's included: the scanner numbers
+      // them in order.
       const cn = cCount[i];
-      for (let j = 0; j < cn && j < 1000000; j++) {
-        const c = add32(c0, j);
-        if (c < 0 || c >= cStart.length || c >= cEnd.length) {
+      if (cn > 0) {
+        if (cFirst[i] !== this.cSeen) {
           fault();
-          return;
+          return -1;
         }
-        com = dtHashRange(com, src, cStart[c], cEnd[c], true);
+        this.cSeen = add32(this.cSeen, cn);
       }
+      const k = kind[i];
+      const i1 = add32(i, 1);
+      if (k === T_EOF) {
+        this.i = i1;
+        return i;
+      }
+      if (k !== T_BOF && this.step(i, k)) {
+        this.i = i1;
+        return i;
+      }
+      i = i1;
     }
-    const k = kind[i];
-    if (k === T_BOF || k === T_EOF) {
-      continue;
-    }
-    const kw = kws[i];
-    const nextKind = add32(i, 1) < count ? t.kindAt(add32(i, 1)) : T_EOF;
+    this.i = i;
+    return -1;
+  }
+
+  /**
+   * Notes token `i`, of kind `k` (not BOF or EOF), in the open brackets,
+   * and answers whether the comparison keeps it.
+   */
+  step(i: i32, k: i32): boolean {
+    const t = this.t;
+    const open = this.open;
+    const commas = this.commas;
+    const openAt = this.openAt;
     const depth = toI32(open.length);
-    const top = depth > 0 && depth - 1 < open.length ? open[depth - 1] : -1;
     let keep = true;
-    if (k === T_COMMA) {
-      // Whether the group's first element is named, `(name: e`.
-      let named = false;
-      if (top === DT_OPEN_PAREN || top === DT_OPEN_RECORD) {
-        const d = depth - 1;
-        if (d >= 0 && d < commas.length && d < openAt.length) {
-          commas[d] = add32(commas[d], 1);
-          const o = openAt[d];
-          named = t.kindAt(add32(o, 1)) === T_IDENT && t.kindAt(add32(o, 2)) === T_COLON;
+    if (k === T_COMMA || k === T_SEMI) {
+      const count = t.count;
+      const i1 = add32(i, 1);
+      const nextKind = i1 < count ? t.kindAt(i1) : T_EOF;
+      const top = depth > 0 && depth - 1 < open.length ? open[depth - 1] : -1;
+      if (k === T_COMMA) {
+        // Whether the group's first element is named, `(name: e`.
+        let named = false;
+        if (top === DT_OPEN_PAREN || top === DT_OPEN_RECORD) {
+          const d = depth - 1;
+          if (d >= 0 && d < commas.length && d < openAt.length) {
+            commas[d] = add32(commas[d], 1);
+            const o = openAt[d];
+            named = t.kindAt(add32(o, 1)) === T_IDENT && t.kindAt(add32(o, 2)) === T_COLON;
+          }
+        }
+        if (nextKind === T_RPAREN) {
+          // A record's one element keeps its comma: `(a,)`, but for a
+          // function expression's parameters, `(a,) {`, `=>`, `async`, `sync`.
+          const d = depth - 1;
+          const one = top === DT_OPEN_RECORD && d >= 0 && d < commas.length && commas[d] === 1 && !named;
+          const i2 = add32(i, 2);
+          const after = i2 < count ? t.kindAt(i2) : T_EOF;
+          const afterKw = i2 < count ? t.kwAt(i2) : K_NONE;
+          const fn = after === T_LBRACE || after === T_ARROW || afterKw === K_ASYNC || afterKw === K_SYNC;
+          keep = one && !fn;
+        } else if (nextKind === T_RBRACKET || nextKind === T_RBRACE || (nextKind === T_SEMI && top === DT_OPEN_ENUM)) {
+          keep = false;
+        }
+      } else {
+        if (top === DT_OPEN_ENUM && nextKind === T_RBRACE) {
+          keep = false;
+        }
+        if (this.enumAt === depth) {
+          this.enumAt = -1;
         }
       }
-      if (nextKind === T_RPAREN) {
-        // A record's one element keeps its comma: `(a,)`, but for a
-        // function expression's parameters, `(a,) {`, `=>`, `async`, `sync`.
-        const d = depth - 1;
-        const one = top === DT_OPEN_RECORD && d >= 0 && d < commas.length && commas[d] === 1 && !named;
-        const i2 = add32(i, 2);
-        const after = i2 < count ? t.kindAt(i2) : T_EOF;
-        const afterKw = i2 < count ? t.kwAt(i2) : K_NONE;
-        const fn = after === T_LBRACE || after === T_ARROW || afterKw === K_ASYNC || afterKw === K_SYNC;
-        keep = one && !fn;
-      } else if (nextKind === T_RBRACKET || nextKind === T_RBRACE || (nextKind === T_SEMI && top === DT_OPEN_ENUM)) {
-        keep = false;
+    } else if (k === T_IDENT) {
+      if (t.kwAt(i) === K_ENUM) {
+        this.enumAt = depth;
       }
-    } else if (k === T_SEMI) {
-      if (top === DT_OPEN_ENUM && nextKind === T_RBRACE) {
-        keep = false;
-      }
-      if (enumAt === depth) {
-        enumAt = -1;
-      }
-    } else if (k === T_IDENT && kw === K_ENUM) {
-      enumAt = depth;
-    }
-    // The brackets.
-    if (k === T_LPAREN) {
-      const pk = i > 0 && i - 1 < kind.length ? kind[i - 1] : T_BOF;
-      const pkw = i > 0 && i - 1 < kws.length ? kws[i - 1] : K_NONE;
+    } else if (k === T_LPAREN) {
+      // The brackets.
+      const pk = i > 0 ? t.kindAt(i - 1) : T_BOF;
+      const pkw = i > 0 ? t.kwAt(i - 1) : K_NONE;
       open.push(dtRecordContext(pk, pkw) ? DT_OPEN_RECORD : DT_OPEN_PAREN);
       commas.push(0);
       openAt.push(i);
@@ -470,9 +406,9 @@ export const dtCodePrint = (t: DtTokens, p: DtCodePrint): void => {
       commas.push(0);
       openAt.push(i);
     } else if (k === T_LBRACE || k === T_INTERP_EXPR) {
-      if (k === T_LBRACE && enumAt === depth) {
+      if (k === T_LBRACE && this.enumAt === depth) {
         open.push(DT_OPEN_ENUM);
-        enumAt = -1;
+        this.enumAt = -1;
       } else {
         open.push(DT_OPEN_BRACE);
       }
@@ -489,26 +425,366 @@ export const dtCodePrint = (t: DtTokens, p: DtCodePrint): void => {
         openAt.pop();
       }
     }
-    if (!keep) {
+    return keep;
+  }
+
+  /**
+   * The end of the run of `>`s that starts at the kept token `g`: the
+   * tokens after it that are `>`s with no comment before them. Walks past
+   * them (no allowance looks at a `>`).
+   */
+  gtRun(g: i32): i32 {
+    const t = this.t;
+    const kind = t.kind;
+    const cCount = t.cCount;
+    const count = t.count;
+    let j = add32(g, 1);
+    while (j >= 0 && j < count && j < kind.length && j < cCount.length && dtIsGt(kind[j]) && cCount[j] === 0) {
+      j++;
+    }
+    this.i = j;
+    return j;
+  }
+}
+
+/** Whether tokens `[a0, a1)` of `a`, run together, are the bytes of tokens `[b0, b1)` of `b`, run together. */
+const dtSameTokenBytes = (a: DtTokens, a0: i32, a1: i32, b: DtTokens, b0: i32, b1: i32): boolean => {
+  const as = a.src;
+  const bs = b.src;
+  const ast = a.start;
+  const aen = a.end;
+  const bst = b.start;
+  const ben = b.end;
+  if (a0 < 0 || a1 > ast.length || a1 > aen.length || b0 < 0 || b1 > bst.length || b1 > ben.length) {
+    fault();
+    return false;
+  }
+  let ta = a0;
+  let tb = b0;
+  let pa = a0 < a1 && a0 < ast.length ? ast[a0] : 0;
+  let pb = b0 < b1 && b0 < bst.length ? bst[b0] : 0;
+  while (true) {
+    while (ta < a1 && ta < aen.length && pa >= aen[ta]) {
+      ta++;
+      pa = ta < a1 && ta < ast.length ? ast[ta] : 0;
+    }
+    while (tb < b1 && tb < ben.length && pb >= ben[tb]) {
+      tb++;
+      pb = tb < b1 && tb < bst.length ? bst[tb] : 0;
+    }
+    if (ta >= a1 || tb >= b1) {
+      return ta >= a1 && tb >= b1;
+    }
+    if (pa < 0 || pa >= as.length || pb < 0 || pb >= bs.length) {
+      fault();
+      return false;
+    }
+    if (as[pa] !== bs[pb]) {
+      return false;
+    }
+    pa = pa + 1;
+    pb = pb + 1;
+  }
+};
+
+/** Whether token `x` of `a` and token `y` of `b` are the same bytes. */
+const dtSameToken = (a: DtTokens, x: i32, b: DtTokens, y: i32): boolean => {
+  const as = a.src;
+  const bs = b.src;
+  const xa = a.startAt(x);
+  const xe = a.endAt(x);
+  const ya = b.startAt(y);
+  const ye = b.endAt(y);
+  if (sub32(xe, xa) !== sub32(ye, ya)) {
+    return false;
+  }
+  let i = xa;
+  let j = ya;
+  while (i >= 0 && i < xe && i < as.length && j >= 0 && j < bs.length) {
+    if (as[i] !== bs[j]) {
+      return false;
+    }
+    i = i + 1;
+    j = j + 1;
+  }
+  return i >= xe;
+};
+
+/**
+ * Whether the token `x` of `t` holds a byte dart_style's check of its own
+ * output does not skip: anything but whitespace, `,`, `[`, `]`, `{`, `}`
+ * and `;`. A comment may move across a token that holds none, as that
+ * check lets it.
+ */
+const dtIsAnchor = (t: DtTokens, x: i32): boolean => {
+  const src = t.src;
+  const e = t.endAt(x);
+  let i = t.startAt(x);
+  while (i >= 0 && i < e && i < src.length) {
+    const c = toI32(src[i]);
+    if (c === 44 || c === 91 || c === 93 || c === 123 || c === 125 || c === 59) {
+      i = i + 1;
       continue;
     }
-    if (i >= start.length || i >= end.length) {
-      fault();
-      return;
+    if (c > 32 && c < 0x80) {
+      return true;
     }
-    const a = start[i];
-    const e = end[i];
-    // A run of `>`s counts as one token, however the scanner and the
-    // parser parted it.
-    const gt = dtIsGt(k);
-    if (!(gt && prevGt)) {
-      code = dtFnvByte(code, 1);
-      nCode = add32(nCode, 1);
+    const k = dtWsLen(src, i, e);
+    if (k <= 0) {
+      return true;
     }
-    prevGt = gt;
-    code = dtHashRange(code, src, a, e, false);
+    i = add32(i, k);
   }
-  p.code = code;
-  p.nCode = nCode;
-  p.com = com;
+  return false;
+};
+
+/** A walk over the bytes of a file's comments `[c, c1)` that are not whitespace. */
+class DtCommentBytes {
+  t: DtTokens;
+  c: i32;
+  c1: i32;
+  p: i32 = 0;
+  // The end of comment `c`, once next has found a byte in it.
+  e: i32 = 0;
+  constructor(t: DtTokens, c0: i32, c1: i32) {
+    this.t = t;
+    this.c = c0;
+    this.c1 = c1;
+  }
+
+  /** Walks to the next byte that is not whitespace, from `p` on, and answers its index; -1 past the last comment. */
+  next(): i32 {
+    const t = this.t;
+    const src = t.src;
+    const cs = t.cStart;
+    const ce = t.cEnd;
+    const c1 = this.c1;
+    let c = this.c;
+    let p = this.p;
+    let e = 0;
+    while (c >= 0 && c < c1 && c < cs.length && c < ce.length) {
+      e = ce[c];
+      if (p < cs[c]) {
+        p = cs[c];
+      }
+      if (p >= e) {
+        c++;
+        continue;
+      }
+      if (p >= 0 && p < src.length) {
+        const b = toI32(src[p]);
+        if (b < 0x80 && !((b >= 9 && b <= 13) || b === 32)) {
+          break;
+        }
+      }
+      const k = dtWsLen(src, p, e);
+      if (k <= 0) {
+        break;
+      }
+      p = add32(p, k);
+    }
+    this.c = c;
+    this.p = p;
+    this.e = e;
+    return c >= 0 && c < c1 ? p : -1;
+  }
+}
+
+/**
+ * Whether comments `[a0, a1)` of `a` and `[b0, b1)` of `b` hold the same
+ * text once whitespace is set aside, `//` and `/*` included, wherever one
+ * comment ends and the next starts.
+ */
+const dtSameComments = (a: DtTokens, a0: i32, a1: i32, b: DtTokens, b0: i32, b1: i32): boolean => {
+  if (a0 >= a1 && b0 >= b1) {
+    return true;
+  }
+  const as = a.src;
+  const bs = b.src;
+  const wa = new DtCommentBytes(a, a0, a1);
+  const wb = new DtCommentBytes(b, b0, b1);
+  while (true) {
+    const pa = wa.next();
+    const pb = wb.next();
+    if (pa < 0 || pb < 0) {
+      return pa < 0 && pb < 0;
+    }
+    if (pa >= as.length || pb >= bs.length) {
+      fault();
+      return false;
+    }
+    if (as[pa] !== bs[pb]) {
+      return false;
+    }
+    // The bytes after, while both are the same ASCII byte and not
+    // whitespace, inside both comments: what next would find one by one.
+    let i = pa + 1;
+    let j = pb + 1;
+    const ea = wa.e;
+    const eb = wb.e;
+    while (i < ea && j < eb && i < as.length && j < bs.length) {
+      const c = toI32(as[i]);
+      if (c !== toI32(bs[j]) || c >= 0x80 || c <= 32) {
+        break;
+      }
+      i = i + 1;
+      j = j + 1;
+    }
+    wa.p = i;
+    wb.p = j;
+  }
+};
+
+/**
+ * Whether DtCodeWalk.step has nothing to note for a token of kind `k` and
+ * keyword `kw`, and keeps it: not a bracket, `,` or `;`, and not `enum`.
+ */
+const dtPlain = (k: i32, kw: i32): boolean =>
+  k !== T_INTERP_EXPR && (k < T_LPAREN || k > T_COMMA) && !(k === T_IDENT && kw === K_ENUM);
+
+/**
+ * Walks `wa` and `wb` past the tokens they start with that are the same on
+ * both sides, after no comment, and not BOF, EOF or a `>`: what dtSameCode
+ * would do one by one, with no comment waiting to be compared. Where one
+ * side keeps such a token and the other does not (a trailing comma), the
+ * one kept waits in its walk's `pend`.
+ */
+const dtSkipSame = (wa: DtCodeWalk, wb: DtCodeWalk): void => {
+  const a = wa.t;
+  const b = wb.t;
+  const as = a.src;
+  const ak = a.kind;
+  const akw = a.kw;
+  const acc = a.cCount;
+  const ast = a.start;
+  const aen = a.end;
+  const an = a.count;
+  const bs = b.src;
+  const bk = b.kind;
+  const bkw = b.kw;
+  const bcc = b.cCount;
+  const bst = b.start;
+  const ben = b.end;
+  const bn = b.count;
+  let i = wa.i;
+  let j = wb.i;
+  while (true) {
+    // Again after each step, which may grow or shrink arrays as far as the
+    // compiler can tell.
+    if (
+      i < 0 ||
+      an > ak.length ||
+      an > akw.length ||
+      an > acc.length ||
+      an > ast.length ||
+      an > aen.length ||
+      j < 0 ||
+      bn > bk.length ||
+      bn > bkw.length ||
+      bn > bcc.length ||
+      bn > bst.length ||
+      bn > ben.length
+    ) {
+      break;
+    }
+    // The same plain tokens, up to one that is not plain (`k`) or differs.
+    let k = T_EOF;
+    while (i < an && j < bn) {
+      const ki = ak[i];
+      if (ki !== bk[j] || ki === T_BOF || ki === T_EOF || acc[i] !== 0 || bcc[j] !== 0 || dtIsGt(ki)) {
+        break;
+      }
+      const x1 = aen[i];
+      let p = ast[i];
+      let q = bst[j];
+      if (p < 0 || q < 0 || x1 > as.length || sub32(x1, p) !== sub32(ben[j], q)) {
+        break;
+      }
+      while (p < x1 && q < bs.length && as[p] === bs[q]) {
+        p = p + 1;
+        q = q + 1;
+      }
+      if (p < x1) {
+        break;
+      }
+      if (!dtPlain(ki, akw[i]) || !dtPlain(ki, bkw[j])) {
+        k = ki;
+        break;
+      }
+      i = i + 1;
+      j = j + 1;
+    }
+    if (k === T_EOF) {
+      break;
+    }
+    const keepA = wa.step(i, k);
+    const keepB = wb.step(j, k);
+    if (keepA !== keepB) {
+      if (keepA) {
+        wa.pend = i;
+      } else {
+        wb.pend = j;
+      }
+    }
+    i = add32(i, 1);
+    j = add32(j, 1);
+    if (keepA !== keepB) {
+      break;
+    }
+  }
+  wa.i = i;
+  wb.i = j;
+};
+
+/**
+ * Whether the scanned `a` and `b` hold the same code (see the top of this
+ * file): the same tokens in the same order once the allowances are made, a
+ * run of `>`s counting as one, and before each token dart_style's check
+ * cannot skip, the same comment text since the last.
+ */
+export const dtSameCode = (a: DtTokens, b: DtTokens): boolean => {
+  const wa = new DtCodeWalk(a);
+  const wb = new DtCodeWalk(b);
+  while (true) {
+    if (wa.cDone === wa.cSeen && wb.cDone === wb.cSeen && wa.pend < 0 && wb.pend < 0) {
+      dtSkipSame(wa, wb);
+    }
+    const x = wa.next();
+    const y = wb.next();
+    if (x < 0 || y < 0) {
+      return false;
+    }
+    const kx = a.kindAt(x);
+    const ky = b.kindAt(y);
+    let anchor = true;
+    if (kx === T_EOF || ky === T_EOF) {
+      if (kx !== ky) {
+        return false;
+      }
+    } else if (dtIsGt(kx) || dtIsGt(ky)) {
+      if (!dtIsGt(kx) || !dtIsGt(ky)) {
+        return false;
+      }
+      const xe = wa.gtRun(x);
+      const ye = wb.gtRun(y);
+      if (!dtSameTokenBytes(a, x, xe, b, y, ye)) {
+        return false;
+      }
+    } else {
+      if (!dtSameToken(a, x, b, y)) {
+        return false;
+      }
+      anchor = dtIsAnchor(a, x);
+    }
+    if (anchor) {
+      if (!dtSameComments(a, wa.cDone, wa.cSeen, b, wb.cDone, wb.cSeen)) {
+        return false;
+      }
+      wa.cDone = wa.cSeen;
+      wb.cDone = wb.cSeen;
+    }
+    if (kx === T_EOF) {
+      return true;
+    }
+  }
 };

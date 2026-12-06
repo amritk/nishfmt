@@ -117,14 +117,17 @@ and their corpus refs are byte-identical.
   initializer, a non-sync factory.
 - dart_style checks its own output (string_compare.dart's
   equalIgnoringWhitespace: only whitespace, commas, brackets, braces and
-  semicolons may change) and throws UnexpectedOutputException otherwise;
-  `src/dart/samecode.ts` ports it, and adds a stricter net: the input and
-  the output, scanned, hold the same tokens and the same comment text. The
-  allowances, all in `dtCodePrint`: a trailing comma before `)`, `]`, `}`
-  or an enum's `;` (a one-element record keeps its comma), the `;` after
-  enum values with no members, whitespace in and between comments, and how
-  `>`s part. A run that fails either is a nishfmt bug: the file is reported
-  as a formatter fault and left untouched. No corpus file faults.
+  semicolons may change) and throws UnexpectedOutputException otherwise.
+  `src/dart/samecode.ts`'s `dtSameCode` is a stricter net that holds that
+  check too: the input and the output, scanned, hold the same tokens and
+  the same comment text, and between each two tokens that hold a byte
+  dart_style's check does not skip, the same comment text. The
+  allowances, all in `DtCodeWalk` and `dtSameCode`: a trailing comma
+  before `)`, `]`, `}` or an enum's `;` (a one-element record keeps its
+  comma), the `;` after enum values with no members, whitespace in and
+  between comments, and how `>`s part. A run that fails it is a nishfmt
+  bug: the file is reported as a formatter fault and left untouched. No
+  corpus file faults.
 - Where dart format changes code, nishfmt keeps it and formats the rest as
   dart format would:
   - `late` before `factory` (extraneousModifier, not syntactic): the
@@ -168,10 +171,10 @@ and their corpus refs are byte-identical.
   change they hold the line for:
   - `samecode_trailing_commas.dart`: trailing commas the tall style adds and
     removes, an enum's `;`, and one-element records' commas; it faults with
-    the enum `;` allowance in `dtCodePrint` dropped, or with a named or
-    function-parameter record comma kept in the print.
+    the enum `;` allowance in `DtCodeWalk` dropped, or with a named or
+    function-parameter record comma compared.
   - `samecode_comment_whitespace.dart`: comments dart_style re-indents and
-    trims; it faults with comment whitespace hashed.
+    trims; it faults with comment whitespace compared.
   - `samecode_angle_brackets_split.dart`: `>>` closing two type argument
     lists, scanned and written apart; it faults when each `>` counts.
   - `cr_line_endings.dart`: `//` comments a bare `\r` ends, written as one
