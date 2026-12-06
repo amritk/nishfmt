@@ -146,11 +146,15 @@ export const formatJava = (e: JavaEngine, path: string, src0: u8[], n0: i32, out
   }
   // SORT_IMPORTS, on the text.
   if (e.imports.reorder(e.inp, e.buf1)) {
-    src = sliceU8s(e.buf1.buf, 0, e.buf1.n);
-    n = e.buf1.n;
-    changed = true;
-    if (!jRelex(e, src, n)) {
-      return false;
+    // ImportOrderer writes the text again whenever there are imports; the
+    // same text again leaves its lex and tree standing.
+    if (!jSameBytes(src, n, e.buf1.buf, e.buf1.n)) {
+      src = sliceU8s(e.buf1.buf, 0, e.buf1.n);
+      n = e.buf1.n;
+      changed = true;
+      if (!jRelex(e, src, n)) {
+        return false;
+      }
     }
   } else if (e.imports.failure !== "") {
     if (e.debug) {

@@ -182,8 +182,10 @@ write; the last column says what gjf 2.0.0 does when run on that output:
 ### The safety net
 
 `src/java/samecode.ts` checks every changed file: `formatJava` prints the
-input's code from its first lex (`jscPrint`), and at the end lexes the
-output into a second `GInput`, prints it and compares (`jscSame`). A print
+input's code from its first lex (`jscPrint`, once needed: before a pass
+lexes another text, or at the check), and at the end lexes the output into
+a second `GInput` (`lexJavaCode`, which keeps only tokens and comments),
+prints it and compares (`jscSame`). A print
 hashes the code tokens in order and the comments' text apart from them;
 what gjf changes by design is allowed, each allowance listed at the top of
 the module, and the comment text goes through `src/gdoc/samecode.ts`, which
@@ -220,9 +222,12 @@ last three):
 | a `/**` comment's leading stars | kept | `net_comments`, `javadoc_blockquote` and more |
 | ... and the stars before its `*/` | kept | `javadoc_trailing_stars` |
 
-The check costs about 10% of a run: corpus/java with `-j 1` on one core,
-the median of 7 interleaved runs, went from 8.54 s to 9.40 s of CPU (on a
-shared machine). In the language corpus one file now differs from gjf's
+The check first cost about 10% of a run: corpus/java with `-j 1` on one
+core, the median of 7 interleaved runs, went from 8.54 s to 9.40 s of CPU
+(on a shared machine). A lighter lex of the output, the input printed only
+when needed, and keeping the lex when ImportOrderer writes the same text
+brought a run back under main's before the check (9.45 s against 9.77 s,
+5 pairs; instructions on a quarter of the corpus 18.38 G against 18.50 G). In the language corpus one file now differs from gjf's
 output, `DoubleStaticImport.java`, for `import_repeated_comment`'s reason: a
 repeated static import's `// dup` is kept, and gjf leaves nishfmt's output
 unchanged.
