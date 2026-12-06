@@ -1282,7 +1282,14 @@ export class Parser {
         depth = depth - 1;
       } else if (
         depth === 0 &&
-        !(k === K_IDENT || k === K_COMMENT || k >= CW_OVERRIDE || k === P_COLONCOLON || k === P_PERIOD || k === KW_INLINE)
+        !(
+          k === K_IDENT ||
+          k === K_COMMENT ||
+          k >= CW_OVERRIDE ||
+          k === P_COLONCOLON ||
+          k === P_PERIOD ||
+          k === KW_INLINE
+        )
       ) {
         // (Its NamespaceEndCommentsFixer reads the line's first word, and
         // still takes the block for a namespace's.)
