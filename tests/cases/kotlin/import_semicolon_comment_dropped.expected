@@ -1,6 +1,5 @@
 package a
 
-/* why */
 import b.Bar
 
 fun f(): Bar = Bar()

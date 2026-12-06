@@ -2,9 +2,6 @@
 package a
 
 // between
-/* c1 */
-/* c2 */
-/* c3 */
 import b.Bar
 import b.Foo
 import b.Zed // keep me

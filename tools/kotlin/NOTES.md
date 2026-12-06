@@ -231,14 +231,26 @@ last column says what ktfmt 0.65 does when run on that output:
 | --- | --- | --- |
 | `for_empty_body_semicolon` | `RedundantSemicolonDetector` keeps the `;` that is the empty body of an `if` or a `while` but not of a `for`, so `for (x in xs);` and the next statement become `for (x in xs) println(1)`. nishfmt keeps it, as `for (x in xs) ;` (ktfmt's layout of `while (c) ;`). A bug: the detector leaves `KtForExpression` out | drops it again |
 | `invoked_lambda_semicolon` | the detector keeps a `;` before a lambda, or before a dot-qualified expression whose receiver is a lambda, but not before `{ ... }()` or `{ ... } + 1`, which then becomes the previous call's trailing lambda. nishfmt keeps the `;` before any expression whose leftmost operand is a lambda (`isExtraSemicolon` in `passes.ts`). A bug | drops it again |
-| `import_repeated_comment` | `sortedAndDistinctImports` keeps one of two equal imports (comments aside), and the other's comments go with its text. nishfmt moves them before the imports, where the import list's comments go. Looks unintended | unchanged |
-| `unused_import_comment` | `dropRedundantElements` deletes an unused import's whole text, its comments with it. nishfmt moves them before the imports. Looks unintended: nothing checks for comments | unchanged |
-| `import_comments_moved`, `import_semicolon_comment` | the same two, in a list with other comments, through the combined pass and through the passes one at a time (`sortImports`, `redundantImports`) | unchanged |
 | `primary_constructor_modifier` | `class Foo private () : Bar` parses as a primary constructor with a modifier and no `constructor` keyword (the compiler rejects it; JetBrains/kotlin's PSI tests have it). ktfmt breaks before the modifiers only with the keyword, and writes `class Fooprivate ()`, another name. nishfmt keeps the space (`visitPrimaryConstructor`). A bug, on code that does not compile | joins them again |
 | `mlstring_template_lines` | `MultilineStringFormatter`'s template pattern misses a `${` before `(`, so it re-indents a `trimMargin()` string whose template's code spans lines, and puts a `\|` margin into that code (before a nested `"""` line), which no longer parses as the same program. nishfmt leaves such a string as ktfmt leaves one whose template the pattern sees (`mlstring.ts`, `codeLines`). A bug | corrupts it again |
 
 A byte order mark is not code: ktfmt writes a changed file without it
 (`bom_changed`), and nishfmt does too.
+
+The imports ktfmt removes by design go with their own comments, as ktfmt
+removes them, and nishfmt does the same (`src/kotlin/passes.ts`, a port).
+An import directive's text holds the comments inside it and, through the
+`TrailingCommentsBinder` the compiler's `KotlinParsing.parseImportDirective`
+sets on it (`B_TRAILING_COMMENTS` in `src/kotlin/parser.ts`), the `//` and
+block comments after it on its line;
+a comment on a line of its own is the import list's, and
+`sortedAndDistinctImports` moves it before the imports:
+
+| Case | What ktfmt does |
+| --- | --- |
+| `import_repeated_comment_dropped` | `sortedAndDistinctImports` sorts the directives by their canonical text (name, alias, `*`) and keeps the first of equal ones (`distinctBy`): the other goes with its text, the comment inside it with it |
+| `unused_import_comment_dropped` | `dropRedundantElements` deletes the text of each directive `RedundantImportDetector` finds unused, the comment inside it with it |
+| `import_comments_dropped`, `import_semicolon_comment_dropped` | the same two, in a list with other comments (an own-line `// between` moved first, a used import's `// keep me` kept), with comments after a repeat (`/* c2 */`) and an unused import (`// c4`) on their line, and with `;`s, through the combined pass and through the passes one at a time (`sortImports`, `redundantImports`) |
 
 ### The safety net
 
@@ -259,12 +271,15 @@ Each allowance has a guard case that fails under the one-line mutation of
 | Allowance | Mutation | Guards that fail |
 | --- | --- | --- |
 | a soft keyword reads as an identifier (the parser retypes the input's lexemes) | `kscType` answers `ty` | most cases, `net_import_order` among them |
-| a `;` among the imports | `break` for `i++` in the header loop | `import_semicolon_comment`, `net_semicolons` |
+| a `;` among the imports | `break` for `i++` in the header loop | `import_semicolon_comment_dropped`, `net_semicolons` |
 | imports as a set | the header area hashed in order | `net_import_order`, `net_import_unused` |
 | an import that went was unused | the removal check always fires | `net_import_unused`, `unused_imports_only` |
 | ... or from the file's package without an alias | `free` always false | `net_import_unused` |
 | a declaration's name is no use: after `class` and the like, a property's name, a function's name, an enum entry | each of the four tests off | `net_import_unused` |
-| comments among the imports, as words | the region test off | `import_comments_moved` |
+| comments among the imports, as words | the region test off | `import_comments_dropped` |
+| ... less those of a directive that went unused | the test `bi.indexOf(u) < 0` gone from `kscKeptWords` | `unused_import_comment_dropped`, `import_comments_dropped`, `import_semicolon_comment_dropped` |
+| ... or repeated | the test `ai.indexOf(u) !== j` gone | `import_repeated_comment_dropped`, `import_comments_dropped`, `import_semicolon_comment_dropped` |
+| ... with the comments after it on its line | `kscBoundEnd` binds none | `import_comments_dropped` |
 | a redundant `;` | the drop test off | `net_semicolons`, `kotlinlang_trailing_comma_removed` |
 | ... and the `;` of `if (c) ; else` | the `else` test off | `net_semicolons` |
 | a trailing comma | not before `)` | `net_trailing_comma`, `kotlinlang_trailing_comma_kept`, `kotlinlang_trailing_comma_removed` |
@@ -286,14 +301,9 @@ The check costs about 6% of a run: corpus/kt with `-j 1` on one core, the
 median of 5 interleaved runs, went from 10.82 s to 11.50 s of CPU (on a
 shared machine).
 
-In the language corpus, 16 files now differ from ktfmt's output, each for
+In the language corpus, 14 files now differ from ktfmt's output, each for
 one of the cases above: 7 with an empty `for` body (`emptyFor.kt`, the four
 `storeStackBeforeInline` tests, two in `js.translator`), 2 with an invoked
 lambda after a `;` (`kt42482.kt`, `cleaner_workers.kt`), 4 with
-`Foo private ()` (PSI and raw FIR test data), 1 with a nested `trimMargin()`
-string (`ComplexDataFlowBenchmark.kt`), and 2 with a comment after an
-unused import (`incompleteHierarchyOfEnclosingClass/source.kt`,
-`jvmTargetModernDsl/build.gradle.kts`). ktfmt leaves the last one unchanged;
-on the other it moves the second line of the kept import's wrapped trailing
-comment, as it does to its own output whenever a comment precedes the
-imports.
+`Foo private ()` (PSI and raw FIR test data), and 1 with a nested
+`trimMargin()` string (`ComplexDataFlowBenchmark.kt`).

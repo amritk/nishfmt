@@ -297,21 +297,7 @@ export class KPasses {
     for (let i = 0; i < toI32(comments.length); i++) {
       parts.push(this.text(comments[i]));
     }
-    const goes = newU8s(toI32(imports.length));
     let last = "";
-    for (let q = 0; q < toI32(order.length); q++) {
-      const i = order[q];
-      if (i < 0 || i >= keys.length || i >= imports.length || i >= goes.length) {
-        fault();
-        return false;
-      }
-      if (q > 0 && keys[i] === last) {
-        goes[i] = 1;
-      }
-      last = keys[i];
-    }
-    this.movedComments(imports, goes, parts);
-    last = "";
     for (let q = 0; q < toI32(order.length); q++) {
       const i = order[q];
       if (i < 0 || i >= keys.length || i >= imports.length) {
@@ -493,7 +479,6 @@ export class KPasses {
     }
     stableSort(order, (x: i32, y: i32): i32 => kpCompareKeys(keys, x, y));
     const kept: i32[] = [];
-    const keptAt: i32[] = []; // each kept import's index in `imports`
     for (let q = 0; q < toI32(order.length); q++) {
       const i = order[q];
       if (i < 0 || i >= keys.length || i >= imports.length) {
@@ -511,7 +496,6 @@ export class KPasses {
         }
       }
       kept.push(imports[i]);
-      keptAt.push(i);
     }
     // Uses, redundant semicolons, and which of the kept imports go.
     const used: string[] = [];
@@ -524,28 +508,14 @@ export class KPasses {
       for (let i = 0; i < toI32(comments.length); i++) {
         parts.push(this.text(comments[i]));
       }
-      // The imports that go: those repeated and those unused.
-      const goes = newU8s(toI32(imports.length));
-      for (let i = 0; i < toI32(goes.length); i++) {
-        goes[i] = 1;
-      }
-      for (let i = 0; i < toI32(keptAt.length); i++) {
-        const at = keptAt[i];
-        if (i >= drop.length || at < 0 || at >= goes.length) {
-          fault();
-          return 0;
-        }
-        goes[at] = drop[i];
-      }
-      this.movedComments(imports, goes, parts);
-      // parts holds the comments, then the kept imports.
-      const base = toI32(parts.length);
       for (let i = 0; i < toI32(kept.length); i++) {
         parts.push(this.text(kept[i]));
       }
       const sortedBody = parts.join("\n");
       const nl = kpLastIndexOf(sortedBody, 10);
       const terminator = nl >= 0 && nl < toI32(sortedBody.length) && sortedBody.indexOf("//", nl + 1) >= 0;
+      // parts holds the comments, then the kept imports.
+      const base = toI32(comments.length);
       for (let i = 0; i < toI32(kept.length); i++) {
         const j = toI32(toU32(base) + toU32(i));
         if (i >= drop.length || j < 0 || j >= parts.length) {
@@ -910,7 +880,6 @@ export class KPasses {
     }
     const cands: i32[] = [];
     const ids: string[] = [];
-    const moved: string[] = [];
     for (let c = this.t.fst(il); c >= 0; c = this.t.nxt(c)) {
       if (this.t.ty(c) !== N_IMPORT_DIRECTIVE || this.child(c, T_MUL) >= 0 || this.importRef(c) < 0) {
         continue;
@@ -954,40 +923,6 @@ export class KPasses {
       }
       if (!isUsed || (fromThisPackage && !hasAlias && count <= 1)) {
         this.edit(this.t.st(cand), this.t.en(cand), "");
-        this.importComments(cand, moved);
-      }
-    }
-    if (moved.length > 0) {
-      // ktfmt drops the import's text, comments and all; nishfmt keeps the
-      // comments, where sortedAndDistinctImports puts the list's: first.
-      const at = this.t.st(il);
-      this.edit(at, at, `${moved.join("\n")}\n`);
-    }
-  }
-
-  /**
-   * Adds the comments inside each of `imports` that `goes` marks to
-   * `parts`, in order. ktfmt drops a repeated or unused import's text, and
-   * the comments in it with it; nishfmt keeps them, where
-   * sortedAndDistinctImports puts the import list's comments: before the
-   * imports.
-   */
-  movedComments(imports: i32[], goes: u8[], parts: string[]): void {
-    for (let i = 0; i < toI32(imports.length) && i < goes.length; i++) {
-      if (goes[i] === 1) {
-        this.importComments(imports[i], parts);
-      }
-    }
-  }
-
-  /** Adds the text of each comment inside node `n` to `parts`. */
-  importComments(n: i32, parts: string[]): void {
-    const t = this.t;
-    for (let c = t.fst(n); c >= 0; c = t.nxt(c)) {
-      if (kIsComment(t.ty(c))) {
-        parts.push(this.text(c));
-      } else if (t.lf(c) === 0) {
-        this.importComments(c, parts);
       }
     }
   }

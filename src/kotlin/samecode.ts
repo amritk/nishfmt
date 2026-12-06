@@ -16,8 +16,12 @@
 //   imports from the file's own package without an alias;
 // - comments between the package directive and the first declaration, but
 //   KDoc: sortedAndDistinctImports moves the import list's comments before
-//   the imports (and nishfmt moves there those of an import that goes), so
-//   they are a multiset of words;
+//   the imports, so they are a multiset of words; and the words of an
+//   import directive's own comments, those inside it and those after it on
+//   its line (the parser's TrailingCommentsBinder binds them to it), go
+//   with the directive: sortedAndDistinctImports keeps the first of two
+//   equal imports (distinctBy) and dropRedundantElements deletes an unused
+//   one, each the directive's whole text;
 // - a semicolon: dropRedundantElements drops it, but one before `{` (a
 //   lambda), one after `else` and one after the `)` of an `if`, `while` or
 //   `for` header (an empty body), which it keeps, but before an `else`
@@ -118,10 +122,13 @@ export class KscPrint {
   imps: u64[]; // each import directive
   names: u64[]; // the name it imports (its alias, else its last name; 0 for a wildcard)
   free: boolean[]; // whether it imports from the file's package, without an alias
+  own: GscBag[]; // the words of its comments, inside it and after it on its line
+  left: GscBag = new GscBag(); // scratch
   constructor() {
     this.imps = [];
     this.names = [];
     this.free = [];
+    this.own = [];
   }
 }
 
@@ -365,6 +372,36 @@ const kscImport = (w: KscWalk, q: i32, pkg: u64, p: KscPrint): i32 => {
   return k;
 };
 
+/**
+ * Where the comments that TrailingCommentsBinder binds to an element end:
+ * the end of the last comment (`//` or block) among the lexemes from
+ * `t0` on that are whitespace without a line break or comments, or `e`,
+ * the element's end, for none.
+ */
+const kscBoundEnd = (lx: KLexemes, t0: i32, e: i32): i32 => {
+  const type = lx.type;
+  const start = lx.start;
+  const end = lx.end;
+  const src = lx.src;
+  let r = e;
+  for (let t = t0; t >= 0 && t < lx.count && t < type.length && t < start.length && t < end.length; t++) {
+    const ty = type[t];
+    if (ty === T_WHITE_SPACE) {
+      for (let k = start[t]; k >= 0 && k < end[t] && k < src.length; k++) {
+        const c = toI32(src[k]);
+        if (c === 10 || c === 13) {
+          return r;
+        }
+      }
+    } else if (ty === T_EOL_COMMENT || ty === T_BLOCK_COMMENT) {
+      r = end[t];
+    } else {
+      return r;
+    }
+  }
+  return r;
+};
+
 /** Prints the code of `lx`, already lexed, into `p`; `buf` is scratch. */
 export const kscPrint = (lx: KLexemes, p: KscPrint, buf: Out): void => {
   const src = lx.src;
@@ -415,12 +452,22 @@ export const kscPrint = (lx: KLexemes, p: KscPrint, buf: Out): void => {
   p.imps = [];
   p.names = [];
   p.free = [];
+  p.own = [];
+  const impOwnAt: i32[] = [];
+  const impOwnEnd: i32[] = [];
   while (i < nc) {
     if (w.ty(i) === T_SEMICOLON) {
       // Allowance: a semicolon after the package directive or an import.
       i++;
     } else if (w.isWord(i, "import") && w.ty(add32(i, 1)) === T_IDENTIFIER) {
+      const q = i;
       i = kscImport(w, i, pkg, p);
+      // The directive ends after its `;`, and binds the comments after it
+      // on its line.
+      const last = w.ty(i) === T_SEMICOLON ? i : sub32(i, 1);
+      impOwnAt.push(w.at(q));
+      impOwnEnd.push(kscBoundEnd(lx, add32(w.lex(last), 1), w.end(last)));
+      p.own.push(new GscBag());
     } else {
       break;
     }
@@ -582,6 +629,12 @@ export const kscPrint = (lx: KLexemes, p: KscPrint, buf: Out): void => {
     if (a >= regionStart && a < regionEnd) {
       // Allowance: the comments among the imports, as words.
       gscWords(p.words, buf.buf, buf.n);
+      for (let j = 0; j < impOwnAt.length && j < impOwnEnd.length && j < p.own.length; j++) {
+        if (a >= impOwnAt[j] && a < impOwnEnd[j]) {
+          gscWords(p.own[j], buf.buf, buf.n);
+          break;
+        }
+      }
       continue;
     }
     // (No mark between comments: a wrapped line comment is two.)
@@ -819,6 +872,32 @@ const kscNameUsed = (lx: KLexemes, name: u64): boolean => {
 };
 
 /**
+ * The words of the comments among the imports of `a` (the input's print)
+ * that the output keeps, given its imports `bi`, into `a.left`: all but
+ * those of a directive that went, unused (dropRedundantElements deletes its
+ * text) or a repeat (sortedAndDistinctImports keeps the first of equal
+ * imports), with the comments the directive holds.
+ */
+const kscKeptWords = (a: KscPrint, bi: u64[]): boolean => {
+  const ai = a.imps;
+  const own = a.own;
+  const left = a.left;
+  left.copy(a.words);
+  if (own.length !== ai.length) {
+    fault();
+    return false;
+  }
+  for (let j = 0; j < ai.length && j < own.length; j++) {
+    const u = ai[j];
+    const oj = own[j];
+    if (bi.indexOf(u) < 0 || ai.indexOf(u) !== j) {
+      left.take(oj);
+    }
+  }
+  return true;
+};
+
+/**
  * Whether `b` (the output's print, `outLx` its lexemes) keeps the code of
  * `a` (the input's): 0 when it does, else what differs, for FFDEBUG: 1 the
  * code tokens, 2 the comments, 3 the comments among the imports, 4 an
@@ -831,11 +910,11 @@ export const kscSame = (a: KscPrint, b: KscPrint, outLx: KLexemes): i32 => {
   if (a.com !== b.com) {
     return 2;
   }
-  if (!a.words.same(b.words)) {
-    return 3;
-  }
   const ai = a.imps;
   const bi = b.imps;
+  if (!kscKeptWords(a, bi) || !a.left.same(b.words)) {
+    return 3;
+  }
   for (let j = 0; j < toI32(bi.length); j++) {
     if (ai.indexOf(bi[j]) < 0) {
       return 4;

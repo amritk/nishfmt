@@ -36,8 +36,10 @@ trailing commas. As ktfmt 0.65 does, a `.kt` file parses as a regular file
 and a `.kts` file as a script.
 [tools/kotlin/NOTES.md](../tools/kotlin/NOTES.md) lists what the move from
 ktfmt 0.64 and to kotlinlang style changed. Where ktfmt would change the
-code (a `;` it drops, a comment in an import it removes), nishfmt keeps it,
-and a changed file whose code is not the input's is a formatter fault
+code (a `;` it drops that changes the parse), nishfmt keeps it; an import it
+removes as unused or repeated goes with the comments in it and after it on
+its line, as ktfmt removes them. A changed file whose code is not the
+input's is a formatter fault
 (`src/kotlin/samecode.ts`; the notes' "Keeping the code").
 
 ## C#
