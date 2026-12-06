@@ -144,7 +144,7 @@ outputs changes.
 | drops a loop body's inner attributes, in a closure too | `expr.ts` `toControlFlow` | `binary_quirks`, `closure_panic_in_macro` | drops them again |
 | drops the `::` of a global path in `pub(in ..)`, `mut(in ..)` and `impl(in ..)` | `utils.ts` `rsRestrictionPathStr` | `kept_vis_global_path`, `field_modifiers`, `trait_front_matter` | drops it again |
 | drops a comment inside `pub(..)` | `utils.ts` `rsFormatVisibility` | `kept_vis_comment` | drops it again |
-| writes a raw ABI string, or one with an escape, unescaped | `utils.ts` `rsFormatExtern` | `raw_derive_abi_escapes` | unescapes it again |
+| writes an ABI string's value between quotes, which for a value holding a `"`, a `\` or a CR is other code (`extern "a\"b"` becomes `extern "a"b"`) | `utils.ts` `rsFormatExtern` (`rsAbiPlain`) | `abi_string_kept_unplain` | writes it so again |
 | drops a fn's contract before a where clause, or with no return type and no body | `items.ts` `rewriteFnBase` | `fn_contracts` | drops it again |
 | drops a comment between a bound's qualifiers and its path (`impl const /* c */ S`) | `types.ts` `rewritePolyTraitRef` | `v1_10_inherent_impl_const` | drops it again |
 | drops empty generic args holding a comment, or in a macro's arguments | `types.ts` `rsRewriteGenericArgs` | `kept_empty_generics_comment`, `binary_quirks` | drops them again |
@@ -155,7 +155,7 @@ outputs changes.
 | moves a foreign fn body's inner attributes before the fn, and writes its header twice | `items.ts` `rsRewriteForeignItem` | `binary_quirks_foreign_fn_body` | moves and duplicates them again |
 | drops a foreign static's value, which rustc rejects later (rustfmt#6267) | `items.ts` `rsRewriteForeignItem` | `kept_foreign_static_value` | drops it again |
 | writes a postfix match with no arms as a prefix one | `matches.ts` | `postfix_match` | writes it as a prefix one again |
-| writes a macro 2.0's one braced branch in the parameter form, and drops a `;` after a branch (which rustc rejects) | `macros.ts` `rsRewriteMacroDef` | `macros2`, `kept_macro2_semis` | rewrites them again |
+| drops the `;` after a macro 2.0 branch (rustc wants a `,` there, so the code is an error before and after; with one branch, rustfmt's output compiles) | `macros.ts` `rsRewriteMacroDef` (a single branch followed by one kept braced) | `macros2`, `kept_macro2_semis` | drops it again |
 | changes a frontmatter's text (`https://` to `https: //`) | `format.ts` (the frontmatter written as it is) | `kept_frontmatter_url` | changes it again |
 | normalizes `a::self` to `a` (rustfmt#7138; an error to rustc, E0429, either way) | `imports.ts` `normalizeTree` | `kept_use_self_path` | drops it again |
 | writes a trait's header again after a comment before its name (rustfmt#6160), or drops a comment after its generics | `items.ts` `rsFormatTrait` (kept as written) | `kept_trait_header_comment` | duplicates or drops again |
@@ -168,12 +168,32 @@ rustfmt bugs, five with an upstream issue (rustfmt#6160, #6267, #6551 and
 tracker found, and the 1.10.0 source marks only kindred losses (`items.rs`
 68: "deletes any comments in between super and let"). Three are
 normalizations of code rustc rejects anyway (a foreign
-static's value, `;` between macro 2.0 branches, `a::self`), and two are
-deliberate rewrites that change the tokens but not the meaning: the
-unescaped ABI (`format_extern` writes `symbol_unescaped` on purpose) and
-the macro 2.0 parameter form (`multi_branch_style` in `rewrite_macro_def`).
-nishfmt keeps those too, since its check compares tokens, and says so here
-rather than allowing them. The frontmatter change follows from rustfmt
+static's value, `;` between macro 2.0 branches, `a::self`). The `;` is
+dropped by design (`rewrite_macro_def` writes a macro 2.0's branches with
+the separator `""`, and `MacroParser::parse_branch` takes an optional `;`
+after each), but on a belief about the grammar rustc does not share:
+rustc's macro 2.0 arms are separated by `,` (`expected ','` both for the
+`;` and for no separator), so nishfmt keeps it. An ABI string whose value
+does not read back between quotes is code rustfmt breaks, not a spelling.
+
+Two rewrites that change the tokens but not the meaning are deliberate,
+and nishfmt matches them, with an allowance in the code check each
+(below):
+
+- `format_extern` writes an ABI by its value, `extern "{}"` of
+  `abi.symbol_unescaped` (the field of `StrLit` that holds the value, where
+  `symbol` holds the text as written), as it compares `symbol_unescaped`
+  with `sym::C`: `extern r"C"`, `extern "\x43"` and `extern "C\u{2d}unwind"`
+  are `extern "C"` and `extern "C-unwind"`, the same ABI written the
+  standard way (`raw_derive_abi_escapes`).
+- `rewrite_macro_def` writes a macro 2.0 with one branch in the parameter
+  form (`multi_branch_style = def.macro_rules || branches.len() != 1`; for
+  one branch `MacroBranch::rewrite` writes no `=>` and puts the body in
+  braces), `macro m { (a) => { b } }` as `macro m(a) { b }`: rustc's
+  `parse_item_decl_macro` turns `macro m(a) { b }` into exactly that
+  one-branch body (`(a) => { b }`), so it is the same macro (`macros2`).
+
+The frontmatter change follows from rustfmt
 formatting the frontmatter as missed spans; rustfmt#6709 tracks styling
 frontmatter.
 
@@ -202,7 +222,9 @@ separators, leading pipes and one-expression arm and closure blocks; the
 `;` after a jump at a block's end, an empty statement, a loop statement
 and a `macro_rules!` body's last rule; nested parentheses, parentheses
 around a receiver ending in `.` or `..` and around a bound that starts a
-bare trait object; `#[derive]` merging; `extern` as `extern "C"`;
+bare trait object; `#[derive]` merging; `extern` as `extern "C"`, and an
+ABI string as the plain string of its value; a one-branch macro 2.0 as
+its braced form;
 `pub(in crate)` as `pub(crate)`; `<>`, `::<>` and the `::` of `::<` and
 `::(`; `~const` as `[const]`; `r#` on a name that is not reserved; a tuple
 index float `x.0.1` as `x.0 .1`; the indentation after a `\` line
@@ -248,6 +270,8 @@ mutation removing it, run on the dev driver:
 | parentheses around a bound before `+` | `paren_bounds` |
 | `#[derive]` merging | `rustfmt_skip_names` |
 | `extern` as `extern "C"` | `samecode_extern_abi` |
+| an ABI string by its value | `raw_derive_abi_escapes`, `abi_string_kept_unplain` |
+| a one-branch macro 2.0 in its braced form | `macros2` |
 | `pub(in crate)` as `pub(crate)` | `samecode_pub_in` |
 | `<>` | `samecode_empty_generics` |
 | the `::` of `::<` | `generic_arg_constraints` |
@@ -329,7 +353,7 @@ rewrite:
 | `unsafe c: u8`, `mut(super) i: i32` | `parse_field_def`, `parse_mut_restriction`, `parse_unsafe_field` (not `safe`, which the port took); `rewrite_struct_field_prefix` | `parseRecordBody`, `parseTupleBody`, `items.ts` `structFieldPrefix` | `field_modifiers`, `skip_safe_field` |
 | `pub unsafe static` | `parse_global_static_front_matter`, also as a statement (`safe static` is not one) | `parseItemKind`, `isItemStartForStmt` | `unsafe_static`, `skip_safe_static_stmt` |
 | `gen {}`, `async gen move {}` | `parse_gen_block`, `is_gen_block`; `ExprKind::Gen`'s rewrite, which drops a `use` capture clause (nishfmt keeps it: `kept_gen_block_use`, `kept_async_block_use`); `is_simple_block` gets `expr.attrs`, so an attribute keeps the block multi-line (async and try blocks too) | `parseGenBlock`, `expr.ts` `rewritePrefixedBlockExpr` | `gen_blocks`, `async_block_attrs`, `try_block_attrs` |
-| `macro m($i:ident) {}`, `macro m { .. }` | `parse_item_decl_macro` (params and body become one branch); `rewrite_macro_def`'s header, single-branch form and separator-less branches (nishfmt keeps a braced single branch braced, and a `;` after a branch: `kept_macro2_semis`); `MacroParser` needs every token tree in a branch | `macros.ts` `rsRewriteMacroDef` | `macros2`, `macro_rules_trailing_tokens` |
+| `macro m($i:ident) {}`, `macro m { .. }` | `parse_item_decl_macro` (params and body become one branch); `rewrite_macro_def`'s header, single-branch form and separator-less branches (nishfmt keeps a `;` after a branch, and a single branch followed by one braced: `kept_macro2_semis`); `MacroParser` needs every token tree in a branch | `macros.ts` `rsRewriteMacroDef` | `macros2`, `macro_rules_trailing_tokens` |
 
 `fn foo<T: for<'a> [const] async Trait>() {}` panicked the binary: the
 `index out of range: 18446744073709551615 >= 64` was the parser's, not the
@@ -364,7 +388,7 @@ which rustfmt formats) at nishfmt's style found these, each now ported:
 | `pub m!();` and `pub macro_rules!` lost `pub` | `complain_if_pub_macro` (an error rustc recovers from) | `skip_pub_macro_item`, `skip_pub_macro_rules`, `skip_pub_macro_assoc`, `macro_rules_pub_macro_call` |
 | `#[cfg(x)] const { 5 }` joined | the ConstBlock arm passes `expr.attrs` to `rewrite_block` | `const_block_attrs` |
 | `#![a = 5z]` respaced | a literal `LitKind::from_token_lit` rejects makes `Attribute::meta` None | `attr_invalid_literal` |
-| `#[r#derive(..)]`, `extern "\x43"` kept | `has_name` compares symbols; `format_extern` writes `symbol_unescaped` (which changes the ABI's text; nishfmt keeps it as written) | `raw_derive_abi_escapes` |
+| `#[r#derive(..)]`, `extern "\x43"` kept | `has_name` compares symbols; `format_extern` writes `symbol_unescaped` | `raw_derive_abi_escapes` |
 | `return { a }// c ()` kept | `parse_expr_opt` clears the statement restriction for `return`, `break`, `yield`, `become` | `jump_operand_restrictions` |
 | `type F = fn(self);` faulted | a `self` param has no type node | `fn_ptr_self_param` |
 

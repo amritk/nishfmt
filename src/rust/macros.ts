@@ -874,11 +874,13 @@ export const rsRewriteMacroDef = (ctx: RsCtx, shape: RsShape, bi: i32, al: i32, 
     prevHi = add32(macroLo, 5);
   }
   result = joinHeaderPart(ctx, result, prevHi, atI32(t.lo, identTok), rsIdentStr(ctx, identTok));
-  // rustfmt 1.10 writes `macro m { (a) => { b } }` as `macro m(a) { b }`,
-  // and a macro 2.0's branches with no separator, which drops a `;` after
-  // one (an error to rustc); nishfmt keeps one braced branch braced, and a
-  // macro 2.0 branch's `;` after the branch.
-  const multi = isRules || branches.length !== 1 || params < 0;
+  // multi_branch_style: one branch is written `macro m(a) { b }`, the form
+  // rustc reads as `macro m { (a) => { b } }`. rustfmt writes a macro 2.0's
+  // branches with no separator, which drops a `;` after one (rustc wants a
+  // `,` there: an error before and after); nishfmt keeps the `;`, and so a
+  // branch followed by one braced.
+  const oneSemi = branches.length === 1 && !isRules && branches[0].hi !== atI32(t.hi, branches[0].bodyClose);
+  const multi = isRules || branches.length !== 1 || oneSemi;
   const armShape = multi ? shape.blockIndent(cfg.tabSpaces).withMaxWidth(cfg) : shape;
   if (branches.length === 0) {
     const blo = ctx.spanBefore(lo, hi, "{");

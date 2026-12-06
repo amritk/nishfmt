@@ -1,6 +1,5 @@
 // has_name sees `r#derive` as `derive`, and format_derive writes `derive`;
-// format_extern writes the ABI's unescaped value, where nishfmt keeps a raw
-// or escaped ABI string as written.
+// format_extern writes the ABI's unescaped value.
 #[r#derive(r#Debug,   Clone)]
 struct Test2(#[allow(dead_code)] u32);
 

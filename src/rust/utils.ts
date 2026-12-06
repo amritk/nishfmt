@@ -247,10 +247,13 @@ const unescapeStr = (s: string, a: i32, e: i32): string => {
 };
 
 /** Abi::symbol_unescaped: the value of an ABI string literal token. */
-export const rsAbiStr = (ctx: RsCtx, tok: i32): string => {
-  const s = ctx.tokStr(tok);
+export const rsAbiStr = (ctx: RsCtx, tok: i32): string =>
+  rsAbiValue(ctx.tokStr(tok), atI32(ctx.f.t.kind, tok) === T_RSTR);
+
+/** The value of string literal `s`, raw (`r"..."`, `r#"..."#`) when `raw`: StrLit::symbol_unescaped. */
+export const rsAbiValue = (s: string, raw: boolean): string => {
   const n = toI32(s.length);
-  if (atI32(ctx.f.t.kind, tok) === T_RSTR) {
+  if (raw) {
     let i = 1;
     while (i < n && s.charCodeAt(i) === 35) {
       i++;
@@ -288,15 +291,26 @@ export const rsFormatExtern = (ctx: RsCtx, isExtern: boolean, abi: i32): string 
     ctx.unsupported("an ABI string with a literal error");
     return "";
   }
-  // rustfmt 1.10 writes a raw ABI string or one with an escape unescaped
-  // (`"C"`); nishfmt writes the literal as written.
-  const alo = atI32(ctx.f.t.lo, abi);
-  const ahi = atI32(ctx.f.t.hi, abi);
-  const lit = ctx.snippet(alo, ahi);
-  if (atI32(ctx.f.t.kind, abi) === T_RSTR || rsHasByte(lit, 92)) {
-    return `extern ${lit} `;
+  // format_extern writes the ABI by its value, `"{symbol_unescaped}"`, so
+  // `r"C"` and `"\x43"` are `"C"`. A value holding a `"`, a `\` or a CR
+  // would not read back as itself (rustfmt writes `extern "a"b"` for
+  // `extern "a\"b"`): nishfmt keeps that literal as written.
+  const v = rsAbiStr(ctx, abi);
+  if (!rsAbiPlain(v)) {
+    return `extern ${ctx.snippet(atI32(ctx.f.t.lo, abi), atI32(ctx.f.t.hi, abi))} `;
   }
-  return `extern "${rsAbiStr(ctx, abi)}" `;
+  return `extern "${v}" `;
+};
+
+/** Whether string value `v`, written between `"`s as it is, is a string literal of that value: no `"`, `\` or CR. */
+export const rsAbiPlain = (v: string): boolean => {
+  for (let i = 0; i < toI32(v.length); i++) {
+    const c = v.charCodeAt(i);
+    if (c === 34 || c === 92 || c === 13) {
+      return false;
+    }
+  }
+  return true;
 };
 
 /** Whether ABI string token `tok` (no suffix: parse_abi takes none) holds no literal error. */

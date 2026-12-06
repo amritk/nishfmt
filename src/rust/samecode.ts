@@ -43,7 +43,10 @@
 //   `const` or `async` before a name, and `for<..>` with no `|` at its
 //   level (which a closure's binder has);
 // - `#[derive(A, B)]` is `#[derive(A)] #[derive(B)]` (merge_derives);
-// - `extern` without an ABI is `extern "C"` (force_explicit_abi);
+// - `extern` without an ABI is `extern "C"` (force_explicit_abi), and an
+//   ABI string is the plain string of its value (format_extern writes
+//   `"{symbol_unescaped}"`: `r"C"` and `"\x43"` are `"C"`) where that reads
+//   back as the same value (no `"`, `\` or CR in it);
 // - `pub(in crate)`, `pub(in self)` and `pub(in super)` are `pub(crate)`,
 //   `pub(self)` and `pub(super)` (format_visibility);
 // - empty generic args `<>` are not code, and neither is the `::` before
@@ -52,7 +55,11 @@
 //   for `f::<T>(x)` would not compile);
 // - `~const` is `[const]` (BoundConstness::as_str);
 // - a raw identifier whose name is not a reserved word is that name (rustfmt
-//   prints some paths with pprust, which writes `r#` only where it is needed).
+//   prints some paths with pprust, which writes `r#` only where it is needed);
+// - a macro 2.0 definition with one branch, `macro m(args) { body }`, is
+//   its braced form `macro m { (args) => { body } }`, which rustc makes of
+//   it (parse_item_decl_macro) and rustfmt writes as it (rewrite_macro_def),
+//   the branch's body in braces whatever its delimiters.
 //
 // And in the tokens themselves: a float after `.` (`x.0.1`) is the tuple
 // indexes rustc reads it as (`x.0 .1`); a quoted literal leaves out the
@@ -65,7 +72,7 @@
 // (`tools/rust/NOTES.md`, "Code rustfmt changes"), so that the print never
 // meets it.
 
-import { add32, sub32 } from "../core/arr";
+import { add32, bytesText, sub32 } from "../core/arr";
 import { fault } from "../core/fault";
 import { stableSort } from "../core/sort";
 import {
@@ -82,6 +89,7 @@ import {
   KW_LET,
   KW_LOOP,
   KW_MATCH,
+  KW_MACRO,
   KW_MACRO_RULES,
   KW_MOD,
   KW_MOVE,
@@ -111,6 +119,7 @@ import {
   T_SEMI,
   T_BSTR,
   T_CSTR,
+  T_RSTR,
   T_STR,
   rsIsReserved,
   rsIsWs,
@@ -118,6 +127,7 @@ import {
   rsUnicodeWsLen,
   skipBlockComment,
 } from "./lexer";
+import { rsAbiPlain, rsAbiValue } from "./utils";
 
 // The kinds of the print's tokens: a punctuation char is its byte (33..126).
 const EK_IDENT: i32 = 256;
@@ -1131,6 +1141,119 @@ class RsCodeWalk {
     this.p.add(h, this.p.track ? rsTokAt(this.x, i) : -1);
   }
 
+  /** The hash of punctuation char `k`, as rsTokHash makes it. */
+  punctHash(k: i32): u64 {
+    return rsFnvByte(rsFnvByte(rsFnvOffset(), 1), k);
+  }
+
+  /**
+   * Emits the macro 2.0 definition with one branch from `macro` at `i`
+   * (before `b`) in its braced form, `macro m { (args) => { body } }`, and
+   * answers where it ends; or answers `i` for any other. rustc reads
+   * `macro m(args) { body }` as that braced form (parse_item_decl_macro),
+   * and rustfmt writes the braced form with one branch as `macro m(args) {
+   * body }` (rewrite_macro_def's multi_branch_style), the body in braces
+   * whatever its delimiters (MacroBranch::rewrite). The args are walked
+   * alike in both forms.
+   */
+  macroOneBranch(i: i32, b: i32): i32 {
+    const name = add32(i, 1);
+    const o = add32(i, 2);
+    if (this.kAt(name) !== EK_IDENT || o >= b) {
+      return i;
+    }
+    const ko = this.kAt(o);
+    if (ko === 40) {
+      // macro m(args) { body }
+      const pc = this.mAt(o);
+      const bo = add32(pc, 1);
+      if (pc <= o || bo >= b || this.kAt(bo) !== 123) {
+        return i;
+      }
+      const bc = this.mAt(bo);
+      if (bc <= bo || bc >= b) {
+        return i;
+      }
+      this.emit(i);
+      this.emit(name);
+      this.emitHash(this.punctHash(123), o);
+      this.emitArgs(o, pc);
+      this.emitHash(this.punctHash(61), pc);
+      this.emitHash(this.punctHash(62), pc);
+      this.emitGroup(bo, GK_BLOCK);
+      this.emitHash(this.punctHash(125), bc);
+      return add32(bc, 1);
+    }
+    if (ko !== 123) {
+      return i;
+    }
+    // macro m { (args) => { body } }, with nothing after the branch.
+    const oc = this.mAt(o);
+    const p = add32(o, 1);
+    if (oc <= o || oc >= b || this.kAt(p) !== 40) {
+      return i;
+    }
+    const pc = this.mAt(p);
+    const ro = add32(pc, 3);
+    if (pc <= p || this.kAt(add32(pc, 1)) !== 61 || this.kAt(add32(pc, 2)) !== 62) {
+      return i;
+    }
+    const kr = this.kAt(ro);
+    if (kr !== 40 && kr !== 91 && kr !== 123) {
+      return i;
+    }
+    const rc = this.mAt(ro);
+    if (rc <= ro || add32(rc, 1) !== oc) {
+      return i;
+    }
+    this.emit(i);
+    this.emit(name);
+    this.emit(o);
+    this.emitArgs(p, pc);
+    this.emit(add32(pc, 1));
+    this.emit(add32(pc, 2));
+    if (kr === 123) {
+      this.emitGroup(ro, GK_BLOCK);
+    } else {
+      this.emitHash(this.punctHash(123), ro);
+      this.walk(add32(ro, 1), rc, GK_BLOCK, ro);
+      this.emitHash(this.punctHash(125), rc);
+    }
+    this.emit(oc);
+    return add32(oc, 1);
+  }
+
+  /** Emits a macro 2.0 branch's args, the group `(..)` from `o` to `c`. */
+  emitArgs(o: i32, c: i32): void {
+    this.emit(o);
+    this.walk(add32(o, 1), c, GK_BRACKET, o);
+    this.emit(c);
+  }
+
+  /**
+   * The hash of literal print token `i` after `extern`: a string ABI is the
+   * plain string of its value, as format_extern writes it
+   * (`"{symbol_unescaped}"`: `r"C"` and `"\x43"` are `"C"`), where that
+   * reads back as the same value (rsAbiPlain); any other literal is itself.
+   */
+  abiHash(i: i32): u64 {
+    const x = this.x;
+    const lts = x.lt;
+    const t = x.t;
+    const j = i >= 0 && i < x.n && i < lts.length ? lts[i] : -1;
+    if (j < 0 || j >= t.kind.length || j >= t.lo.length || j >= t.hi.length) {
+      return this.hAt(i);
+    }
+    const lk = t.kind[j];
+    const a = t.lo[j];
+    const e = t.hi[j];
+    if ((lk !== T_STR && lk !== T_RSTR) || a < 0 || a > e || e > t.src.length) {
+      return this.hAt(i);
+    }
+    const v = rsAbiValue(bytesText(t.src, a, e), lk === T_RSTR);
+    return rsAbiPlain(v) ? rsLitHashStr(T_STR, `"${v}"`) : this.hAt(i);
+  }
+
   /** The hash of tokens [a, e) folded after `h`. */
   foldRange(h0: u64, a: i32, e: i32): u64 {
     let h = h0;
@@ -1794,6 +1917,13 @@ class RsCodeWalk {
         const w = this.kwAt(i);
         if (w === KW_MATCH) {
           matchOpen = this.braceFrom(add32(i, 1), b);
+        } else if (w === KW_MACRO) {
+          const d = this.macroOneBranch(i, b);
+          if (d > i) {
+            prev = sub32(d, 1);
+            i = d;
+            continue;
+          }
         } else if (w === KW_MACRO_RULES) {
           if (this.kAt(add32(i, 1)) === 33 && this.kAt(add32(i, 2)) === EK_IDENT && this.kAt(add32(i, 3)) === 123) {
             rulesOpen = add32(i, 3);
@@ -1807,6 +1937,13 @@ class RsCodeWalk {
             this.emitHash(this.abiC, i);
             prev = i;
             i++;
+            continue;
+          }
+          if (add32(i, 1) < b && nk === EK_LIT) {
+            this.emit(i);
+            this.emitHash(this.abiHash(add32(i, 1)), add32(i, 1));
+            prev = add32(i, 1);
+            i = add32(i, 2);
             continue;
           }
         } else if (w === KW_PUB && this.kAt(add32(i, 1)) === 40 && this.mAt(add32(i, 1)) === add32(i, 4)) {
