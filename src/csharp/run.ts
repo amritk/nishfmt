@@ -225,7 +225,7 @@ const csParse = (src: u8[], a: i32, b: i32, syms: string[]): CsParsed => {
   for (let i = 0; i < toI32(syms.length); i++) {
     copy.push(syms[i]);
   }
-  const lx = new CsLexer(src, a, b, copy);
+  const lx = new CsLexer(src, a, b, copy, 0);
   lx.lexFile();
   if (lx.err) {
     return new CsParsed(lx, null, -1, `lex: ${lx.errMsg}`);

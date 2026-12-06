@@ -291,6 +291,30 @@ const csNewLineBefore = (s: u8[], a: i32, p: i32): boolean => {
 const csIsIdentStartByte = (c: i32): boolean => (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c === 95 || c >= 0x80;
 const csIsIdentPartByte = (c: i32): boolean =>
   (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c === 95 || (c >= 48 && c <= 57) || c >= 0x80;
+
+/**
+ * Whether ASCII byte c (0 to 127) is a letter, a digit or `_`, as
+ * csIsIdentPartByte answers below 0x80: one bit of two masks, digits in the
+ * first (bits 48 to 57), A to Z, `_` and a to z in the second (65 to 90, 95,
+ * 97 to 122, less 64).
+ */
+const csIsAsciiIdentPart = (c: i32): boolean => {
+  if (c < 64) {
+    const lo: u64 = 67043328;
+    return c >= 0 && (((lo << toU64(32)) >> toU64(c)) & toU64(1)) !== toU64(0);
+  }
+  const hh: u64 = 134217726;
+  const hl: u64 = 2281701374;
+  return c < 128 && ((((hh << toU64(32)) | hl) >> toU64(c - 64)) & toU64(1)) !== toU64(0);
+};
+
+/**
+ * Whether lexTriviaImpl, at byte c, adds no trivia and returns at once: an
+ * ASCII byte that starts no whitespace, line break, comment or directive,
+ * nor, before a token, a conflict marker.
+ */
+const csStartsNoTrivia = (c: i32, isTrailing: boolean): boolean =>
+  c > 32 && c < 0x80 && c !== 35 && c !== 47 && (isTrailing || (c !== 60 && c !== 61 && c !== 62 && c !== 124));
 const csIsDigit = (c: i32): boolean => c >= 48 && c <= 57;
 const csIsHexDigit = (c: i32): boolean => (c >= 48 && c <= 57) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70);
 
@@ -496,7 +520,8 @@ export class CsLexer {
   hasDirectives: boolean = false;
   sawToken: boolean = false;
 
-  constructor(src: u8[], start: i32, lim: i32, syms: string[]) {
+  /** Lexes src[start, lim); tokCap, when positive, the number of tokens expected (else one in five bytes). */
+  constructor(src: u8[], start: i32, lim: i32, syms: string[], tokCap: i32) {
     this.src = src;
     this.pos = start;
     this.base = start;
@@ -508,7 +533,7 @@ export class CsLexer {
     if (w >= toI64(0) && w <= toI64(1073741823)) {
       span = toI32(w);
     }
-    const cap = span / 5 + 64;
+    const cap = tokCap > 0 && tokCap <= 1073741823 ? tokCap : span / 5 + 64;
     this.kind = csZeroI32s(cap);
     this.ck = csZeroI32s(cap);
     this.flags = csZeroI32s(cap);
@@ -935,7 +960,9 @@ export class CsLexer {
   lexFile(): void {
     while (!this.err) {
       const l0 = this.ntr;
-      this.lexTrivia(false);
+      if (!csStartsNoTrivia(this.cur(), false)) {
+        this.lexTrivia(false);
+      }
       const l1 = this.ntr;
       if (this.pos >= this.lim) {
         if (this.nDir > 0) {
@@ -1183,7 +1210,9 @@ export class CsLexer {
       return;
     }
     t0[t] = this.ntr;
-    this.lexTrivia(true);
+    if (!csStartsNoTrivia(this.cur(), true)) {
+      this.lexTrivia(true);
+    }
     const t1 = this.t1;
     if (t < t1.length) {
       t1[t] = this.ntr;
@@ -1213,12 +1242,11 @@ export class CsLexer {
       const src = this.src;
       const lim = this.lim;
       let q = this.pos;
-      while (q >= 0 && q < lim && q < src.length) {
-        const b = toI32(src[q]);
-        if (b >= 0x80 || !csIsIdentPartByte(b)) {
-          break;
+      const end = lim < src.length ? lim : toI32(src.length);
+      if (q >= 0) {
+        while (q < end && q < src.length && csIsAsciiIdentPart(toI32(src[q]))) {
+          q++;
         }
-        q++;
       }
       this.pos = q;
       if (q >= lim) {
@@ -1368,12 +1396,15 @@ export class CsLexer {
       const src = this.src;
       const lim = this.lim;
       let q = this.pos;
-      while (q >= 0 && q < lim && q < src.length) {
-        const b = toI32(src[q]);
-        if (b !== 32 && b !== 9 && b !== 11 && b !== 12) {
-          break;
+      const end = lim < src.length ? lim : toI32(src.length);
+      if (q >= 0) {
+        while (q < end && q < src.length) {
+          const b = toI32(src[q]);
+          if (b !== 32 && b !== 9 && b !== 11 && b !== 12) {
+            break;
+          }
+          q++;
         }
-        q++;
       }
       this.pos = q;
       if (q >= lim) {
@@ -1405,6 +1436,31 @@ export class CsLexer {
   }
 
   /** A non-interpolated raw string literal: """...""". */
+  /**
+   * Moves pos past a run of raw string content that is neither a line break,
+   * a quote nor a multi-byte character: what the loops of scanRawString step
+   * over one byte at a time. Answers whether it moved.
+   */
+  skipRawPlain(): boolean {
+    const src = this.src;
+    const lim = this.lim;
+    const a = this.pos;
+    const end = lim < src.length ? lim : toI32(src.length);
+    if (a < 0) {
+      return false;
+    }
+    let q = a;
+    while (q < end && q < src.length) {
+      const b = toI32(src[q]);
+      if (b === 10 || b === 13 || b === 34 || b >= 0x80) {
+        break;
+      }
+      q++;
+    }
+    this.pos = q;
+    return q > a;
+  }
+
   scanRawString(): i32 {
     const qn = this.quoteRun();
     this.adv(qn);
@@ -1424,6 +1480,9 @@ export class CsLexer {
         if (this.pos >= this.lim) {
           this.fail("unterminated raw string");
           return 0;
+        }
+        if (this.skipRawPlain()) {
+          continue;
         }
         if (this.isNewLineHere()) {
           const save = this.pos;
@@ -1468,6 +1527,9 @@ export class CsLexer {
     }
     this.pos = after;
     while (true) {
+      if (this.skipRawPlain()) {
+        continue;
+      }
       if (this.pos >= this.lim || this.isNewLineHere()) {
         this.fail("unterminated raw string");
         return 0;

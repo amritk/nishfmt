@@ -129,6 +129,17 @@ class CsxSide {
   rawEnd: i32[];
   buf: CsBuf;
   skipDisabled: boolean;
+  // the lexer's columns, read in place by the walk
+  kind: i32[];
+  start: i32[];
+  end: i32[];
+  l0: i32[];
+  l1: i32[];
+  t0: i32[];
+  t1: i32[];
+  trKind: i32[];
+  trStart: i32[];
+  trTextEnd: i32[];
   constructor(lx: CsLexer, nt: i32, skipDisabled: boolean) {
     this.skipDisabled = skipDisabled;
     this.lx = lx;
@@ -136,8 +147,193 @@ class CsxSide {
     this.nt = nt;
     this.rawEnd = csxRawEnds(lx, nt);
     this.buf = new CsBuf(256);
+    this.kind = lx.kind;
+    this.start = lx.start;
+    this.end = lx.end;
+    this.l0 = lx.l0;
+    this.l1 = lx.l1;
+    this.t0 = lx.t0;
+    this.t1 = lx.t1;
+    this.trKind = lx.trKind;
+    this.trStart = lx.trStart;
+    this.trTextEnd = lx.trTextEnd;
   }
 }
+
+/**
+ * The trivia between two compared tokens that the comparer compares, by
+ * index: what the walk once hashed as it went, kept so that two gaps whose
+ * trivia have the same kinds and bytes compare without hashing them.
+ */
+class CsxGap {
+  ix: i32[] = [];
+  n: i32 = 0;
+  constructor() {}
+  /** Adds S's trivia [a, b), but for what csxTrivia does not compare. */
+  add(S: CsxSide, a: i32, b: i32): void {
+    const kinds = S.trKind;
+    if (a < 0 || b > kinds.length) {
+      if (a < b) {
+        fault();
+      }
+      return;
+    }
+    const skip = S.skipDisabled;
+    for (let i = a; i < b && i < kinds.length; i++) {
+      const k = kinds[i];
+      if (k === K_WhitespaceTrivia || k === K_EndOfLineTrivia || (skip && k === K_DisabledTextTrivia)) {
+        continue;
+      }
+      const ix = this.ix;
+      const n = this.n;
+      if (n >= 0 && n < ix.length) {
+        ix[n] = i;
+      } else if (n === ix.length) {
+        ix.push(i);
+      } else {
+        fault();
+        return;
+      }
+      this.n = add32(n, 1);
+    }
+  }
+  /** Adds token t's leading trivia. */
+  lead(S: CsxSide, t: i32): void {
+    const l0 = S.l0;
+    const l1 = S.l1;
+    if (t >= 0 && t < l0.length && t < l1.length) {
+      this.add(S, l0[t], l1[t]);
+    } else {
+      fault();
+    }
+  }
+  /** Adds token t's trailing trivia. */
+  trail(S: CsxSide, t: i32): void {
+    const t0 = S.t0;
+    const t1 = S.t1;
+    if (t >= 0 && t < t0.length && t < t1.length) {
+      this.add(S, t0[t], t1[t]);
+    } else {
+      fault();
+    }
+  }
+  /** The hash the walk once folded over these trivia. */
+  hash(S: CsxSide): u64 {
+    let h = csxFnvOffset();
+    const ix = this.ix;
+    for (let k = 0; k < this.n && k < ix.length; k++) {
+      h = csxTrivia(S, h, ix[k]);
+    }
+    return h;
+  }
+}
+
+/** Whether gaps a (of I) and b (of O) hold the same trivia, as the comparer compares them. */
+const csxSameGap = (I: CsxSide, a: CsxGap, O: CsxSide, b: CsxGap): boolean => {
+  const n = a.n;
+  if (n === 0 && b.n === 0) {
+    return true;
+  }
+  if (n === b.n) {
+    // trivia by trivia: the same kinds and bytes compare the same, and so do
+    // comments with the same lines, or other trivia that hash the same; the
+    // hashes of the whole gaps decide the rest
+    const off = csxFnvOffset();
+    const ax = a.ix;
+    const bx = b.ix;
+    const ik = I.trKind;
+    const is = I.trStart;
+    const ie = I.trTextEnd;
+    const ok = O.trKind;
+    const os = O.trStart;
+    const oe = O.trTextEnd;
+    let k = 0;
+    while (k < n && k < ax.length && k < bx.length) {
+      const x = ax[k];
+      const y = bx[k];
+      if (x < 0 || x >= ik.length || x >= is.length || x >= ie.length) {
+        break;
+      }
+      if (y < 0 || y >= ok.length || y >= os.length || y >= oe.length) {
+        break;
+      }
+      const kx = ik[x];
+      if (kx !== ok[y]) {
+        break;
+      }
+      const xa = is[x];
+      const xb = ie[x];
+      const ya = os[y];
+      const yb = oe[y];
+      if (!csxSameBytes(I.src, xa, xb, O.src, ya, yb)) {
+        if (csxIsComment(kx)) {
+          if (!csxSameComment(I.src, xa, xb, O.src, ya, yb)) {
+            break;
+          }
+        } else if (kx === K_DisabledTextTrivia) {
+          // Squash reads \r\n as it reads \n
+          if (!csxSameButCr(I.src, xa, xb, O.src, ya, yb)) {
+            const ib = I.buf;
+            const ob = O.buf;
+            csxSquash(I.src, xa, xb, ib);
+            csxSquash(O.src, ya, yb, ob);
+            if (!csxSameBytes(ib.buf, 0, ib.n, ob.buf, 0, ob.n)) {
+              break;
+            }
+          }
+        } else if (csxTrivia(I, off, x) !== csxTrivia(O, off, y)) {
+          break;
+        }
+      }
+      k++;
+    }
+    if (k >= n) {
+      return true;
+    }
+  }
+  return a.hash(I) === b.hash(O);
+};
+
+/** Whether x[x0, x1) and y[y0, y1) are the same once each \r\n is read as \n. */
+const csxSameButCr = (x: u8[], x0: i32, x1: i32, y: u8[], y0: i32, y1: i32): boolean => {
+  if (x0 < 0 || y0 < 0 || x1 > x.length || y1 > y.length) {
+    return false;
+  }
+  let i = x0;
+  let j = y0;
+  while (i >= 0 && j >= 0 && i < x1 && j < y1 && i < x.length && j < y.length) {
+    let a = toI32(x[i]);
+    let b = toI32(y[j]);
+    if (a === 13 && i + 1 < x1 && i + 1 < x.length && toI32(x[i + 1]) === 10) {
+      i++;
+      a = 10;
+    }
+    if (b === 13 && j + 1 < y1 && j + 1 < y.length && toI32(y[j + 1]) === 10) {
+      j++;
+      b = 10;
+    }
+    if (a !== b) {
+      return false;
+    }
+    i = add32(i, 1);
+    j = add32(j, 1);
+  }
+  return i >= x1 && j >= y1;
+};
+
+/** Whether x[x0, x1) and y[y0, y1) are the same bytes. */
+const csxSameBytes = (x: u8[], x0: i32, x1: i32, y: u8[], y0: i32, y1: i32): boolean => {
+  if (x0 < 0 || y0 < 0 || x1 > x.length || y1 > y.length || sub32(x1, x0) !== sub32(y1, y0)) {
+    return false;
+  }
+  let i = x0;
+  let j = y0;
+  while (i < x1 && i < x.length && j < y.length && x[i] === y[j]) {
+    i++;
+    j++;
+  }
+  return i >= x1;
+};
 
 const csxIsStringStart = (k: i32): boolean =>
   k === K_InterpolatedStringStartToken ||
@@ -221,56 +417,81 @@ const csxComment = (h0: u64, src: u8[], a: i32, b: i32): u64 => {
   let h = h0;
   let ls = a;
   while (ls < b) {
-    let le = ls;
-    while (le < b && le >= 0 && le < src.length && toI32(src[le]) !== 10 && toI32(src[le]) !== 13) {
-      le++;
-    }
-    let s = ls;
-    while (s < le && s >= 0 && s < src.length && csIsTrimByteAt(src, s, le)) {
-      s = add32(s, csxCpLen(toI32(src[s])));
-    }
+    const le = csxLineEnd(src, ls, b);
+    const s = csxTrimStart(src, ls, le);
     const e = cswTrimTrimEnd(src, s, le);
     h = csxByte(h, 76);
     h = csxRange(h, src, s, e);
     h = csxByte(h, 255);
-    if (le >= b || le < 0 || le >= src.length) {
-      break;
-    }
-    // past the line break: \r\n, \r or \n
-    const le1 = le + 1;
-    if (toI32(src[le]) === 13 && le1 < b && le1 < src.length && toI32(src[le1]) === 10) {
-      ls = add32(le1, 1);
-    } else {
-      ls = le1;
-    }
+    ls = csxNextLine(src, le, b);
   }
   return h;
 };
 
+/** The end of a comment's line from ls, the comment ending at b: its first \r or \n, else b. */
+const csxLineEnd = (src: u8[], ls: i32, b: i32): i32 => {
+  let le = ls;
+  while (le < b && le >= 0 && le < src.length && toI32(src[le]) !== 10 && toI32(src[le]) !== 13) {
+    le++;
+  }
+  return le;
+};
+
+/** The start of a comment's line from s to le, its leading whitespace (Trim) taken off. */
+const csxTrimStart = (src: u8[], s0: i32, le: i32): i32 => {
+  let s = s0;
+  while (s < le && s >= 0 && s < src.length && csIsTrimByteAt(src, s, le)) {
+    s = add32(s, csxCpLen(toI32(src[s])));
+  }
+  return s;
+};
+
+/** The start of the line after the one ending at le, past its \r\n, \r or \n; b when there is none. */
+const csxNextLine = (src: u8[], le: i32, b: i32): i32 => {
+  if (le >= b || le < 0 || le >= src.length) {
+    return b;
+  }
+  const le1 = le + 1;
+  if (toI32(src[le]) === 13 && le1 < b && le1 < src.length && toI32(src[le1]) === 10) {
+    return add32(le1, 1);
+  }
+  return le1;
+};
+
+/** Whether comments x[a, b) and y[c, d) have the same lines, each trimmed: whether csxComment hashes them alike. */
+const csxSameComment = (x: u8[], a: i32, b: i32, y: u8[], c: i32, d: i32): boolean => {
+  let p = a;
+  let q = c;
+  while (p < b && q < d) {
+    const pe = csxLineEnd(x, p, b);
+    const qe = csxLineEnd(y, q, d);
+    const ps = csxTrimStart(x, p, pe);
+    const qs = csxTrimStart(y, q, qe);
+    if (!csxSameBytes(x, ps, cswTrimTrimEnd(x, ps, pe), y, qs, cswTrimTrimEnd(y, qs, qe))) {
+      return false;
+    }
+    p = csxNextLine(x, pe, b);
+    q = csxNextLine(y, qe, d);
+  }
+  return p >= b && q >= d;
+};
+
 /** Whether c ends a squashed space (DisabledTextComparer.Squash's list). */
-const csxSquashPunct = (c: i32): boolean =>
-  c === 40 || // (
-  c === 41 || // )
-  c === 123 || // {
-  c === 125 || // }
-  c === 91 || // [
-  c === 93 || // ]
-  c === 46 || // .
-  c === 44 || // ,
-  c === 42 || // *
-  c === 43 || // +
-  c === 45 || // -
-  c === 61 || // =
-  c === 47 || // /
-  c === 37 || // %
-  c === 124 || // |
-  c === 38 || // &
-  c === 33 || // !
-  c === 60 || // <
-  c === 62 || // >
-  c === 58 || // :
-  c === 59 || // ;
-  c === 63; // ?
+const csxSquashPunct = (c: i32): boolean => {
+  // ( ) { } [ ] . , * + - = / % | & ! < > : ; ?, as bits: c < 64 in the
+  // first mask, 64 <= c < 128 in the second
+  if (c < 0 || c >= 128) {
+    return false;
+  }
+  if (c < 64) {
+    const lo: u64 = 4227923810;
+    return (((lo << toU64(32)) >> toU64(c)) & toU64(1)) !== toU64(0);
+  }
+  const hh: u64 = 939524096;
+  const hl: u64 = 671088640;
+  const hi = (hh << toU64(32)) | hl;
+  return ((hi >> toU64(c - 64)) & toU64(1)) !== toU64(0);
+};
 
 /**
  * DisabledTextComparer.Squash of src[a, b) into buf. And nishfmt's own
@@ -282,26 +503,37 @@ const csxSquashPunct = (c: i32): boolean =>
  */
 const csxSquash = (src: u8[], a: i32, b: i32, buf: CsBuf): void => {
   buf.n = 0;
+  const lim = b < src.length ? b : toI32(src.length);
+  if (a < 0 || a >= lim) {
+    return;
+  }
+  // each byte adds at most one: room for them all, written in place
+  buf.reserve(lim - a);
+  const bb = buf.buf;
+  let n = 0;
   // the comma followed by line comments only, and whether one is open
   let pc = -1;
   let inLine = false;
-  for (let i = a; i >= 0 && i < b && i < src.length; i++) {
+  for (let i = a; i < lim && i < src.length; i++) {
     const c = toI32(src[i]);
-    const n = buf.n;
-    const bb = buf.buf;
     const last = n > 0 && n <= bb.length ? toI32(bb[n - 1]) : -1;
     if (c === 13 || c === 10) {
       inLine = false;
-    } else if (!inLine && c === 47 && i + 1 < b && i + 1 < src.length && toI32(src[i + 1]) === 47) {
+    } else if (!inLine && c === 47 && i + 1 < lim && i + 1 < src.length && toI32(src[i + 1]) === 47) {
       inLine = true;
     } else if (!inLine && c !== 32 && c !== 9 && c !== 44 && c !== 125 && c !== 93) {
       pc = -1;
     }
     if (c === 32 || c === 9 || c === 13 || c === 10) {
       if (n > 0 && last !== 32 && !csxSquashPunct(last)) {
-        buf.byte(32);
+        if (n < 0 || n >= bb.length) {
+          fault();
+          return;
+        }
+        bb[n] = toU8(32);
+        n++;
       }
-    } else if (csxSquashPunct(c) && n > 0 && last === 32) {
+    } else if (n > 0 && last === 32 && csxSquashPunct(c)) {
       if (n <= bb.length) {
         bb[n - 1] = toU8(c);
       } else {
@@ -309,31 +541,42 @@ const csxSquash = (src: u8[], a: i32, b: i32, buf: CsBuf): void => {
         return;
       }
     } else {
-      buf.byte(c);
+      if (n < 0 || n >= bb.length) {
+        fault();
+        return;
+      }
+      bb[n] = toU8(c);
+      n++;
     }
     if (inLine) {
       continue;
     }
     if (c === 44) {
-      pc = sub32(buf.n, 1);
+      pc = sub32(n, 1);
     }
     // a trailing comma dropped, so that one added in an #if branch matches
     if (c === 125 || c === 93) {
-      const m = buf.n;
-      const mb = buf.buf;
-      if (m > 1 && m <= mb.length && toI32(mb[m - 2]) === 44) {
-        mb[m - 2] = toU8(c);
-        buf.n = m - 1;
-      } else if (pc >= 0 && pc < m && m <= mb.length) {
-        for (let j = add32(pc, 1); j > 0 && j < m && j < mb.length; j++) {
-          mb[j - 1] = mb[j];
+      const m = n;
+      if (m > 1 && m <= bb.length && toI32(bb[m - 2]) === 44) {
+        bb[m - 2] = toU8(c);
+        n = m - 1;
+      } else if (pc >= 0 && pc < m && m <= bb.length) {
+        for (let j = pc + 1; j > 0 && j < m && j < bb.length; j++) {
+          bb[j - 1] = bb[j];
         }
-        buf.n = sub32(m, 1);
+        n = sub32(m, 1);
       }
       pc = -1;
     }
   }
+  buf.n = n;
 };
+
+const csxIsComment = (k: i32): boolean =>
+  k === K_SingleLineCommentTrivia ||
+  k === K_MultiLineCommentTrivia ||
+  k === K_SingleLineDocumentationCommentTrivia ||
+  k === K_MultiLineDocumentationCommentTrivia;
 
 /** h with trivia i fed in, as the comparer sees it; h itself when it does not compare it. */
 const csxTrivia = (S: CsxSide, h0: u64, i: i32): u64 => {
@@ -353,30 +596,12 @@ const csxTrivia = (S: CsxSide, h0: u64, i: i32): u64 => {
     csxSquash(src, a, b, buf);
     return csxByte(csxRange(csxByte(h0, 68), buf.buf, 0, buf.n), 255);
   }
-  if (
-    k === K_SingleLineCommentTrivia ||
-    k === K_MultiLineCommentTrivia ||
-    k === K_SingleLineDocumentationCommentTrivia ||
-    k === K_MultiLineDocumentationCommentTrivia
-  ) {
+  if (csxIsComment(k)) {
     return csxComment(h0, src, a, b);
   }
   // a directive (or any other trivia): ToString().TrimEnd()
   return csxByte(csxRange(csxByte(h0, 80), src, a, cswTrimTrimEnd(src, a, b)), 255);
 };
-
-/** h with trivia [a, b) fed in. */
-const csxTriviaRange = (S: CsxSide, h0: u64, a: i32, b: i32): u64 => {
-  let h = h0;
-  for (let i = a; i < b; i++) {
-    h = csxTrivia(S, h, i);
-  }
-  return h;
-};
-
-const csxLead = (S: CsxSide, h: u64, t: i32): u64 => csxTriviaRange(S, h, S.lx.l0At(t), S.lx.l1At(t));
-
-const csxTrail = (S: CsxSide, h: u64, t: i32): u64 => csxTriviaRange(S, h, S.lx.t0At(t), S.lx.t1At(t));
 
 /** Adds each compared trivia of [a, b) to bag, one hash an item. */
 const csxTriviaBag = (S: CsxSide, bag: CsxBag, a: i32, b: i32): void => {
@@ -517,12 +742,68 @@ const csxSameTok = (I: CsxSide, i: i32, O: CsxSide, j: i32): boolean => {
   if (ei >= 0 || eo >= 0) {
     return ei >= 0 && eo >= 0 && csxRawText(I, i, ei) === csxRawText(O, j, eo);
   }
-  const off = csxFnvOffset();
-  return csxTokText(I, off, i) === csxTokText(O, off, j);
+  return csxSameNoCr(I.src, I.lx.startAt(i), I.lx.endAt(i), O.src, O.lx.startAt(j), O.lx.endAt(j));
+};
+
+/** Whether x[x0, x1) and y[y0, y1) are the same text once each loses its \r (ValueText.Replace("\r", "")). */
+const csxSameNoCr = (x: u8[], x0: i32, x1: i32, y: u8[], y0: i32, y1: i32): boolean => {
+  if (x0 < 0 || y0 < 0 || x1 > x.length || y1 > y.length) {
+    fault();
+    return false;
+  }
+  // the same bytes, as nearly every token is
+  if (csxSameBytes(x, x0, x1, y, y0, y1)) {
+    return true;
+  }
+  let i = x0;
+  let j = y0;
+  while (true) {
+    while (i < x1 && i < x.length && toI32(x[i]) === 13) {
+      i++;
+    }
+    while (j < y1 && j < y.length && toI32(y[j]) === 13) {
+      j++;
+    }
+    if (i >= x1 || j >= y1 || i >= x.length || j >= y.length) {
+      return i >= x1 && j >= y1;
+    }
+    if (x[i] !== y[j]) {
+      return false;
+    }
+    i++;
+    j++;
+  }
 };
 
 /** xs[i], or -1 past its end. */
 const csxAt = (xs: i32[], i: i32): i32 => (i >= 0 && i < xs.length ? xs[i] : -1);
+
+/** csxSameTok, the columns read in place for a token no raw string's rules apply to. */
+const csxSameTokFast = (I: CsxSide, i: i32, O: CsxSide, j: i32): boolean => {
+  const ik = I.kind;
+  const ok = O.kind;
+  if (i < 0 || j < 0 || i >= ik.length || j >= ok.length || I.rawEnd.length > 0 || O.rawEnd.length > 0) {
+    return csxSameTok(I, i, O, j);
+  }
+  const ki = ik[i];
+  const ko = ok[j];
+  if (
+    ki === K_InterpolatedRawStringEndToken ||
+    ko === K_InterpolatedRawStringEndToken ||
+    ki === K_MultiLineRawStringLiteralToken ||
+    ko === K_MultiLineRawStringLiteralToken
+  ) {
+    return csxSameTok(I, i, O, j);
+  }
+  const is = I.start;
+  const ie = I.end;
+  const os = O.start;
+  const oe = O.end;
+  if (i >= is.length || i >= ie.length || j >= os.length || j >= oe.length) {
+    return csxSameTok(I, i, O, j);
+  }
+  return csxSameNoCr(I.src, is[i], ie[i], O.src, os[j], oe[j]);
+};
 
 /** Whether token t touches the token after it. */
 const csxTouches = (S: CsxSide, t: i32): boolean => {
@@ -604,6 +885,13 @@ const csxLexed = (lx: CsLexer, nt: i32, t: i32, last: boolean): i32 => {
 
 const csxMarks = (lx: CsLexer, nt: i32, tree: CsTree, root: i32): CsxMarks => {
   const M = new CsxMarks(nt);
+  // the tree's columns, read in place: node n's slots are pool[slot[n], ...),
+  // list l's entries pool[lsOff[l], lsOff[l] + lsLen[l])
+  const kinds = tree.kind;
+  const slots = tree.slot;
+  const pool = tree.pool;
+  const lsOff = tree.lsOff;
+  const lsLen = tree.lsLen;
   // the tree from its root, so that no node a parse attempt left behind counts
   const todo: i32[] = [root];
   let sp = 1;
@@ -618,57 +906,81 @@ const csxMarks = (lx: CsLexer, nt: i32, tree: CsTree, root: i32): CsxMarks => {
     if (n < 0) {
       continue;
     }
-    const kind = tree.nodeKind(n);
+    if (n >= kinds.length || n >= slots.length) {
+      fault();
+      break;
+    }
+    const kind = kinds[n];
     const y = csKindType(kind);
     const shape = csTypeShape(y);
     const ns = toI32(shape.length);
     const us = csxUsingsSlot(kind);
+    let p = slots[n];
     for (let i = 0; i < ns; i++) {
-      const v = tree.s(n, i);
+      if (p < 0 || p >= pool.length) {
+        fault();
+        return M;
+      }
+      const v = pool[p];
+      p++;
       if (v < 0) {
         continue;
       }
       const c = shape.charCodeAt(i) | 32;
       if (c === 110) {
         sp = csxPush(todo, sp, v);
-      } else if (c === 108) {
-        const cnt = tree.count(v);
-        for (let j = 0; j < cnt; j++) {
-          sp = csxPush(todo, sp, tree.at(v, j));
+        continue;
+      }
+      if (c !== 108 && c !== 115 && (c !== 107 || y === Y_ImplicitArrayCreationExpression)) {
+        continue;
+      }
+      // a list
+      if (v >= lsOff.length || v >= lsLen.length) {
+        fault();
+        return M;
+      }
+      const lo = lsOff[v];
+      const len = lsLen[v];
+      if (lo < 0 || len < 0 || len > pool.length || lo > pool.length - len) {
+        fault();
+        return M;
+      }
+      if (c === 108) {
+        for (let q = lo; q < pool.length && q - lo < len; q++) {
+          sp = csxPush(todo, sp, pool[q]);
         }
-        if (i === us && cnt >= 1) {
-          M.mark(tree.firstTok(tree.at(v, 0)), CSX_USINGS, cnt);
+        if (i === us && len >= 1 && lo < pool.length) {
+          M.mark(tree.firstTok(pool[lo]), CSX_USINGS, len);
         }
       } else if (c === 115) {
-        // a separated list
-        const sc = tree.scount(v);
-        for (let j = 0; j < sc; j++) {
-          sp = csxPush(todo, sp, tree.sel(v, j));
+        // a separated list: its elements at even entries, its separators at odd
+        for (let q = lo; q < pool.length && q - lo < len; q++) {
+          if (((q - lo) & 1) === 0) {
+            sp = csxPush(todo, sp, pool[q]);
+          }
         }
-        if (sc <= 0) {
+        // its last entry: a separator after the last element when len is even
+        const le = sub32(add32(lo, len), 1);
+        if (len <= 0 || le < 0 || le >= pool.length) {
           continue;
         }
-        if (tree.sepCount(v) === sc) {
-          M.mark(tree.sep(v, sub32(sc, 1)), CSX_TRAIL, 0);
+        if ((len & 1) === 0) {
+          M.mark(pool[le], CSX_TRAIL, 0);
         } else {
-          const lt = csxLexed(lx, nt, tree.lastTok(tree.sel(v, sub32(sc, 1))), true);
+          const lt = csxLexed(lx, nt, tree.lastTok(pool[le]), true);
           if (lt >= 0 && lt < sub32(nt, 1)) {
             M.mark(lt + 1, CSX_INSERT, 0);
           }
         }
-      } else if (c === 107 && y !== Y_ImplicitArrayCreationExpression) {
+      } else if (len >= 2 && lo < pool.length) {
         // a modifier list: its tokens in a row
-        const cnt = tree.count(v);
-        if (cnt < 2) {
-          continue;
-        }
-        const first = tree.at(v, 0);
+        const first = pool[lo];
         let inRow = first >= 0;
-        for (let j = 1; j < cnt && inRow; j++) {
-          inRow = tree.at(v, j) === add32(first, j);
+        for (let q = lo + 1; inRow && q < pool.length && q - lo < len; q++) {
+          inRow = pool[q] === add32(first, q - lo);
         }
         if (inRow) {
-          M.mark(first, CSX_MODS, cnt);
+          M.mark(first, CSX_MODS, len);
         }
       }
     }
@@ -817,7 +1129,9 @@ export const csCodeDiffers = (
   for (let i = 0; i < toI32(syms.length); i++) {
     copy.push(syms[i]);
   }
-  const olx = new CsLexer(out, 0, n, copy);
+  // the output has about the input's tokens: columns of that size, rather than one in five bytes
+  const cap = nreal >= 0 && nreal <= 1000000000 ? nreal + nreal / 16 + 64 : 0;
+  const olx = new CsLexer(out, 0, n, copy, cap);
   olx.lexFile();
   if (olx.err) {
     return 0;
@@ -827,10 +1141,9 @@ export const csCodeDiffers = (
   const M = csxMarks(lx, nreal, tree, root);
   const flags = M.flags;
   const reg = M.reg;
-  const off = csxFnvOffset();
   // the trivia since the last compared token, on each side
-  let gi = off;
-  let go = off;
+  const gi = new CsxGap();
+  const go = new CsxGap();
   let i = 0;
   let j = 0;
   // whether tokens i and j's leading trivia went into a using list's region
@@ -840,17 +1153,24 @@ export const csCodeDiffers = (
   while (i < ni && j < no) {
     const f = i >= 0 && i < flags.length ? flags[i] : 0;
     const r = i >= 0 && i < reg.length ? reg[i] : 0;
-    const outComma = csxTokIs(O, j, 44);
+    // read only under a mark
+    const outComma = f !== 0 && csxTokIs(O, j, 44);
     if ((f & CSX_TRAIL) !== 0 && !outComma && !csxSameTok(I, i, O, j)) {
       // a list's last separator dropped
-      gi = csxTrail(I, leadDone ? gi : csxLead(I, gi, i), i);
+      if (!leadDone) {
+        gi.lead(I, i);
+      }
+      gi.trail(I, i);
       i++;
       leadDone = false;
       continue;
     }
     if (outComma && (f & CSX_INSERT) !== 0 && j + 1 < no && csxSameTok(I, i, O, j + 1) && !csxTokIs(I, i, 44)) {
       // a comma added after a list's last element
-      go = csxTrail(O, leadDone ? go : csxLead(O, go, j), j);
+      if (!leadDone) {
+        go.lead(O, j);
+      }
+      go.trail(O, j);
       j++;
       leadDone = false;
       continue;
@@ -858,11 +1178,11 @@ export const csCodeDiffers = (
     const usings = (f & CSX_USINGS) !== 0 && r > 0;
     if (!usings && !leadDone) {
       // a using list's region takes in the first directive's leading trivia
-      gi = csxLead(I, gi, i);
-      go = csxLead(O, go, j);
+      gi.lead(I, i);
+      go.lead(O, j);
     }
     leadDone = false;
-    if (gi !== go) {
+    if (!csxSameGap(I, gi, O, go)) {
       return I.lx.startAt(i);
     }
     if (usings || ((f & CSX_MODS) !== 0 && r > 0)) {
@@ -873,19 +1193,21 @@ export const csCodeDiffers = (
       }
       i = a.end;
       j = b.end;
-      gi = off;
-      go = off;
+      gi.n = 0;
+      go.n = 0;
       leadDone = usings;
       continue;
     }
-    if (!((f & CSX_TRAIL) !== 0 && outComma) && !csxSameTok(I, i, O, j)) {
+    if (!((f & CSX_TRAIL) !== 0 && outComma) && !csxSameTokFast(I, i, O, j)) {
       return I.lx.startAt(i);
     }
     if ((f & CSX_GLUED) !== 0 && !csxTouches(O, j)) {
       return I.lx.startAt(i);
     }
-    gi = csxTrail(I, off, i);
-    go = csxTrail(O, off, j);
+    gi.n = 0;
+    gi.trail(I, i);
+    go.n = 0;
+    go.trail(O, j);
     i++;
     j++;
   }

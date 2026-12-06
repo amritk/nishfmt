@@ -52,7 +52,7 @@ export const main = (): i32 => {
     if (n >= 3 && toI32(src[0]) === 0xef && toI32(src[1]) === 0xbb && toI32(src[2]) === 0xbf) {
       s = 3;
     }
-    const lx = new CsLexer(src, s, n, []);
+    const lx = new CsLexer(src, s, n, [], 0);
     lx.lexFile();
     if (lx.err) {
       bad++;
