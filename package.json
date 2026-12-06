@@ -61,6 +61,7 @@
       "src/dart/parser.ts",
       "src/dart/pieces.ts",
       "src/dart/run.ts",
+      "src/dart/samecode.ts",
       "src/dart/scanner.ts",
       "src/dart/short.ts",
       "src/dart/shortvisit.ts",

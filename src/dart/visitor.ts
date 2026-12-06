@@ -3549,9 +3549,18 @@ export class DtVisitor {
         return;
       case N_NULL_ASSERT_PATTERN:
       case N_NULL_CHECK_PATTERN:
-      case N_POSTFIX_EXPRESSION:
-        this.writePostfix(this.f(n, 0), this.f(n, 1));
+      case N_POSTFIX_EXPRESSION: {
+        const op = this.f(n, 1);
+        // `y? ?` and `y as int? ?`, which dart format rejects: written
+        // `??`, the two would read as one token.
+        if (this.t.kindAt(op) === T_QUESTION && this.t.kindAt(sub32(op, 1)) === T_QUESTION) {
+          this.visit(this.f(n, 0));
+          this.token(op, true);
+          return;
+        }
+        this.writePostfix(this.f(n, 0), op);
         return;
+      }
       case N_NULL_AWARE_ELEMENT:
       case N_SPREAD_ELEMENT:
       case N_REST_PATTERN_ELEMENT:

@@ -6,7 +6,6 @@ two(y) {
   return y + 1; // c
 }
 
-var s = '''a
-b'''; /* a
+var s = 'a'; /* a
    b */
 three() {}

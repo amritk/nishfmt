@@ -17,6 +17,14 @@ import { DtBuilder, DtCache, dtEmit, dtSolve } from "./solver";
 import { DtVisitor } from "./visitor";
 import { DTS_STATE } from "./short";
 import { DtsVisitor } from "./shortvisit";
+import {
+  DtCodePrint,
+  dtCodePrint,
+  dtEqualIgnoringWhitespace,
+  dtRestoreStrings,
+  dtSameCode,
+  dtStringBreaksChange,
+} from "./samecode";
 
 /** One file's Dart state; a fresh one formats each file, in a region of its own. */
 export class DartEngine {
@@ -146,7 +154,7 @@ export const formatDart = (e: DartEngine, path: string, src: u8[], n: i32, out: 
       return false;
     }
     out.str(text);
-    return true;
+    return dtKeptCode(e, path, src, n, toks, out);
   }
   // The tall style's language-versioned switches (FormattingStyle).
   dtSetStyle(ver === 3007, ver >= 3013);
@@ -174,6 +182,63 @@ export const formatDart = (e: DartEngine, path: string, src: u8[], n: i32, out: 
   b.finish();
   const t5 = monotonicNanos();
   dtProfAdd(DT_PROF, t0, t1, t2, t3, t4, t5);
+  return dtKeptCode(e, path, src, n, toks, out);
+};
+
+/**
+ * Whether the output in `out` keeps the code of `src[0, n)`, scanned as
+ * `toks` (samecode.ts), once its strings are written back as they were
+ * (dart format writes the file's line ending at each line break in a
+ * string). A run that fails dart_style's own check of its output, or
+ * passes it but changes the code, is a nishfmt bug, and faults.
+ */
+const dtKeptCode = (e: DartEngine, path: string, src: u8[], n: i32, toks: DtTokens, out: Out): boolean => {
+  if (dtSameBytes(src, n, out.buf, out.n)) {
+    return true;
+  }
+  // dart format writes the file's line ending at each line break in a
+  // string, which changes the string; nishfmt writes the string as it is.
+  if (dtStringBreaksChange(toks, dtLineEnding(src, n) === "\r\n") && !dtRestoreStrings(toks, out)) {
+    if (e.debug) {
+      console.error(`${path}: the output's strings do not pair with the input's`);
+    }
+    fault();
+    return false;
+  }
+  if (!dtEqualIgnoringWhitespace(src, n, out.buf, out.n)) {
+    if (e.debug) {
+      console.error(`${path}: dart_style's check of its output would throw`);
+    }
+    fault();
+    return false;
+  }
+  const after = dtScan(out.buf, out.n, "");
+  const before = new DtCodePrint();
+  const printed = new DtCodePrint();
+  dtCodePrint(toks, before);
+  if (!after.failed) {
+    dtCodePrint(after, printed);
+  }
+  if (after.failed || !dtSameCode(before, printed)) {
+    if (e.debug) {
+      console.error(`${path}: the output's code differs from the input's`);
+    }
+    fault();
+    return false;
+  }
+  return true;
+};
+
+/** Whether `a[0, an)` and `b[0, bn)` hold the same bytes. */
+const dtSameBytes = (a: u8[], an: i32, b: u8[], bn: i32): boolean => {
+  if (an !== bn || an < 0 || an > a.length || bn > b.length) {
+    return false;
+  }
+  for (let i = 0; i < an && i < a.length && i < b.length; i++) {
+    if (a[i] !== b[i]) {
+      return false;
+    }
+  }
   return true;
 };
 

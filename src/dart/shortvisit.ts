@@ -1605,10 +1605,18 @@ export class DtsVisitor {
         return;
       case N_NULL_ASSERT_PATTERN:
       case N_NULL_CHECK_PATTERN:
-      case N_POSTFIX_EXPRESSION:
+      case N_POSTFIX_EXPRESSION: {
+        const op = this.f(n, 1);
         this.v(this.f(n, 0));
-        this.tok(this.f(n, 1));
+        // `y? ?` and `y as int? ?`, which dart format rejects: written
+        // `??`, the two would read as one token.
+        if (this.t.kindAt(op) === T_QUESTION && this.t.kindAt(sub32(op, 1)) === T_QUESTION) {
+          this.token(op, SA_SPACE, SA_NONE);
+          return;
+        }
+        this.tok(op);
         return;
+      }
       case N_OBJECT_PATTERN:
         this.v(this.f(n, 0));
         this.visitCollectionLiteral(this.f(n, 1), this.items(this.f(n, 2)), this.f(n, 3), -1, -1, false, false);

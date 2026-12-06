@@ -99,7 +99,7 @@ and their corpus refs are byte-identical.
   other code and its check of the output throws: modifiers out of order or
   where the member takes none (`abstract static` on a field, `sealed
   abstract`, `static` on a constructor or operator, `covariant` on a getter,
-  setter or method, `late` on a pattern declaration or before `factory`), a
+  setter or method, `late` on a pattern declaration), a
   constructor with a return type or type parameters, one in a mixin or
   extension, `await for` over for parts, a setter's parameters, an empty
   record type field list, `var` or `final` on a function-typed parameter
@@ -115,6 +115,37 @@ and their corpus refs are byte-identical.
   format` formats the file: `async* =>` (generatorReturnsValue), an external
   method or factory with a body, a const or final field without an
   initializer, a non-sync factory.
+- dart_style checks its own output (string_compare.dart's
+  equalIgnoringWhitespace: only whitespace, commas, brackets, braces and
+  semicolons may change) and throws UnexpectedOutputException otherwise;
+  `src/dart/samecode.ts` ports it, and adds a stricter net: the input and
+  the output, scanned, hold the same tokens and the same comment text. The
+  allowances, all in `dtCodePrint`: a trailing comma before `)`, `]`, `}`
+  or an enum's `;` (a one-element record keeps its comma), the `;` after
+  enum values with no members, whitespace in and between comments, and how
+  `>`s part. A run that fails either is a nishfmt bug: the file is reported
+  as a formatter fault and left untouched. No corpus file faults.
+- Where dart format changes code, nishfmt keeps it and formats the rest as
+  dart format would:
+  - `late` before `factory` (extraneousModifier, not syntactic): the
+    analyzer's tree has no place for it, so dart_style drops it and its own
+    check throws (`dart format` exits 65 and writes nothing). nishfmt writes
+    `late factory A() ...`, the `late` where an `external` goes
+    (`late_factory.dart`). dart format on that output drops it again and
+    throws again: a recovery limit of the analyzer that dart_style's check
+    is there to catch, not a layout it means.
+  - A line break inside a string literal: dart_style writes the file's
+    line ending at each `\r\n`, `\r` and `\n` in a string (TextPiece.append,
+    `_writeStringLiteral`), which changes the string where they differ, and
+    its check cannot see it (it ignores whitespace). nishfmt formats the
+    file and writes each string as it was (`dtRestoreStrings`;
+    `string_bare_cr.dart`, `string_crlf_in_lf_file.dart`). dart format on
+    that output rewrites the strings again and passes its check: a
+    dart_style bug, since a multi-line string's line breaks are its value.
+  - `case y? ?:` and `case y as int? ?:`, which the analyzer rejects (a
+    unary pattern inside a unary pattern): nishfmt wrote `??`, one token;
+    it now writes the space, tall and short (`null_check_*.dart`). dart
+    format exits 65 on the output, as on the input.
 - A fault after the parser has failed (it parses on a little, over a tree
   with holes) is the failure's: the file is reported as not parsing, and
   `run.ts` clears the flag, so a failed first parse cannot leave it set for
@@ -135,6 +166,16 @@ and their corpus refs are byte-identical.
   splits harden their rule.
 - Guard cases in `tests/cases/dart/`, which pass on the commit before the
   change they hold the line for:
+  - `samecode_trailing_commas.dart`: trailing commas the tall style adds and
+    removes, an enum's `;`, and one-element records' commas; it faults with
+    the enum `;` allowance in `dtCodePrint` dropped, or with a named or
+    function-parameter record comma kept in the print.
+  - `samecode_comment_whitespace.dart`: comments dart_style re-indents and
+    trims; it faults with comment whitespace hashed.
+  - `samecode_angle_brackets_split.dart`: `>>` closing two type argument
+    lists, scanned and written apart; it faults when each `>` counts.
+  - `cr_line_endings.dart`: `//` comments a bare `\r` ends, written as one
+    line; it faults when comment boundaries count.
   - `skip_fn_param_var.dart`: `final void Function(int a)` at 3.12, a
     function-typed parameter named `Function` with `final`, which the
     analyzer rejects (functionTypedParameterVar) and the short style writes
