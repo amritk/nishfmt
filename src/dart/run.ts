@@ -180,18 +180,21 @@ export const formatDart = (e: DartEngine, path: string, src: u8[], n: i32, out: 
 
 /**
  * Whether the output in `out` keeps the code of `src[0, n)`, scanned as
- * `toks` (samecode.ts), once its strings are written back as they were
- * (dart format writes the file's line ending at each line break in a
- * string). A run that changes the code (dtSameCode, which holds
- * dart_style's own check of its output too) is a nishfmt bug, and faults.
+ * `toks` (samecode.ts), once the escaped line breaks in its strings are
+ * written back as they were (dart format writes the file's line ending at
+ * each line break in a string). A run that changes the code (dtSameCode,
+ * which holds dart_style's own check of its output too) is a nishfmt bug,
+ * and faults.
  */
 const dtKeptCode = (e: DartEngine, path: string, src: u8[], n: i32, toks: DtTokens, out: Out): boolean => {
   if (dtSameBytes(src, n, out.buf, out.n)) {
     return true;
   }
   // dart format writes the file's line ending at each line break in a
-  // string, which changes the string; nishfmt writes the string as it is.
-  if (dtStringBreaksChange(toks, dtLineEnding(src, n) === "\r\n") && !dtRestoreStrings(toks, out)) {
+  // string, which keeps the string's value but at an escaped line break;
+  // nishfmt writes an escaped one as it is.
+  const eol = dtLineEnding(src, n);
+  if (dtStringBreaksChange(toks, eol === "\r\n") && !dtRestoreStrings(toks, out, eol)) {
     if (e.debug) {
       console.error(`${path}: the output's strings do not pair with the input's`);
     }

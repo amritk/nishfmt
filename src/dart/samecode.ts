@@ -40,6 +40,12 @@
 // - how `>`s part: the scanner splits a `>>` that closes two angle brackets
 //   only where it can tell, the parser splits the rest, and `> >` is two
 //   tokens, so a run of them with no comment between counts as one.
+// - how a line break in a string is written: dart_style writes the file's
+//   line ending at each `\r\n`, `\r` and `\n` in a string, and the Dart spec
+//   gives each the value U+000A. A line break after an escaping `\` is the
+//   character itself, so it is compared as written (dtSameStringValue);
+//   formatDart writes it back where dart_style rewrites it
+//   (dtRestoreStrings).
 //
 // The comparison walks both token lists once, side by side, and compares
 // bytes where they are: nothing is copied or hashed.
@@ -73,6 +79,7 @@ import {
   T_GT,
   T_IDENT,
   T_INTERP_EXPR,
+  T_INTERP_IDENT,
   T_LBRACE,
   T_LBRACKET,
   T_LPAREN,
@@ -140,14 +147,209 @@ const dtWsLen = (src: u8[], i: i32, e: i32): i32 => {
   return 0;
 };
 
+/** The length of the line break at `src[j]` (before `e`): 2 for `\r\n`, 1 for `\r` or `\n`, else 0. */
+const dtBreakLen = (src: u8[], j: i32, e: i32): i32 => {
+  if (j < 0 || j >= e || j >= src.length) {
+    return 0;
+  }
+  const c = toI32(src[j]);
+  if (c === 10) {
+    return 1;
+  }
+  if (c !== 13) {
+    return 0;
+  }
+  const j1 = add32(j, 1);
+  return j1 >= 0 && j1 < e && j1 < src.length && toI32(src[j1]) === 10 ? 2 : 1;
+};
+
 /**
- * Whether dart format may change a string literal's value by rewriting a
- * line break in it: TextPiece.append (the tall style) and
- * SourceVisitor._writeStringLiteral (the short style) split a string's
- * lexeme at each `\r\n`, `\r` and `\n` and write the file's line ending
- * (`crlf`) at each split. (Inside `// dart format off` the text is copied
- * as written.) formatDart then puts the strings back as written,
- * dtRestoreStrings.
+ * Whether string token `x` of `t` opens its literal, rather than going on
+ * after an interpolation: the scanner starts that piece right after the
+ * name of `$name`, or after the `}` that closes `${`.
+ */
+const dtPieceOpens = (t: DtTokens, x: i32): boolean => {
+  const kind = t.kind;
+  const start = t.start;
+  const end = t.end;
+  if (x <= 0 || x >= t.count || x >= kind.length || x >= start.length || x >= end.length) {
+    return true;
+  }
+  const p = sub32(x, 1);
+  if (p < 0 || p >= end.length || p >= kind.length || end[p] !== start[x]) {
+    return true;
+  }
+  const k = kind[p];
+  if (k === T_IDENT) {
+    const q = sub32(p, 1);
+    return !(q >= 0 && q < kind.length && kind[q] === T_INTERP_IDENT);
+  }
+  if (k !== T_RBRACE) {
+    return true;
+  }
+  // Whether that `}` closes a `${` or a `{`.
+  let depth = 0;
+  for (let i = p; i >= 0 && i < kind.length; i = sub32(i, 1)) {
+    const ki = kind[i];
+    if (ki === T_RBRACE) {
+      depth = add32(depth, 1);
+    } else if (ki === T_LBRACE || ki === T_INTERP_EXPR) {
+      depth = sub32(depth, 1);
+      if (depth === 0) {
+        return ki !== T_INTERP_EXPR;
+      }
+    }
+  }
+  return true;
+};
+
+/**
+ * Where escapes start to count in string token `x` of `t`, `src[a, e)`:
+ * -1 in a raw string, which has none; past the first line of a multi-line
+ * string when the language ignores that line, line break and all (blanks,
+ * each maybe after a `\`, then maybe a `\`, then the line break: the Dart
+ * spec, "Strings"); else `a`.
+ */
+const dtEscapesFrom = (t: DtTokens, x: i32, a: i32, e: i32): i32 => {
+  const src = t.src;
+  if (!dtPieceOpens(t, x) || a < 0 || a >= e || a >= src.length) {
+    return a;
+  }
+  if (toI32(src[a]) === 114) {
+    return -1; // r'...'
+  }
+  const q = toI32(src[a]);
+  const a1 = add32(a, 1);
+  const a2 = add32(a, 2);
+  const a3 = add32(a, 3);
+  if (a3 > e || a1 < 0 || a2 < 0 || a1 >= src.length || a2 >= src.length || a3 > src.length) {
+    return a;
+  }
+  if (toI32(src[a1]) !== q || toI32(src[a2]) !== q) {
+    return a;
+  }
+  let j = a3;
+  while (j >= 0 && j < e && j < src.length) {
+    let c = toI32(src[j]);
+    if (c === 92) {
+      j = add32(j, 1);
+      if (j < 0 || j >= e || j >= src.length) {
+        return a;
+      }
+      c = toI32(src[j]);
+    }
+    if (c === 32 || c === 9) {
+      j = add32(j, 1);
+      continue;
+    }
+    const k = dtBreakLen(src, j, e);
+    return k > 0 ? add32(j, k) : a;
+  }
+  return a;
+};
+
+/**
+ * Whether string token `x` of `t`, `src[a, e)`, holds a line break right
+ * after an escaping `\`. The Dart spec makes that the character itself
+ * (`\` then `\r` is U+000D), where any other line break is U+000A however
+ * it is written; so writing it another way changes the string's value.
+ */
+const dtHoldsEscapedBreak = (t: DtTokens, x: i32, a: i32, e: i32): boolean => {
+  const src = t.src;
+  const from = dtEscapesFrom(t, x, a, e);
+  if (from < 0) {
+    return false;
+  }
+  let j = from;
+  while (j >= 0 && j < e && j < src.length) {
+    if (toI32(src[j]) === 92) {
+      const j1 = add32(j, 1);
+      if (dtBreakLen(src, j1, e) > 0) {
+        return true;
+      }
+      j = add32(j1, 1);
+    } else {
+      j = add32(j, 1);
+    }
+  }
+  return false;
+};
+
+/** Whether `a[i, i + k)` and `b[j, j + k)` hold the same bytes. */
+const dtSameRange = (a: u8[], i: i32, b: u8[], j: i32, k: i32): boolean => {
+  for (let d = 0; d < k; d++) {
+    const p = add32(i, d);
+    const q = add32(j, d);
+    if (p < 0 || p >= a.length || q < 0 || q >= b.length || a[p] !== b[q]) {
+      return false;
+    }
+  }
+  return true;
+};
+
+/**
+ * Whether string tokens `x` of `a` and `y` of `b` hold the same value, the
+ * line breaks in them written alike or not: dart format writes the file's
+ * line ending at each `\r\n`, `\r` and `\n` in a string (TextPiece.append
+ * in the tall style, SourceVisitor._writeStringLiteral in the short; the
+ * TextPiece comment: "so that line endings are normalized"), and the Dart
+ * spec gives each one value ("A line break introduces a single newline
+ * character (U+000A) into the string value"). A line break after an
+ * escaping `\` is the character itself (dtHoldsEscapedBreak), compared
+ * byte for byte.
+ */
+const dtSameStringValue = (a: DtTokens, x: i32, b: DtTokens, y: i32): boolean => {
+  const as = a.src;
+  const bs = b.src;
+  const xa = a.startAt(x);
+  const xe = a.endAt(x);
+  const ya = b.startAt(y);
+  const ye = b.endAt(y);
+  const fa = dtEscapesFrom(a, x, xa, xe);
+  const fb = dtEscapesFrom(b, y, ya, ye);
+  // Both raw or neither, and the first line ignored on both or neither.
+  if (fa < 0 !== fb < 0 || (fa === xa) !== (fb === ya)) {
+    return false;
+  }
+  let i = xa;
+  let j = ya;
+  let escaped = false;
+  while (i < xe && j < ye) {
+    const la = dtBreakLen(as, i, xe);
+    const lb = dtBreakLen(bs, j, ye);
+    if (la > 0 || lb > 0) {
+      if (la === 0 || lb === 0) {
+        return false;
+      }
+      if (escaped && i >= fa && j >= fb && (la !== lb || !dtSameRange(as, i, bs, j, la))) {
+        return false;
+      }
+      i = add32(i, la);
+      j = add32(j, lb);
+      escaped = false;
+      continue;
+    }
+    if (i < 0 || i >= as.length || j < 0 || j >= bs.length) {
+      return false;
+    }
+    const c = toI32(as[i]);
+    if (c !== toI32(bs[j])) {
+      return false;
+    }
+    escaped = !escaped && c === 92 && fa >= 0;
+    i = add32(i, 1);
+    j = add32(j, 1);
+  }
+  return i >= xe && j >= ye;
+};
+
+/**
+ * Whether the input, scanned as `t`, holds a string whose value dart
+ * format changes: one with an escaped line break (dtHoldsEscapedBreak)
+ * that dart format writes as the file's line ending (`crlf`), as it writes
+ * every line break in a string. (Inside `// dart format off` the text is
+ * copied as written.) formatDart then writes those line breaks back as
+ * they were, dtRestoreStrings.
  */
 export const dtStringBreaksChange = (t: DtTokens, crlf: boolean): boolean => {
   const src = t.src;
@@ -160,36 +362,36 @@ export const dtStringBreaksChange = (t: DtTokens, crlf: boolean): boolean => {
       continue;
     }
     const e = end[i];
-    let j = start[i];
-    while (j >= 0 && j < e && j < src.length) {
-      const c = toI32(src[j]);
-      j = j + 1;
-      if (c === 13) {
-        if (j < e && j < src.length && toI32(src[j]) === 10) {
-          if (!crlf) {
-            return true;
-          }
-          j = j + 1;
-        } else {
-          return true;
+    // First the bytes: a `\` before a line break the file's ending is not.
+    let found = false;
+    for (let j = start[i]; j >= 0 && j < e && j < src.length; j = add32(j, 1)) {
+      if (toI32(src[j]) === 92) {
+        const j1 = add32(j, 1);
+        const k = dtBreakLen(src, j1, e);
+        if (k === 2 ? !crlf : k === 1 && (crlf || (j1 >= 0 && j1 < src.length && toI32(src[j1]) === 13))) {
+          found = true;
+          break;
         }
-      } else if (c === 10 && crlf) {
-        return true;
       }
+    }
+    if (found && dtHoldsEscapedBreak(t, i, start[i], e)) {
+      return true;
     }
   }
   return false;
 };
 
 /**
- * Writes each string literal of the output in `out` as it is written in the
- * input, scanned as `before`: dart_style lays a multi-line string out by its
- * lines, which the port follows, and writes the file's line ending between
- * them; nishfmt keeps the line breaks the string holds, which are part of
- * its value. Answers false when the output's strings do not pair with the
- * input's one for one.
+ * Writes each escaped line break (dtHoldsEscapedBreak) of the input,
+ * scanned as `before`, back into the output in `out` as the input writes
+ * it: dart_style writes the file's line ending (`eol`) there, as at every
+ * line break in a string, which changes the string's value. The string's
+ * other line breaks stay as dart format writes them, and a string the
+ * output holds as the input does (in `// dart format off`) stays too.
+ * Answers false when the output's strings do not pair with the input's
+ * one for one.
  */
-export const dtRestoreStrings = (before: DtTokens, out: Out): boolean => {
+export const dtRestoreStrings = (before: DtTokens, out: Out, eol: string): boolean => {
   const m = out.n;
   const was = out.buf;
   if (m < 0 || m > was.length) {
@@ -229,10 +431,35 @@ export const dtRestoreStrings = (before: DtTokens, out: Out): boolean => {
     const a1 = ae[j];
     const b0 = bs[i];
     const b1 = be[i];
-    out.range(text, from, a0);
-    out.range(src, b0, b1);
-    from = a1;
     j++;
+    const k = sub32(b1, b0);
+    if (!dtHoldsEscapedBreak(before, i, b0, b1) || (sub32(a1, a0) === k && dtSameRange(text, a0, src, b0, k))) {
+      continue;
+    }
+    out.range(text, from, a0);
+    from = a1;
+    // The input's string, its line breaks written as dart format writes
+    // them but the escaped ones.
+    const esc = dtEscapesFrom(before, i, b0, b1);
+    let p = b0;
+    let run = b0;
+    let escaped = false;
+    while (p >= 0 && p < b1 && p < src.length) {
+      const lb = dtBreakLen(src, p, b1);
+      if (lb > 0) {
+        if (!escaped || p < esc) {
+          out.range(src, run, p);
+          out.str(eol);
+          run = add32(p, lb);
+        }
+        p = add32(p, lb);
+        escaped = false;
+        continue;
+      }
+      escaped = !escaped && toI32(src[p]) === 92 && esc >= 0;
+      p = add32(p, 1);
+    }
+    out.range(src, run, b1);
   }
   while (j < an && j < ak.length) {
     if (ak[j] === T_STRING) {
@@ -487,8 +714,16 @@ const dtSameTokenBytes = (a: DtTokens, a0: i32, a1: i32, b: DtTokens, b0: i32, b
   }
 };
 
+/**
+ * Whether token `x` of `a` and token `y` of `b` are the same: the same bytes,
+ * or strings of the same value (dtSameStringValue).
+ */
+const dtSameToken = (a: DtTokens, x: i32, b: DtTokens, y: i32): boolean =>
+  dtSameTokenText(a, x, b, y) ||
+  (a.kindAt(x) === T_STRING && b.kindAt(y) === T_STRING && dtSameStringValue(a, x, b, y));
+
 /** Whether token `x` of `a` and token `y` of `b` are the same bytes. */
-const dtSameToken = (a: DtTokens, x: i32, b: DtTokens, y: i32): boolean => {
+const dtSameTokenText = (a: DtTokens, x: i32, b: DtTokens, y: i32): boolean => {
   const as = a.src;
   const bs = b.src;
   const xa = a.startAt(x);
