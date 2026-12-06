@@ -17,6 +17,7 @@ import { KMultilineStrings } from "./mlstring";
 import { K_MAX_WIDTH } from "./options";
 import { KParser } from "./parser";
 import { KPasses } from "./passes";
+import { KscPrint, kscPrint, kscSame } from "./samecode";
 import { ktTypeName } from "./types";
 import { KVisitor } from "./visitor";
 
@@ -86,8 +87,18 @@ export class KotlinEngine {
   dump: boolean = false;
   prof: boolean = false;
   profT: i64[];
+  // A second lexer, to check that a run kept the code (samecode.ts): the
+  // prints of the input and of the output, and scratch for comments.
+  chk: KLexemes;
+  before: KscPrint = new KscPrint();
+  after: KscPrint = new KscPrint();
+  scratch: Out;
+  lf: Out; // the output with \n line breaks, which the lexer reads
   constructor() {
     this.profT = [toI64(0), toI64(0), toI64(0), toI64(0), toI64(0), toI64(0)];
+    this.chk = new KLexemes();
+    this.scratch = new Out(256);
+    this.lf = new Out(1 << 12);
     this.lx = new KLexemes();
     this.b = new KBuilder(this.lx);
     this.p = new KParser(this.b);
@@ -239,11 +250,52 @@ export const formatKotlin = (e: KotlinEngine, path: string, src0: u8[], n0: i32,
   if (!formatKotlinTimed(e, path, src, n, out)) {
     return false;
   }
-  if (!e.dump && ktSameAsCode(src, n, out.buf, out.n, guessSep(src, n))) {
+  if (e.dump) {
+    return true;
+  }
+  if (ktSameAsCode(src, n, out.buf, out.n, guessSep(src, n))) {
     out.n = 0;
     out.range(src0, 0, n0);
+    return true;
+  }
+  // A run that changed the file must have kept its code: one that did not
+  // is a nishfmt bug or a change ktfmt makes to the code, and the file is
+  // left as it was. (The input's print leaves out its byte order mark.)
+  const differs = ktKeptCode(e, out);
+  if (differs !== 0) {
+    if (e.debug) {
+      console.error(`${path}: the output's code is not the input's (${differs})`);
+    }
+    fault();
+    return false;
   }
   return true;
+};
+
+/** 0 when `out` keeps the code of the input (printed into `e.before`), else what differs (samecode.ts's kscSame; -1, a text that does not lex). */
+const ktKeptCode = (e: KotlinEngine, out: Out): i32 => {
+  const chk = e.chk;
+  // The input was read with its line breaks as \n (convertLineSeparators).
+  const lf = e.lf;
+  lf.n = 0;
+  const ob = out.buf;
+  const on = out.n;
+  let a = 0;
+  for (let i = 0; i < on && i < ob.length; i++) {
+    if (toI32(ob[i]) === 13) {
+      lf.range(ob, a, i);
+      lf.byte(10);
+      const k = i + 1;
+      a = k < on && k < ob.length && toI32(ob[k]) === 10 ? k + 1 : k;
+    }
+  }
+  lf.range(ob, a, on);
+  chk.lex(lf.buf, lf.n);
+  if (chk.failed) {
+    return -1;
+  }
+  kscPrint(chk, e.after, e.scratch);
+  return kscSame(e.before, e.after, chk);
 };
 
 /**
@@ -362,6 +414,8 @@ const formatKotlin0 = (e: KotlinEngine, path: string, src0: u8[], n0: i32, out: 
   if (!ensureParsed(e, path)) {
     return false;
   }
+  // The input's code, for the check at the end (ktKeptCode).
+  kscPrint(e.lx, e.before, e.scratch);
   e.passes.reset(e.cur, e.curN);
   const tp = e.prof ? monotonicNanos() : toI64(0);
   const all = e.passes.combined(0, e.buf2);

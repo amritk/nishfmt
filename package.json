@@ -99,6 +99,7 @@
       "src/kotlin/parser.ts",
       "src/kotlin/passes.ts",
       "src/kotlin/run.ts",
+      "src/kotlin/samecode.ts",
       "src/kotlin/types.ts",
       "src/kotlin/visitor.ts",
       "src/ruby/ast.ts",
