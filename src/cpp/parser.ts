@@ -1054,8 +1054,12 @@ export class Parser {
         }
         this.parseBlock(1, this.mustDecl, TT_UNKNOWN);
         // A requires expression's compound requirement: `{ e } noexcept -> C<T>;`.
+        // (parseBlock takes the `noexcept`, then MunchSemi the `;` after it.)
         if (this.cur() === KW_NOEXCEPT) {
           this.push();
+          if (this.cur() === P_SEMI) {
+            this.push();
+          }
         }
         if (this.cur() === P_ARROW) {
           this.parseStatement();
