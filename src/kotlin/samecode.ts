@@ -11,9 +11,11 @@
 //
 // - imports: sortedAndDistinctImports sorts and de-duplicates them and
 //   dropRedundantElements removes the unused ones, so they are a set, and
-//   the output's must be some of the input's; one that went must not be a
-//   wildcard, nor named by an identifier of the output's code, unless it
-//   imports from the file's own package without an alias;
+//   the output's must be some of the input's (their names read without
+//   backticks, as sortedAndDistinctImports' canonicalText reads them); one
+//   that went must not be a wildcard, nor named by a reference of the
+//   output's code (kscNameUsed), unless it imports from the file's own
+//   package without an alias;
 // - comments between the package directive and the first declaration, but
 //   KDoc: sortedAndDistinctImports moves the import list's comments before
 //   the imports, so they are a multiset of words; and the words of an
@@ -22,17 +24,20 @@
 //   with the directive: sortedAndDistinctImports keeps the first of two
 //   equal imports (distinctBy) and dropRedundantElements deletes an unused
 //   one, each the directive's whole text;
-// - a semicolon: dropRedundantElements drops it, but one before `{` (a
-//   lambda), one after `else` and one after the `)` of an `if`, `while` or
-//   `for` header (an empty body), which it keeps, but before an `else`
-//   (`if (c) ; else x` is `if (c) else x`);
+// - a semicolon: dropRedundantElements drops it, but one before a lambda
+//   (`{`, or a label or annotations before it), one after `else` and one
+//   after the `)` of an `if`, `while` (not a `do`'s) or `for` header (an
+//   empty body), which it keeps, but before an `else` (`if (c) ; else x` is
+//   `if (c) else x`);
 // - a trailing comma, before `)`, `]`, `>`, `}`, `->` or `;`: dropped and
 //   added by the trailing comma management;
 // - a raw string that `.trimIndent()` or `.trimMargin()` is called on:
 //   MultilineStringFormatter re-indents it, so it is compared by the value
 //   the call returns, read off its text, each template a placeholder (the
 //   formatter re-indents a string whose templates its pattern does not
-//   see, as `${'"'}`), and the templates' code tokens hashed as code;
+//   see, as `${'"'}`), and the templates' code tokens hashed as code; and
+//   `?.` before the call as `.` (the formatter rewrites the string up to
+//   the call's name, and a literal is never null);
 // - comments: compared without whitespace, a line comment without its
 //   slashes (a long one is wrapped into more `//` lines), a `/**`-shaped
 //   block comment without each later line's leading `*`; and KDoc as a
@@ -69,6 +74,14 @@ import {
   T_AS_KEYWORD,
   T_AT,
   T_BLOCK_COMMENT,
+  T_BREAK_KEYWORD,
+  T_CONTINUE_KEYWORD,
+  T_IN_KEYWORD,
+  T_QUEST,
+  T_RETURN_KEYWORD,
+  T_SUPER_KEYWORD,
+  T_THIS_KEYWORD,
+  T_WHEN_KEYWORD,
   T_CLOSING_QUOTE,
   T_COLON,
   T_COMMA,
@@ -350,7 +363,8 @@ const kscImport = (w: KscWalk, q: i32, pkg: u64, p: KscPrint): i32 => {
     } else if (ty !== T_DOT) {
       break;
     }
-    unit = w.hashTok(gscByte(unit, 1), k);
+    // ktfmt's canonicalText reads the names unquoted: a.`B` is a.B.
+    unit = w.hashName(gscByte(gscByte(unit, 1), ty), k);
     const nx = add32(k, 1);
     if (ty !== T_DOT && w.ty(nx) !== T_DOT) {
       k = nx;
@@ -361,7 +375,7 @@ const kscImport = (w: KscWalk, q: i32, pkg: u64, p: KscPrint): i32 => {
   name = lastName;
   if (w.ty(k) === T_AS_KEYWORD && w.ty(add32(k, 1)) === T_IDENTIFIER) {
     unit = w.hashTok(gscByte(unit, 1), k);
-    unit = w.hashTok(gscByte(unit, 1), add32(k, 1));
+    unit = w.hashName(gscByte(gscByte(unit, 1), T_IDENTIFIER), add32(k, 1));
     name = w.hashName(gscOffset(), add32(k, 1));
     alias = true;
     k = add32(k, 2);
@@ -370,6 +384,43 @@ const kscImport = (w: KscWalk, q: i32, pkg: u64, p: KscPrint): i32 => {
   p.names.push(star ? toU64(0) : name);
   p.free.push(!star && !alias && qual === pkg);
   return k;
+};
+
+/**
+ * Whether the code from token `j` on is a lambda, labeled or annotated
+ * (`{`, `l@{`, `@A {`, `@A(x) l@{`): a `;` before one is no redundant
+ * semicolon, as without it the lambda is the call's before (an annotated
+ * lambda with a label is a trailing lambda too).
+ */
+const kscLambdaNext = (w: KscWalk, j0: i32): boolean => {
+  const nc = toI32(w.code.length);
+  let j = j0;
+  while (j >= 0 && j < nc) {
+    const ty = w.ty(j);
+    if (ty === T_LBRACE) {
+      return true;
+    }
+    if (ty === T_IDENTIFIER && w.ty(add32(j, 1)) === T_AT && kscTouch(w, j)) {
+      j = add32(j, 2);
+      continue;
+    }
+    if (ty !== T_AT) {
+      return false;
+    }
+    j = add32(j, 1);
+    if (w.ty(j) === T_LBRACKET) {
+      j = w.skipGroup(j, T_LBRACKET, T_RBRACKET);
+      continue;
+    }
+    if (w.ty(j) !== T_IDENTIFIER) {
+      return false;
+    }
+    j = w.skipName(j);
+    if (w.ty(j) === T_LPAR) {
+      j = w.skipGroup(j, T_LPAR, T_RPAR);
+    }
+  }
+  return false;
 };
 
 /**
@@ -402,6 +453,23 @@ const kscBoundEnd = (lx: KLexemes, t0: i32, e: i32): i32 => {
   return r;
 };
 
+/** Whether lexeme `t` of `lx` is a code token: no whitespace, comment or empty lexeme. */
+const kscIsCode = (lx: KLexemes, t: i32): boolean => {
+  const ty = atI32(lx.type, t);
+  return ty !== T_WHITE_SPACE && !kscIsComment(ty) && atI32(lx.end, t) > atI32(lx.start, t);
+};
+
+/** The lexemes of `lx` that are code tokens, in order. */
+const kscCode = (lx: KLexemes): i32[] => {
+  const code: i32[] = [];
+  for (let t = 0; t < lx.count; t++) {
+    if (kscIsCode(lx, t)) {
+      code.push(t);
+    }
+  }
+  return code;
+};
+
 /** Prints the code of `lx`, already lexed, into `p`; `buf` is scratch. */
 export const kscPrint = (lx: KLexemes, p: KscPrint, buf: Out): void => {
   const src = lx.src;
@@ -409,14 +477,7 @@ export const kscPrint = (lx: KLexemes, p: KscPrint, buf: Out): void => {
   const start = lx.start;
   const end = lx.end;
   const count = lx.count;
-  const code: i32[] = [];
-  for (let t = 0; t < count && t < type.length && t < start.length && t < end.length; t++) {
-    const ty = type[t];
-    if (ty === T_WHITE_SPACE || kscIsComment(ty) || end[t] <= start[t]) {
-      continue;
-    }
-    code.push(t);
-  }
+  const code = kscCode(lx);
   const w = new KscWalk(lx, code);
   const nc = toI32(code.length);
   // The header: file annotations, the package directive, the imports.
@@ -479,6 +540,15 @@ export const kscPrint = (lx: KLexemes, p: KscPrint, buf: Out): void => {
   const opens: boolean[] = [];
   let depth = 0; // the open `(`s: opens[0, depth)
   const closes: boolean[] = [];
+  let braces = 0; // the open `{`s
+  // The `do`s waiting for their `while` (the first nDo), by the braces and
+  // parentheses open at each; and whether the last `while` is a `do`'s.
+  const doBraces: i32[] = [];
+  const doDepth: i32[] = [];
+  let nDo = 0;
+  let doWhile = false;
+  // The `?` of a raw string's trim call `?.trimIndent()`, or -1.
+  let trimQuest = -1;
   let h = gscOffset();
   let nTok = 0;
   for (let k = 0; k < nc; k++) {
@@ -495,13 +565,48 @@ export const kscPrint = (lx: KLexemes, p: KscPrint, buf: Out): void => {
     }
     const ty = w.ty(i);
     const prev = i > 0 ? w.ty(sub32(i, 1)) : -1;
-    if (ty === T_LPAR) {
-      let header = prev === T_IF_KEYWORD || prev === T_FOR_KEYWORD;
-      if (prev === T_WHILE_KEYWORD) {
-        // Not the `while` of a `do`-`while`.
-        const before = i > 1 ? w.ty(sub32(i, 2)) : -1;
-        header = before !== T_RBRACE && before !== T_DO_KEYWORD;
+    if (ty === T_DO_KEYWORD) {
+      if (nDo >= 0 && nDo < doBraces.length && nDo < doDepth.length) {
+        doBraces[nDo] = braces;
+        doDepth[nDo] = depth;
+      } else {
+        doBraces.push(braces);
+        doDepth.push(depth);
       }
+      nDo = add32(nDo, 1);
+    } else if (ty === T_WHILE_KEYWORD) {
+      // A `do`'s `while`, as the parser reads it: parseDoWhile parses the
+      // body (none before `while`), then takes the `while`; one that follows
+      // the `)` of a header, `else` or `->` is in the body.
+      const top = sub32(nDo, 1);
+      const pi = sub32(i, 1);
+      const afterHeader = pi >= 0 && pi < closes.length && closes[pi];
+      doWhile =
+        top >= 0 &&
+        top < doBraces.length &&
+        top < doDepth.length &&
+        doBraces[top] === braces &&
+        doDepth[top] === depth &&
+        (prev === T_DO_KEYWORD || (!afterHeader && prev !== T_ELSE_KEYWORD && prev !== T_ARROW));
+      if (doWhile) {
+        nDo = top;
+      }
+    } else if (ty === T_LBRACE) {
+      braces = add32(braces, 1);
+    } else if (ty === T_RBRACE) {
+      braces = sub32(braces, 1);
+      // A `do` left open inside the block is no longer waiting.
+      while (nDo > 0) {
+        const top = sub32(nDo, 1);
+        if (top >= 0 && top < doBraces.length && doBraces[top] <= braces) {
+          break;
+        }
+        nDo = top;
+      }
+    }
+    if (ty === T_LPAR) {
+      // Not the `while` of a `do`-`while`.
+      const header = prev === T_IF_KEYWORD || prev === T_FOR_KEYWORD || (prev === T_WHILE_KEYWORD && !doWhile);
       if (depth >= 0 && depth < opens.length) {
         opens[depth] = header;
       } else {
@@ -518,7 +623,7 @@ export const kscPrint = (lx: KLexemes, p: KscPrint, buf: Out): void => {
       const next = add32(i, 1) < nc ? w.ty(add32(i, 1)) : -1;
       const pi = sub32(i, 1);
       const prevCloses = pi >= 0 && pi < closes.length && closes[pi];
-      if (next !== T_LBRACE && prev !== T_ELSE_KEYWORD && (!prevCloses || next === T_ELSE_KEYWORD)) {
+      if (!kscLambdaNext(w, add32(i, 1)) && prev !== T_ELSE_KEYWORD && (!prevCloses || next === T_ELSE_KEYWORD)) {
         // Allowance: a redundant semicolon.
         i++;
         continue;
@@ -538,6 +643,13 @@ export const kscPrint = (lx: KLexemes, p: KscPrint, buf: Out): void => {
         i++;
         continue;
       }
+    }
+    if (i === trimQuest) {
+      // Allowance: `"""..."""?.trimIndent()` as `.trimIndent()`: the
+      // receiver is a literal, never null, and MultilineStringFormatter
+      // rewrites the string up to the selector, the `?` with it.
+      i++;
+      continue;
     }
     if (ownAt >= 0 && ownAt < own.length) {
       if (own[ownAt] === i) {
@@ -572,10 +684,16 @@ export const kscPrint = (lx: KLexemes, p: KscPrint, buf: Out): void => {
         }
         c++;
       }
-      const sel = add32(c, 1);
+      // The call's `.`, or the `?` and `.` the lexer reads `?.` as.
+      let quest = -1;
+      let sel = add32(c, 1);
+      if (w.ty(sel) === T_QUEST && w.ty(add32(sel, 1)) === T_DOT && kscTouch(w, sel)) {
+        quest = sel;
+        sel = add32(sel, 1);
+      }
       if (
         c < nc &&
-        (w.ty(sel) === T_DOT || w.ty(sel) === T_SAFE_ACCESS) &&
+        w.ty(sel) === T_DOT &&
         (w.isWord(add32(sel, 1), "trimIndent") || w.isWord(add32(sel, 1), "trimMargin")) &&
         w.ty(add32(sel, 2)) === T_LPAR &&
         w.ty(add32(sel, 3)) === T_RPAR
@@ -585,6 +703,7 @@ export const kscPrint = (lx: KLexemes, p: KscPrint, buf: Out): void => {
         const margin = w.isWord(add32(sel, 1), "trimMargin");
         h = kscTrimmed(gscByte(h, 2), text, 0, toI32(text.length), margin);
         nTok = add32(nTok, 1);
+        trimQuest = quest;
         own = parts;
         ownAt = 0;
         i++;
@@ -709,16 +828,302 @@ const kscNextCode = (lx: KLexemes, t: i32): i32 => {
   return -1;
 };
 
+/** Whether code tokens `a` and `a + 1` touch: `l@`, `@l`. */
+const kscTouch = (w: KscWalk, a: i32): boolean => {
+  const b = add32(a, 1);
+  return a >= 0 && b < toI32(w.code.length) && w.end(a) === w.at(b);
+};
+
+/**
+ * Whether the name at code token `i`, before `:`, is the subject of a
+ * `where` clause's constraint (`where T : A`, a reference), read back to
+ * `where` or to what no constraint holds.
+ */
+const kscInWhere = (w: KscWalk, i: i32): boolean => {
+  for (let j = sub32(i, 1); j >= 0; j--) {
+    const ty = w.ty(j);
+    if (ty === T_IDENTIFIER && w.isWord(j, "where")) {
+      return true;
+    }
+    if (
+      ty === T_LBRACE ||
+      ty === T_RBRACE ||
+      ty === T_SEMICOLON ||
+      ty === T_EQ ||
+      ty === T_FUN_KEYWORD ||
+      ty === T_CLASS_KEYWORD ||
+      ty === T_INTERFACE_KEYWORD ||
+      ty === T_OBJECT_KEYWORD ||
+      ty === T_TYPE_ALIAS_KEYWORD ||
+      ty === T_VAL_KEYWORD ||
+      ty === T_VAR_KEYWORD ||
+      ty === -1
+    ) {
+      return false;
+    }
+  }
+  return false;
+};
+
+/**
+ * Whether the name at code token `i` (before `,` or `>`) declares a type
+ * parameter: in the `<...>` after `fun`, `val` or `var`, or after the name
+ * of a class, an interface or a type alias; not in a bound's type.
+ */
+const kscTypeParam = (w: KscWalk, i: i32): boolean => {
+  const nt = w.ty(add32(i, 1));
+  if (nt !== T_COMMA && nt !== T_GT) {
+    return false;
+  }
+  let g = 0;
+  let d = 0;
+  for (let j = sub32(i, 1); j >= 0; j--) {
+    const ty = w.ty(j);
+    if (ty === T_LT) {
+      if (g === 0) {
+        if (d !== 0) {
+          return false;
+        }
+        const b = sub32(j, 1);
+        const bt = w.ty(b);
+        if (bt === T_FUN_KEYWORD || bt === T_VAL_KEYWORD || bt === T_VAR_KEYWORD) {
+          return true;
+        }
+        const ct = w.ty(sub32(b, 1));
+        return (
+          bt === T_IDENTIFIER && (ct === T_CLASS_KEYWORD || ct === T_INTERFACE_KEYWORD || ct === T_TYPE_ALIAS_KEYWORD)
+        );
+      }
+      g = sub32(g, 1);
+    } else if (ty === T_GT) {
+      g = add32(g, 1);
+    } else if (ty === T_RPAR) {
+      d = add32(d, 1);
+    } else if (ty === T_LPAR) {
+      if (d === 0) {
+        return false;
+      }
+      d = sub32(d, 1);
+    } else if (
+      ty !== T_IDENTIFIER &&
+      ty !== T_COMMA &&
+      ty !== T_DOT &&
+      ty !== T_QUEST &&
+      ty !== T_COLON &&
+      ty !== T_ARROW &&
+      ty !== T_MUL &&
+      ty !== T_AT &&
+      ty !== T_IN_KEYWORD
+    ) {
+      return false;
+    }
+  }
+  return false;
+};
+
+/**
+ * Whether the name at code token `i` (after `(` or `,`, before `,` or `)`)
+ * is an entry of a destructuring declaration: `val (a, b) =`, `for ((a, b)
+ * in xs)`.
+ */
+const kscDestructured = (w: KscWalk, i: i32): boolean => {
+  const nt = w.ty(add32(i, 1));
+  if (nt !== T_COMMA && nt !== T_RPAR) {
+    return false;
+  }
+  let g = 0;
+  for (let j = sub32(i, 1); j >= 0; j--) {
+    const ty = w.ty(j);
+    if (ty === T_LPAR) {
+      const b = sub32(j, 1);
+      const bt = w.ty(b);
+      return bt === T_VAL_KEYWORD || bt === T_VAR_KEYWORD || (bt === T_LPAR && w.ty(sub32(b, 1)) === T_FOR_KEYWORD);
+    }
+    if (ty === T_LT) {
+      if (g === 0) {
+        return false;
+      }
+      g = sub32(g, 1);
+    } else if (ty === T_GT) {
+      g = add32(g, 1);
+    } else if (ty !== T_IDENTIFIER && ty !== T_COMMA && ty !== T_DOT && ty !== T_QUEST && ty !== T_COLON) {
+      return false;
+    }
+  }
+  return false;
+};
+
+/** Whether a lambda's parameters may hold token type `ty` (but parentheses and angle brackets). */
+const kscParamTok = (ty: i32): boolean =>
+  ty === T_IDENTIFIER || ty === T_COMMA || ty === T_COLON || ty === T_DOT || ty === T_QUEST || ty === T_MUL;
+
+/**
+ * Whether the name at code token `i` (after `{`, `,` or `(`) is a lambda's
+ * parameter, or an entry of one's destructured parameter: the tokens from
+ * the lambda's `{` to its `->` are parameters, and the `{` is no `when`'s.
+ */
+const kscLambdaParam = (w: KscWalk, i: i32): boolean => {
+  // Back to the `{`, through one destructuring `(` that holds the name.
+  let inner = false;
+  let d = 0;
+  let g = 0;
+  let o = -1;
+  for (let j = sub32(i, 1); j >= 0; j--) {
+    const ty = w.ty(j);
+    if (ty === T_LBRACE) {
+      if (d !== 0 || g !== 0) {
+        return false;
+      }
+      o = j;
+      break;
+    }
+    if (ty === T_LPAR) {
+      if (d === 0) {
+        const bt = w.ty(sub32(j, 1));
+        if (inner || g !== 0 || (bt !== T_LBRACE && bt !== T_COMMA)) {
+          return false;
+        }
+        inner = true;
+      } else {
+        d = sub32(d, 1);
+      }
+    } else if (ty === T_RPAR) {
+      d = add32(d, 1);
+    } else if (ty === T_LT) {
+      if (g === 0) {
+        return false;
+      }
+      g = sub32(g, 1);
+    } else if (ty === T_GT) {
+      g = add32(g, 1);
+    } else if (!kscParamTok(ty)) {
+      return false;
+    }
+  }
+  if (o < 0) {
+    return false;
+  }
+  // On to the `->`.
+  let d2 = inner ? 1 : 0;
+  let g2 = 0;
+  const nc = toI32(w.code.length);
+  let found = false;
+  for (let j = add32(i, 1); j < nc; j++) {
+    const ty = w.ty(j);
+    if (ty === T_ARROW) {
+      if (d2 === 0 && g2 === 0) {
+        found = true;
+        break;
+      }
+      if (d2 <= 0) {
+        return false;
+      }
+    } else if (ty === T_LPAR) {
+      d2 = add32(d2, 1);
+    } else if (ty === T_RPAR) {
+      if (d2 === 0) {
+        return false;
+      }
+      d2 = sub32(d2, 1);
+    } else if (ty === T_LT) {
+      g2 = add32(g2, 1);
+    } else if (ty === T_GT) {
+      if (g2 === 0) {
+        return false;
+      }
+      g2 = sub32(g2, 1);
+    } else if (!kscParamTok(ty)) {
+      return false;
+    }
+  }
+  if (!found) {
+    return false;
+  }
+  // Not a `when`'s branches: `when {`, `when (x) {`.
+  const b = sub32(o, 1);
+  const bt = w.ty(b);
+  if (bt === T_WHEN_KEYWORD) {
+    return false;
+  }
+  if (bt === T_RPAR) {
+    let e = 0;
+    for (let j = b; j >= 0; j--) {
+      const ty = w.ty(j);
+      if (ty === T_RPAR) {
+        e = add32(e, 1);
+      } else if (ty === T_LPAR) {
+        e = sub32(e, 1);
+        if (e === 0) {
+          return w.ty(sub32(j, 1)) !== T_WHEN_KEYWORD;
+        }
+      }
+    }
+    return false;
+  }
+  return true;
+};
+
+/**
+ * Whether the name at code token `i` is no reference expression for
+ * RedundantImportDetector, by the declarations kscNameUsed does not track:
+ * a label (`l@`, and `return@l`, whose label reference holds the `@`), a
+ * parameter or another name before `:` (but a `where` constraint's
+ * subject), a type parameter, a `for` loop's variable, a destructuring
+ * declaration's entry, a lambda's parameter.
+ */
+const kscDeclared = (w: KscWalk, i: i32): boolean => {
+  const p = sub32(i, 1);
+  const nx = add32(i, 1);
+  const pt = w.ty(p);
+  const nt = w.ty(nx);
+  if (nt === T_AT && kscTouch(w, i)) {
+    return true;
+  }
+  if (pt === T_AT && kscTouch(w, p)) {
+    const qt = w.ty(sub32(p, 1));
+    if (
+      (qt === T_RETURN_KEYWORD ||
+        qt === T_BREAK_KEYWORD ||
+        qt === T_CONTINUE_KEYWORD ||
+        qt === T_THIS_KEYWORD ||
+        qt === T_SUPER_KEYWORD) &&
+      kscTouch(w, sub32(p, 1))
+    ) {
+      return true;
+    }
+  }
+  if (nt === T_COLON) {
+    return !kscInWhere(w, i);
+  }
+  if (
+    (pt === T_LT || pt === T_COMMA || pt === T_IN_KEYWORD || w.isWord(p, "out") || w.isWord(p, "reified")) &&
+    kscTypeParam(w, i)
+  ) {
+    return true;
+  }
+  if (pt === T_LPAR && w.ty(sub32(p, 1)) === T_FOR_KEYWORD) {
+    return true;
+  }
+  if ((pt === T_LPAR || pt === T_COMMA) && kscDestructured(w, i)) {
+    return true;
+  }
+  if ((pt === T_LBRACE || pt === T_COMMA || pt === T_LPAR) && kscLambdaParam(w, i)) {
+    return true;
+  }
+  return false;
+};
+
 /**
  * Whether a reference of the code of the lexed file `lx` hashes to `name`
  * (backticks aside): RedundantImportDetector keeps an import whose name a
- * reference expression has. The header's names (file annotations, package,
- * imports) are none, nor is a declaration's name: the one after `class`,
+ * reference expression has (a name after `.`, a named argument's and a
+ * file annotation's included). The package directive's and the imports'
+ * names are none, nor is a declaration's name: the one after `class`,
  * `object`, `interface` or `typealias`, a property's (after `val` or `var`
- * and its receiver type, the first name outside `<>` that no `.`, `?.`
- * or `<` follows), the one before a `fun`'s parameters, or an enum entry's (in an `enum class` body, before
- * its `;`, outside parentheses: a name after no `@` or `.`, before `,`,
- * `;`, `}`, `(` or `{`).
+ * and its receiver type, the first name outside `<>` that no `.`, `?.` or
+ * `<` follows), the one before a `fun`'s parameters, an enum entry's (in an
+ * `enum class` body, before its `;`, outside parentheses: a name after no
+ * `@` or `.`, before `,`, `;`, `}`, `(` or `{`), or one kscDeclared reads.
  */
 const kscNameUsed = (lx: KLexemes, name: u64): boolean => {
   const src = lx.src;
@@ -738,7 +1143,15 @@ const kscNameUsed = (lx: KLexemes, name: u64): boolean => {
   let enumAt = -1; // braces at an `enum class` waiting for its body, or -1
   let entries = -1; // braces in an enum body while its entries run, or -1
   let entriesParens = 0; // parens there
+  const w = new KscWalk(lx, kscCode(lx));
+  let next = 0; // the index among the code tokens of the next one
+  let annAt = -1; // a file annotation's `file`, and the code token after it
+  let annEnd = -1;
   for (let t = 0; t < lx.count && t < type.length && t < start.length && t < end.length; t++) {
+    const ci = next;
+    if (kscIsCode(lx, t)) {
+      next = add32(next, 1);
+    }
     const ty = kscType(type[t]);
     if (ty === T_WHITE_SPACE || kscIsComment(ty)) {
       if (inLine && ty === T_WHITE_SPACE) {
@@ -754,7 +1167,29 @@ const kscNameUsed = (lx: KLexemes, name: u64): boolean => {
     let a = start[t];
     let e = end[t];
     if (header) {
-      if (ty === T_PACKAGE_KEYWORD || ty === T_AT || (ty === T_IDENTIFIER && kscBytesAre(src, a, e, "import"))) {
+      if (ci < annEnd) {
+        // A file annotation's names are references (the package
+        // directive's and the imports' are not).
+        if (ty === T_IDENTIFIER && ci > annAt && w.hashName(gscOffset(), ci) === name) {
+          return true;
+        }
+        continue;
+      }
+      if (ty === T_AT && w.isWord(add32(ci, 1), "file") && w.ty(add32(ci, 2)) === T_COLON) {
+        annAt = add32(ci, 1);
+        let k = add32(ci, 3);
+        if (w.ty(k) === T_LBRACKET) {
+          k = w.skipGroup(k, T_LBRACKET, T_RBRACKET);
+        } else {
+          k = w.skipName(k);
+          if (w.ty(k) === T_LPAR) {
+            k = w.skipGroup(k, T_LPAR, T_RPAR);
+          }
+        }
+        annEnd = k;
+        continue;
+      }
+      if (ty === T_PACKAGE_KEYWORD || (ty === T_IDENTIFIER && kscBytesAre(src, a, e, "import"))) {
         inLine = true;
         continue;
       }
@@ -809,12 +1244,12 @@ const kscNameUsed = (lx: KLexemes, name: u64): boolean => {
       } else if (angles === 0 && ty === T_IDENTIFIER) {
         const nx = kscNextCode(lx, t);
         const nt = nx >= 0 && nx < type.length ? type[nx] : -1;
-        if (nt !== T_DOT && nt !== T_SAFE_ACCESS && nt !== T_LT) {
+        if (nt !== T_DOT && nt !== T_SAFE_ACCESS && nt !== T_QUEST && nt !== T_LT) {
           // The property's name.
           prop = false;
           continue;
         }
-      } else if (angles === 0 && ty !== T_DOT && ty !== T_SAFE_ACCESS) {
+      } else if (angles === 0 && ty !== T_DOT && ty !== T_SAFE_ACCESS && ty !== T_QUEST) {
         // A destructuring declaration, or no name.
         prop = false;
       }
@@ -864,7 +1299,7 @@ const kscNameUsed = (lx: KLexemes, name: u64): boolean => {
       a = add32(a, 1);
       e = sub32(e, 1);
     }
-    if (gscRange(gscOffset(), src, a, e) === name) {
+    if (gscRange(gscOffset(), src, a, e) === name && !kscDeclared(w, ci)) {
       return true;
     }
   }

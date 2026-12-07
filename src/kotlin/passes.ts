@@ -21,6 +21,7 @@ import { kIsComment, kIsPsiChild } from "./input";
 import { kdocReferences } from "./kdoclinks";
 import { K_REMOVE_REDUNDANT_TRAILING_COMMAS } from "./options";
 import {
+  N_ANNOTATED_EXPRESSION,
   N_ARRAY_ACCESS_EXPRESSION,
   N_CALL_EXPRESSION,
   N_CLASS,
@@ -37,6 +38,7 @@ import {
   N_IMPORT_DIRECTIVE,
   N_IMPORT_LIST,
   N_LABEL,
+  N_LABELED_EXPRESSION,
   N_LAMBDA_EXPRESSION,
   N_LONG_STRING_TEMPLATE_ENTRY,
   N_LITERAL_STRING_TEMPLATE_ENTRY,
@@ -756,14 +758,17 @@ export class KPasses {
     // expression whose receiver is one, but not before any other expression
     // that starts with a lambda, as `{ ... }()`: the lambda then becomes the
     // previous call's trailing lambda. nishfmt keeps the semicolon before any
-    // expression whose leftmost operand is a lambda.
+    // expression whose leftmost operand is a lambda, a label or annotations
+    // before it too (`l@{ ... }`, `@A { ... }`: a trailing lambda may have
+    // them).
     let x = this.nextConcrete(s);
     while (x >= 0) {
-      if (t.ty(x) === N_LAMBDA_EXPRESSION) {
+      const xt = t.ty(x);
+      if (xt === N_LAMBDA_EXPRESSION) {
         return false;
       }
       const r = this.firstExpr(x);
-      if (r < 0 || t.st(r) !== t.st(x)) {
+      if (r < 0 || (t.st(r) !== t.st(x) && xt !== N_LABELED_EXPRESSION && xt !== N_ANNOTATED_EXPRESSION)) {
         break;
       }
       x = r;

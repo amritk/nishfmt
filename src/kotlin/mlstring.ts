@@ -2,8 +2,10 @@
 // `.trimMargin()` called on it is re-indented to the column its `"""`
 // starts at, its content lines moved so that trimming gives the same text.
 // Strings with template expressions, nested strings and one-line strings
-// are left alone, and (nishfmt's own, against a ktfmt bug) strings with a
-// template whose code spans lines. Works on the pretty printer's output, line by line.
+// are left alone, and (nishfmt's own, against a ktfmt bug) a trimMargin()
+// string with a template whose code spans lines, and a trimIndent() one with
+// a template that holds a string spanning lines. Works on the pretty
+// printer's output, line by line.
 //
 // Ported from ktfmt 0.65's MultilineStringFormatter (Apache License 2.0,
 // Copyright (c) Meta Platforms, Inc. and affiliates).
@@ -222,16 +224,23 @@ export class KMultilineStrings {
     }
     s.nested = inString;
     // ktfmt's template pattern misses a `${` before a `(` or a quote, and
-    // re-indents the string all the same: a template whose code spans lines
-    // then gets a margin inside its code (a `|` before a nested `"""` line),
-    // which changes the program. nishfmt leaves the string as it leaves one
-    // whose template the pattern sees.
+    // re-indents the string all the same. A `trimMargin()` string's
+    // template whose code spans lines then gets a margin inside its code (a
+    // `|` before a later line); a `trimIndent()` string's, the code
+    // re-indented, changes only when a string inside the code spans lines
+    // (a nested `"""`, its value re-indented). Either changes the program,
+    // and nishfmt leaves the string as it leaves one whose template the
+    // pattern sees.
     for (let c = kmFirst(t, receiver); c >= 0; c = kmNext(t, c)) {
       if (atI32(t.type, c) === N_LONG_STRING_TEMPLATE_ENTRY) {
-        for (let i = atI32(t.start, c); i >= 0 && i < atI32(t.end, c) && i < src.length; i++) {
-          if (toI32(src[i]) === 10) {
-            s.codeLines = true;
+        if (margin) {
+          for (let i = atI32(t.start, c); i >= 0 && i < atI32(t.end, c) && i < src.length; i++) {
+            if (toI32(src[i]) === 10) {
+              s.codeLines = true;
+            }
           }
+        } else if (kmStringLines(t, src, c)) {
+          s.codeLines = true;
         }
       }
     }
@@ -472,6 +481,26 @@ const kmFirst = (t: KTree, node: i32): i32 => {
   }
   fault();
   return -1;
+};
+
+/** Whether a string template inside node `node` spans lines. */
+const kmStringLines = (t: KTree, src: u8[], node: i32): boolean => {
+  if (atI32(t.leaf, node) === 1) {
+    return false;
+  }
+  for (let c = kmFirst(t, node); c >= 0; c = kmNext(t, c)) {
+    if (atI32(t.type, c) === N_STRING_TEMPLATE) {
+      for (let i = atI32(t.start, c); i >= 0 && i < atI32(t.end, c) && i < src.length; i++) {
+        if (toI32(src[i]) === 10) {
+          return true;
+        }
+      }
+    }
+    if (kmStringLines(t, src, c)) {
+      return true;
+    }
+  }
+  return false;
 };
 
 /** The next sibling of `c`, or -1 (after a fault when `c` is outside the tree). */
