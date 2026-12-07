@@ -147,13 +147,7 @@ import {
   rsRewriteSegmentParam,
   rsRewriteTy,
 } from "./types";
-import {
-  rsExprHasAttrs,
-  rsExprInnerBlock,
-  rsFirstLineEndsWith,
-  rsLastLineExtendable,
-  rsLoWithAttrs,
-} from "./utils";
+import { rsExprHasAttrs, rsExprInnerBlock, rsFirstLineEndsWith, rsLastLineExtendable, rsLoWithAttrs } from "./utils";
 import { RsVisitor } from "./visitor";
 import {
   rsNA,
