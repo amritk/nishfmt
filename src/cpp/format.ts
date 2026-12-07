@@ -957,11 +957,17 @@ export class Formatter {
    * clang-format 23's LT_AccessModifier: a line where an access keyword is
    * followed by a colon annotated as an inheritance colon (`... public : int
    * x;` after a macro without `;`) takes the access specifier's offset too.
+   * So does `/* c *\/ public:`, whose colon, ending the line, the annotator
+   * leaves without a kind: clang-format's makes it an inheritance colon, as
+   * the line starts with neither the keyword nor enum, case or default
+   * (Line.getFirstNonComment()), and so the line an LT_AccessModifier.
    */
   hasAccessModifierColon(l: i32): boolean {
     const d = this.d;
     for (let t = fwAt(d.nxt, fwAt(d.lFirst, l)); t >= 0; t = fwAt(d.nxt, t)) {
-      if (fwAt(d.type, t) === TT_INHERITANCE_COLON) {
+      const ending =
+        fwAt(d.kind, fwAt(d.lFirst, l)) === K_COMMENT && fwAt(d.kind, t) === P_COLON && this.ann.nextNonComment(t) < 0;
+      if (fwAt(d.type, t) === TT_INHERITANCE_COLON || ending) {
         const p = this.ann.prevNonComment(t);
         const pk = p >= 0 ? fwAt(d.kind, p) : -1;
         if (pk === KW_PUBLIC || pk === KW_PRIVATE || pk === KW_PROTECTED) {
