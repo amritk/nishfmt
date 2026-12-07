@@ -261,7 +261,13 @@ export const swRuleRedundantLetError = (f: SwFormatter): void => {
     if (scopeIndex < 0 || !f.tok(scopeIndex, SW_START, "{")) {
       continue;
     }
-    f.removeTokens(letIndex, scopeIndex);
+    // SwiftFormat removes from `let` up to `{`. `let error` goes with the comments between the
+    // two, as SwiftFormat removes it on purpose; those after `error` are not provably its own,
+    // so nishfmt keeps them.
+    const afterError = toI32(toU32(errorIndex) + 1);
+    f.dropTokens(letIndex, afterError);
+    // `{` moved back by the tokens dropped: scopeIndex - (afterError - letIndex).
+    f.removeCode(letIndex, toI32(toU32(scopeIndex) - toU32(afterError) + toU32(letIndex)));
   }
 };
 

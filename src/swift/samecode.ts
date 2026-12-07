@@ -26,13 +26,16 @@
 // removes a trailing comma as it unwraps; a rule that rewrites code changes
 // no string or comment, but where it is named below. A rule that removes a
 // redundant or duplicate construct (a `==` or an init the compiler
-// synthesizes, a duplicate import, a redundant type, `.init` or `get {`)
-// drops the construct's own comments with it as SwiftFormat does, through
-// dropTokens, and only those: its other edits still may not change a
-// comment. Where SwiftFormat deletes the comments of code it rewrites into
-// another form (unusedArguments, redundantVariable, sortImports,
+// synthesizes, a duplicate import, a redundant type, `.init`, `get {`,
+// `= nil`, `-> Void` or `let error`) drops the construct's own comments
+// with it as SwiftFormat does, through dropTokens, and only those: its other
+// edits still may not change a comment. Where SwiftFormat deletes the
+// comments of code it rewrites into another form or next to what it removes
+// (unusedArguments, redundantVariable, sortImports,
 // simplifyGenericConstraints, the property's comments around a removed
-// `get {`: SwFormatter.removeCode) or writes other code than it means to
+// `get {`, those before `= nil` or after `let error`, after a redundant
+// pattern's `let`, around a redundant SwiftUI `Group`'s body:
+// SwFormatter.removeCode) or writes other code than it means to
 // (repeatedGuard's `guard a,, b`, modifierOrder dropping a repeated
 // modifier), the port keeps the comment or the code (tools/swift/NOTES.md,
 // Code check). A rule that breaks its class is a nishfmt bug: the file is
@@ -146,15 +149,25 @@ const SW_NET_STRING_RULES: string = " extensionAttributes redundantRawValues rep
 const SW_NET_COMMA_RULES: string = " wrapArguments ";
 
 // The rules that remove a construct with its own comments (SwFormatter.dropTokens), as
-// SwiftFormat does by design: duplicateImports removes an ImportRange, which parseImports
-// extends over the comment lines above the import and the comment after it; redundantEquatable
+// SwiftFormat does by design: duplicateImports removes an ImportRange, the comments on the
+// import's lines with it (parseImports extends the range over the comment lines above the
+// import too, which nishfmt keeps: they are not provably the duplicate's); redundantEquatable
 // and redundantMemberwiseInit remove a Declaration's range, which takes in its leading
 // comments (RedundantMemberwiseInit.swift: "the declaration's range which includes leading
 // comments"; it keeps an init with a doc comment or a comment in its body); redundantType
 // removes the type annotation or the type before `.init` / a literal, redundantInit `.init`,
-// and redundantGet `get` up to its `{` and its `}` with the rest of that line.
+// and redundantGet `get` up to its `{` and its `}` with the rest of that line;
+// redundantNilInit `= nil` (the comments between `=` and `nil`), redundantVoidReturnType
+// `-> Void` (between `->` and the end of the type), redundantLetError `let error` (between the
+// two), redundantEmptyView `else { EmptyView() }` (in the expression), redundantThrows a test's
+// `throws` (in `throws(...)` and before its `(`), and sortTypealiases a repeated type of a
+// composition (its element, which takes in the comment lines above it and the comment after it
+// on its line: SwFormatter.lgDropComments). The comments next to such a construct but outside
+// it stay (SwFormatter.removeCode).
 const SW_NET_DROP_RULES: string =
-  " duplicateImports redundantEquatable redundantGet redundantInit redundantMemberwiseInit redundantType ";
+  " duplicateImports redundantEmptyView redundantEquatable redundantGet redundantInit redundantLetError " +
+  " redundantMemberwiseInit redundantNilInit redundantThrows redundantType redundantVoidReturnType " +
+  " sortTypealiases ";
 
 /**
  * What the rule `name` may change: SW_MAY_CODE (with commas), SW_MAY_COMMAS,

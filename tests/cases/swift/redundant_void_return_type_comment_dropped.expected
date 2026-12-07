@@ -1,0 +1,8 @@
+func f() {}
+func g() {}
+let h = { () in }
+protocol P {
+    func p()
+}
+
+func k() /* before */ /* after */ {}

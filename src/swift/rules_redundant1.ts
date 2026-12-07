@@ -464,7 +464,9 @@ export const swRuleRedundantPattern = (f: SwFormatter): void => {
           const vl = swIndexAfterWhere(f, eos, (g, j) => g.kw(j, "let") || g.kw(j, "var"));
           const oi = f.indexBefore(SW_T_OPERATOR, prevIndex);
           if (vl >= 0 && oi >= 0 && vl < oi) {
-            f.removeTokens(vl, oi);
+            // The `let` goes; a comment between it and the pattern is not provably its own,
+            // so nishfmt keeps it.
+            f.removeCode(vl, oi);
           }
         }
         continue;
@@ -542,9 +544,11 @@ export const swRuleRedundantVoidReturnType = (f: SwFormatter): void => {
       continue;
     }
     const nt = f.indexAfter(SW_T_NON_SPACE_OR_COMMENT_OR_LINEBREAK, endIndex);
+    // The range ends at the first token after the type but spaces, so its comments are those
+    // between `->` and the end of the type: the return type's own, which go with it.
     if (nt >= 0 && f.kw(nt, "in")) {
       const e = f.indexAfter(SW_T_NON_SPACE, endIndex);
-      f.removeTokens(i, e);
+      f.dropTokens(i, e);
       continue;
     }
     if (nt < 0) {
@@ -573,7 +577,7 @@ export const swRuleRedundantVoidReturnType = (f: SwFormatter): void => {
     if (isInProtocol && f.has(i - 1) && f.k(i - 1) === SW_SPACE) {
       sr = i - 1;
     }
-    f.removeTokens(sr, f.indexAfter(SW_T_NON_SPACE, endIndex));
+    f.dropTokens(sr, f.indexAfter(SW_T_NON_SPACE, endIndex));
   }
 };
 

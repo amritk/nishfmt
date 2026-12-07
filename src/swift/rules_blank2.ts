@@ -837,6 +837,15 @@ export const swRuleSortTypealiases = (f: SwFormatter): void => {
       }
       newToks.push(toks);
     }
+    // Each position takes the sorted element there, or goes where that is a repeated type: what
+    // goes is the element written there before, whose tokens another position takes, so the
+    // tokens that vanish are the repeated types', with the comments SwiftFormat groups with
+    // them, which go with the type on purpose.
+    for (const e of sorted) {
+      if (e.dup) {
+        f.lgDropComments(e.toks);
+      }
+    }
     for (let q = toI32(parsed.length) - 1; q >= 0; q--) {
       if (q >= parsed.length || q >= sorted.length || q >= newToks.length) {
         fault();

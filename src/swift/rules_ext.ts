@@ -123,7 +123,15 @@ export const swRuleRedundantNilInit = (f: SwFormatter): void => {
     if (p.assignment >= 0 && p.valueStart >= 0 && p.valueStart === p.valueEnd && f.tok(p.valueStart, SW_IDENT, "nil")) {
       const b = f.indexBefore(SW_T_NON_SPACE_OR_COMMENT_OR_LINEBREAK, p.assignment);
       const startIndex = b >= 0 ? b : toI32(toU32(p.assignment) - 1);
-      f.removeTokens(toI32(toU32(startIndex) + 1), toI32(toU32(p.valueEnd) + 1));
+      // SwiftFormat removes from the type to `nil`. `= nil` goes with the comments inside it,
+      // as SwiftFormat removes it on purpose; the comments between the type and `=` are not
+      // provably its own, so nishfmt keeps them. When `=` starts a line, its linebreak goes with
+      // it: a kept `//` comment keeps its own.
+      const lo = toI32(toU32(startIndex) + 1);
+      const ab = f.indexBefore(SW_T_NON_SPACE, p.assignment);
+      const split = ab >= lo && f.k(ab) === SW_LINEBREAK ? ab : p.assignment;
+      f.dropTokens(split, toI32(toU32(p.valueEnd) + 1));
+      f.removeCode(lo, split);
     }
   }
   swReleaseDecls(f, decls);

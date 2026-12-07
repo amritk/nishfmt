@@ -115,7 +115,11 @@ export const swRuleRedundantEmptyView = (f: SwFormatter): void => {
     const e = swRedundantEmptyViewElseEnd(f, i);
     if (e >= 0) {
       const p = f.indexBefore(SW_T_NON_SPACE_OR_COMMENT_OR_LINEBREAK, i);
-      f.removeTokens(toI32(toU32(p) + 1), toI32(toU32(e) + 1));
+      // `else { EmptyView() }` goes on purpose with the comments in it, which can only be in
+      // the expression (swRedundantEmptyViewElseEnd); those between the `if` body's `}` and
+      // `else` are not provably its own and stay.
+      f.dropTokens(i, toI32(toU32(e) + 1));
+      f.removeCode(toI32(toU32(p) + 1), i);
     }
   }
 };
@@ -249,8 +253,22 @@ export const swRuleRedundantSwiftUIGroup = (f: SwFormatter): void => {
     }
     const needsViewBuilder = !isBodyMember && !swScopeBodyIsPlainExpression(f, closureStart);
     const addAt = needsViewBuilder && !hasViewBuilder ? som : -1;
-    const bodyTokens = f.slice(ft, toI32(toU32(lt) + 1));
-    f.removeTokens(first, toI32(toU32(groupEnd) + 1));
+    // SwiftFormat writes the closure's body from its first token to its last and drops the
+    // comments around them, before the body's first token and after its last, and in the
+    // `Group` call before its `{`. The Group goes; nishfmt keeps those comments (removeCode's
+    // layout), which may as well be the body's as the Group's.
+    const afterLast = toI32(toU32(lt) + 1);
+    const afterGroup = toI32(toU32(groupEnd) + 1);
+    const bodyTokens: SwTok[] = f.hasCommentIn(first, ft) ? f.codeKeep(first, ft) : [];
+    for (const t of f.slice(ft, afterLast)) {
+      bodyTokens.push(t);
+    }
+    if (f.hasCommentIn(afterLast, afterGroup)) {
+      for (const t of f.codeKeep(afterLast, afterGroup)) {
+        bodyTokens.push(t);
+      }
+    }
+    f.removeTokens(first, afterGroup);
     f.insertToks(bodyTokens, first);
     if (addAt >= 0) {
       const indent = f.currentIndentForLine(addAt);

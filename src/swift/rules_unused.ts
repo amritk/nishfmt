@@ -356,6 +356,23 @@ const swUnusedFunctionArguments = (f: SwFormatter): boolean => {
       } else if (a.externalLabelIndex >= 0 && !a.hasExternalLabel) {
         swRemoveInternalLabel(f, a.externalLabelIndex, a.internalLabelIndex);
       } else if (a.externalLabelIndex < 0) {
+        // SwiftFormat looks for the external label past spaces and comments but not a
+        // linebreak, so it takes `x // c` + linebreak + `a:` for one label and writes
+        // `x // c` + `a _:`, three names. nishfmt treats the label before the linebreak as the
+        // external label it is, as SwiftFormat treats `x /* c */ a:`.
+        // Only a name that starts the parameter is a label: in `@A<Int>.Maker` + linebreak +
+        // `fn:`, `Maker` ends an attribute.
+        const el = f.indexBefore(SW_T_NON_SPACE_OR_COMMENT_OR_LINEBREAK, a.internalLabelIndex);
+        const bl = el >= 0 ? f.indexBefore(SW_T_NON_SPACE_OR_COMMENT_OR_LINEBREAK, el) : -1;
+        const opens = bl >= 0 && (f.s(bl) === "(" || f.s(bl) === ",");
+        if (opens && (f.k(el) === SW_IDENT || f.s(el) === "_") && !swIsAttribute(f, el)) {
+          if (f.s(el) === "_") {
+            swRemoveInternalLabel(f, el, a.internalLabelIndex);
+          } else {
+            f.replaceToken(a.internalLabelIndex, SW_IDENT, "_", 0);
+          }
+          continue;
+        }
         f.insert(SW_IDENT, "_", 0, toI32(toU32(a.internalLabelIndex) + 1));
         f.insert(SW_SPACE, " ", 0, toI32(toU32(a.internalLabelIndex) + 1));
       } else {

@@ -210,17 +210,28 @@ comments it removes enter the ledger as a class of their own, dropped comments, 
 drop rules of `samecode.ts` may change. Their other edits still may not change a comment. Each
 `_dropped` case's `.expected` is SwiftFormat 0.64.7's output, and each fails on the branch's
 earlier binary, which kept the comments; each also fails, as a formatter fault, with its rule
-taken off `SW_NET_DROP_RULES` (run for every rule):
+taken off `SW_NET_DROP_RULES` (run for every rule). The cases of redundantNilInit,
+redundantVoidReturnType, redundantLetError, redundantThrows, redundantEmptyView and
+sortTypealiases fail on the binary before them, which removed the comments as SwiftFormat does
+but outside the drop rules, and faulted (main's binary, with no check, passes them). Where a rule's range is narrowed to
+the construct, a case of the comments outside it pins the narrowing: it fails with the whole
+range dropped (`redundant_nil_init_comment`, `redundant_let_error_comment`,
+`duplicate_imports_header_kept`, each run):
 
 - redundantEquatable and redundantMemberwiseInit remove a declaration's range, which
   parseDeclarations extends over its leading comments (Declaration.remove();
   RedundantMemberwiseInit.swift: "the declaration's range which includes leading comments"; it
   keeps an init with a doc comment or a comment in its body)
   (`redundant_equatable_comment_dropped`, `redundant_memberwise_init_comment_dropped`).
-- duplicateImports removes an ImportRange, which parseImports ("Gather comments") extends over
-  the comment lines above the import and the comment after it on its line
+- duplicateImports removes an ImportRange, the import with the comments on its lines
   (`duplicate_imports_comment_dropped`, `duplicate_imports_group_comment_dropped`,
-  `duplicate_imports_sorted_comment_dropped`). Its pass across groups
+  `duplicate_imports_sorted_comment_dropped`). parseImports ("Gather comments") extends the
+  range over the comment lines above the import too, which SwiftFormat removes with it; those
+  may be the file's header or a note on the imports around it, not provably the duplicate's
+  (SwiftFormat's own `testKeepCommentsOnDuplicateImportsAcrossGroups` keeps them across
+  groups), so nishfmt keeps them and removes from the linebreak that starts the import's first
+  line (`duplicate_imports_header_kept`, whose license header SwiftFormat drops; it leaves
+  nishfmt's output unchanged). Its pass across groups
   (removeDuplicateImportsAcrossGroups) keeps a duplicate with a comment instead, as SwiftFormat's
   `testKeepCommentsOnDuplicateImportsAcrossGroups` pins; the port does the same.
 - redundantType removes the type annotation (`: T`, up to the token before `=`, which may be on
@@ -234,6 +245,28 @@ taken off `SW_NET_DROP_RULES` (run for every rule):
   `get` (on the property's `{` line, or on their own lines above `get`) and those on their own
   lines after its `}`; those belong to the property, whose getter survives as its body, and
   nishfmt keeps them (`redundant_get_comment`; SwiftFormat leaves its output unchanged).
+- redundantNilInit removes `= nil` with the comments between `=` and `nil`
+  (`redundant_nil_init_comment_dropped`). SwiftFormat removes from the type on, so also the
+  comments between the type and `=`; those are not provably the value's, and nishfmt keeps
+  them, with the linebreak before an `=` that starts a line (`redundant_nil_init_comment`;
+  SwiftFormat leaves its output unchanged).
+- redundantVoidReturnType removes `-> Void` up to the first token after the type but spaces,
+  so the comments it takes are those between `->` and the end of the type
+  (`redundant_void_return_type_comment_dropped`).
+- redundantLetError removes `let error` with the comments between the two
+  (`redundant_let_error_comment_dropped`). SwiftFormat removes up to the `{`, so also the
+  comments after `error`; those are not provably its own, and nishfmt keeps them
+  (`redundant_let_error_comment`; SwiftFormat leaves its output unchanged).
+- redundantThrows removes a test's `throws` with the comments in `throws(...)` and before its
+  `(` (`redundant_throws_comment_dropped`).
+- redundantEmptyView removes `else { EmptyView() }`, with the comments in the expression, the
+  only place its braces allow one (`redundant_empty_view_comment_dropped`); a comment between
+  the `if` body's `}` and `else` would stay.
+- sortTypealiases removes a repeated type of a composition with the element SwiftFormat groups
+  it with ("Any comments on their own line are grouped with the following element", and those
+  after it on its line) (`sort_typealiases_comment_dropped`). It writes each position's sorted
+  element over the element there and removes the positions of the repeats, so the tokens that
+  vanish are the repeats', and `SwFormatter.lgDropComments` enters their comments as dropped.
 
 Where a SwiftFormat rule deletes the comments of code it rewrites into another form, or writes
 code it does not mean to, nishfmt keeps them (`SwFormatter.removeCode`, which removes the code
@@ -244,6 +277,27 @@ unless said:
 - unusedArguments: a comment between `_` and the removed name, `_ /* c */: Int`
   (`unused_arguments_comment`). The parameter survives, renamed; SwiftFormat leaves
   `_ /* c */ _:` as it is to keep such a comment ("preserving any intervening comments").
+- unusedArguments, two labels on two lines (`x` or `_`, a linebreak, then the unused name,
+  with or without a comment between): SwiftFormat looks for the external label past spaces and
+  comments but not a linebreak (parseFunctionDeclarationArguments), takes the name for the only
+  label, and writes `x` + `a _:`, three names, which is no longer Swift. nishfmt takes the label
+  before the linebreak for the external label it is, as SwiftFormat takes `x /* c */ a:`, and
+  writes `x _:` or `_:`, the comment kept where `_ /* c */ a:` keeps it (`_ // c` + `: Int`,
+  which leadingDelimiters makes `_: // c` + `Int`) (`unused_arguments_label_linebreak`, and
+  `g` of `unused_arguments_comment`, whose `.expected` held SwiftFormat's three names before).
+  Only a name that starts the parameter, after `(` or `,`, is a label: in `@A<Int>.Maker` + a
+  linebreak + `fn:` the name before the linebreak ends an attribute, and SwiftFormat's
+  `@A<Int>.Maker fn _:` stands. Guard case `unused_arguments_attribute_label` (SwiftFormat's
+  output; it passes on main's binary and fails on this change without the `(`/`,` test, which
+  wrote `@GenericContainer<Int>.Maker _:`).
+- redundantPattern: `case let .foo(_, _)` becomes `case .foo`; a comment between the removed
+  `let` and the pattern stays (`redundant_pattern_comment`).
+- redundantSwiftUIGroup: the `Group` goes and its closure's body takes its place, which
+  SwiftFormat takes from the body's first token to its last; the comments before and after
+  those, on their own lines or not, and in `Group ... {`, may as well be the body's, and stay
+  (`redundant_swiftui_group_comment`).
+- typeSugar: `Swift.Optional<Int>` becomes `Int?`; a comment in the removed `Swift.` stays
+  (`type_sugar_swift_prefix_comment`).
 - redundantVariable: `let x = v` and `return x` become `return v`; the comments in the removed
   `let x =` and after `return x` stay (`redundant_variable_comment`). SwiftFormat keeps a comment
   between the two ("if there's a comment, we should preserve it").

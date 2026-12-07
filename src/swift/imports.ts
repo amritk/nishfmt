@@ -14,6 +14,7 @@ import { swEndOfAttribute, swEndOfScope, swIsAttribute, swStartOfScope } from ".
 import {
   SW_COMMENT,
   SW_DELIM,
+  SW_END,
   SW_IDENT,
   SW_KEYWORD,
   SW_LINEBREAK,
@@ -615,12 +616,30 @@ const swIsSubset = (a: string[], b: string[]): boolean => {
 };
 
 /**
- * Removes the import in [lo, hi), a duplicate, with its own comments: parseImports extends an
- * import's range over the comment lines above it and the comment after it on its line, and
- * SwiftFormat removes the range whole.
+ * Removes the import in [lo, hi), a duplicate, with the comments on its lines. parseImports
+ * extends an import's range over the comment lines above it, and SwiftFormat removes the range
+ * whole; those lines may be the file's header or a note on the imports around, not provably the
+ * duplicate's own (SwiftFormat's own testKeepCommentsOnDuplicateImportsAcrossGroups keeps them
+ * across groups), so nishfmt keeps them and removes from the linebreak that starts the import's
+ * first line.
  */
 const swRemoveImport = (f: SwFormatter, lo: i32, hi: i32): void => {
-  f.dropTokens(lo, hi);
+  const code = f.indexInType(SW_T_NON_SPACE_OR_COMMENT_OR_LINEBREAK, lo, hi);
+  let from = lo;
+  // The last linebreak before the import's first token outside a block comment, walking back.
+  let depth = 0;
+  for (let j = sub32(code, 1); code > lo && j > lo && j < f.count(); j = sub32(j, 1)) {
+    const k = f.k(j);
+    if (k === SW_END && f.s(j) === "*/") {
+      depth = add32(depth, 1);
+    } else if (k === SW_START && f.s(j) === "/*") {
+      depth = sub32(depth, 1);
+    } else if (k === SW_LINEBREAK && depth === 0) {
+      from = j;
+      break;
+    }
+  }
+  f.dropTokens(from, hi);
 };
 
 /** Where import r's range starts now (duplicateImports). */

@@ -172,7 +172,9 @@ const swRemoveEffect = (f: SwFormatter, effect: string, fd: SwFuncDecl): void =>
   if (toI32(toU32(endIndex) + 1) < f.count() && f.k(toI32(toU32(endIndex) + 1)) === SW_SPACE) {
     endIndex = toI32(toU32(endIndex) + 1);
   }
-  f.removeTokens(effectIndex, toI32(toU32(endIndex) + 1));
+  // The effect goes on purpose with the comments in it, those in `throws(...)` and between
+  // `throws` and its `(`.
+  f.dropTokens(effectIndex, toI32(toU32(endIndex) + 1));
 };
 
 /** noForceTryInTests. */

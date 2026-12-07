@@ -770,6 +770,26 @@ export class SwFormatter {
     this.lgDrop = false;
   }
 
+  /**
+   * Enters the comments among `toks` in the ledger as dropped rather than removed, for a rule
+   * whose edits remove them along with other tokens and never write them back, as SwiftFormat
+   * drops them on purpose with the construct they belong to (sortTypealiases' repeated type,
+   * whose tokens go where another element's are written in their place). Call it once for each
+   * such comment, before or after the edits: the comment class gains what they will take, the
+   * dropped class loses it (samecode.ts allows that only of the drop rules).
+   */
+  lgDropComments(toks: SwTok[]): void {
+    for (const t of toks) {
+      if (swNetClass(t.k, t.s) !== SW_NET_COMMENT) {
+        continue;
+      }
+      this.lgAdd(t.k, t.s, true);
+      this.lgDrop = true;
+      this.lgAdd(t.k, t.s, false);
+      this.lgDrop = false;
+    }
+  }
+
   /** Whether a comment token lies in [lo, hi). */
   hasCommentIn(lo: i32, hi: i32): boolean {
     for (let j = lo < 0 ? 0 : lo; j < hi && j < this.count(); j++) {
