@@ -58,7 +58,17 @@ against clang-format's behaviour and source.
     NamespaceEndCommentsFixer runs before the sorter, a namespace that
     dropping one leaves a single line long still gets its end comment
     (`Formatter.endCommentsBeforeDedup`;
-    `tests/cases/cpp/using_repeated_dropped.cpp`);
+    `tests/cases/cpp/using_repeated_dropped.cpp`), ended with a newline
+    where code follows the `}` on its line, as computeEndCommentText's
+    AddNewline ends it, so the code starts the next line rather than
+    falling into the comment
+    (`tests/cases/cpp/using_repeated_dropped_code_after_brace.cpp`). The
+    comments before the `using` are those clang-format's flushComments
+    puts on its line: every comment on the source line before it, two
+    block comments as well as one
+    (`tests/cases/cpp/using_repeated_two_leading_block_comments.cpp`;
+    `tests/cases/cpp/leading_block_comments_join_code.cpp` for any
+    statement, where nishfmt gave the comments a line of their own);
   - a namespace end marker right after a `}` (or `};`) may go: after any
     `}`, one of clang-format's own shape (`// namespace a`, `// end of
     anonymous namespace`) or one that says nothing but the names
@@ -70,11 +80,15 @@ against clang-format's behaviour and source.
     Which `}` closes a namespace the comparison reads from the braces
     outside directives, each `#if` branch from the braces open at the
     `#if`, and on, after the `#endif`, from those open at the end of its
-    first branch, as clang-format's first pass reads them (`CppBraces`). A
-    comment after the replaced one on its line is a fault: clang-format
-    ends its end comment with a newline there and keeps that comment, which
-    nishfmt joins to the end comment
-    (`tests/cases/cpp/fault_namespace_end_comment_then_comment.cpp`).
+    first branch, as clang-format's first pass reads them (`CppBraces`).
+    Where a comment or code follows the replaced comment on its line
+    (`} /* prose */ // more`), clang-format ends its end comment with a
+    newline (AddNewline: EndCommentNextTok, the token past the replaced
+    comment, has no newline before it), so what followed starts the next
+    line, a line comment aligned under the end comment as its
+    continuation; nishfmt makes the same replacement in the text before it
+    formats (`Formatter.insertContinuedEndComments`;
+    `tests/cases/cpp/namespace_end_comment_then_comment.cpp`).
 
   When a `#` stands in code, which clang-format may move to the start of a
   line and so make a directive, the directives are not compared. A
@@ -217,6 +231,9 @@ and on main alike:
 - a stray `// clang-format on` keeps the blank lines before it
   (computeNewlines), where nishfmt collapses them;
 - `}  /* blk */` then `// c1` under a namespace: `// c1` goes to column 0;
+- a goto label after a comment on its line, `/* a */ label:`, which
+  clang-format keeps on one line, and a comment between an access keyword
+  and its colon, `public /* b */:`, which nishfmt spaces from the colon;
 - a `#pragma mark` line past the limit with a `.` in it: its `#pragma   mark`
   spacing is normalized, where clang-format, finding no layout, keeps it.
 
@@ -229,6 +246,18 @@ left as written. `tests/cases/block_comment_before_closer_no_layout.cpp`
 guards that last part: it passes on main 22b6162 too, and fails when the
 column past the comment is taken to be the line's indent, a one-line
 mutation that was run.
+
+Comments that start a line and code that follows them on it are one line,
+as clang-format's flushComments makes them, and the line is read by its
+first token past them: `/* c */ namespace n {` is a namespace, its body not
+indented and its `}` given an end comment
+(`tests/cases/cpp/leading_comment_namespace.cpp`), and `/* c */ public:` an
+access specifier, outdented as clang-format's LT_AccessModifier is, since
+its annotator makes the colon an inheritance colon after an access keyword
+(`tests/cases/cpp/leading_comment_access_specifier.cpp`; `/* c */ public
+slots:` is not one, and keeps its indent). `export namespace n {` is a
+namespace too, as clang-format's kw_export reads it
+(`tests/cases/cpp/export_namespace.cpp`).
 
 A namespace's name is read as clang-format's parseNamespace reads it:
 identifiers, `::`, `.`, `inline`, and `[...]` and `(...)` whole. A keyword

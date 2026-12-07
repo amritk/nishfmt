@@ -1,0 +1,17 @@
+namespace k {
+int y;
+int z;
+} // namespace k
+  // and a line comment after it
+int w;
+
+namespace m {
+int y;
+int z;
+}; // namespace m
+/* more */ int v;
+
+namespace {
+int y;
+} // namespace
+  // still replaced

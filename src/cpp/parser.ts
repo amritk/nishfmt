@@ -565,13 +565,19 @@ export class Parser {
       any = true;
     }
     while (this.cur() === K_COMMENT && this.first < 0) {
-      // `/* x */ code` on one line belongs to the code.
+      // `/* x */ code` on one line belongs to the code, and so does
+      // `/* x */ /* y */ code`: clang-format's flushComments starts a new
+      // line only at a comment on a new line, and again before the next
+      // token only when that token is on a new line (NewlineBeforeNext).
       const p = this.pos;
       if (p >= 2147483647) {
         fault();
         return any;
       }
-      const n = p + 1;
+      let n = p + 1;
+      while (n < d.ntok && psAt(d.kind, n) === K_COMMENT && psAt(d.nl, n) === 0) {
+        n = add32(n, 1);
+      }
       if (
         psByte1(d, p) === 42 &&
         n < d.ntok &&
@@ -856,8 +862,9 @@ export class Parser {
     if (this.first < 0 && this.flushComments()) {
       return;
     }
-    // `/* c */ if (...)`: clang-format adds the comments to the line and
-    // dispatches on the statement's keyword.
+    // `/* c */ if (...)`, `/* c */ namespace n {`, `/* c */ public:`:
+    // clang-format adds the comments to the line and dispatches on the
+    // statement's keyword.
     if (this.first < 0 && this.cur() === K_COMMENT) {
       let i = this.pos;
       while (i < psLast(d) && psAt(d.kind, i) === K_COMMENT && (i === this.pos || psAt(d.nl, i) === 0)) {
@@ -866,7 +873,17 @@ export class Parser {
       const ki = psAt(d.kind, i);
       if (
         psAt(d.nl, i) === 0 &&
-        (ki === KW_IF || ki === KW_WHILE || ki === KW_FOR || ki === KW_SWITCH || ki === KW_DO || ki === KW_TRY)
+        (ki === KW_IF ||
+          ki === KW_WHILE ||
+          ki === KW_FOR ||
+          ki === KW_SWITCH ||
+          ki === KW_DO ||
+          ki === KW_TRY ||
+          ki === KW_NAMESPACE ||
+          ((ki === KW_INLINE || ki === KW_EXPORT) && psAt(d.kind, psNext(i)) === KW_NAMESPACE) ||
+          ki === KW_PUBLIC ||
+          ki === KW_PROTECTED ||
+          ki === KW_PRIVATE)
       ) {
         while (this.pos < i) {
           this.push();
@@ -1008,7 +1025,13 @@ export class Parser {
         this.parseTry();
         return;
       case KW_EXPORT:
-        // clang-format's kw_export: `export module ...;`, `export import ...;`.
+        // clang-format's kw_export: `export namespace n {` is a namespace.
+        if (this.peek(1) === KW_NAMESPACE) {
+          this.push();
+          this.parseNamespace();
+          return;
+        }
+        // And `export module ...;`, `export import ...;`.
         if ((this.peek(1) === CW_MODULE || this.peek(1) === CW_IMPORT) && this.moduleEndsPlain()) {
           this.push();
           while (this.cur() === K_COMMENT) {
