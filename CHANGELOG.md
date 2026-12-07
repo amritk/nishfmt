@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.5.0](https://github.com/amritk/nishfmt/compare/v0.4.0...v0.5.0) (2026-12-07)
+
+
+### ⚠ BREAKING CHANGES
+
+* **ruby:** with no .rubocop.yml, or one asking for a TargetRubyVersion other than 3.3, Ruby files are skipped and the run exits 1, as rubocop -a would report offenses nishfmt does not fix.
+
+### Features
+
+* format files the reference tools reject only for strictness ([#91](https://github.com/amritk/nishfmt/issues/91)) ([7177f59](https://github.com/amritk/nishfmt/commit/7177f59a3c91182ad49762314a3d0a7ee4261462))
+* **kotlin:** format KDoc links ktfmt rejects, and reuse a layout's parse ([#90](https://github.com/amritk/nishfmt/issues/90)) ([6ada648](https://github.com/amritk/nishfmt/commit/6ada648624e1628f0cf7da3ae796528f2a698881))
+* **ruby:** follow .rubocop.yml, RuboCop's walk, errors and exit status ([#92](https://github.com/amritk/nishfmt/issues/92)) ([4bf1edc](https://github.com/amritk/nishfmt/commit/4bf1edc9f312d74f96f7c705832ef9a2caae316c))
+
+
+### Bug Fixes
+
+* **cpp:** keep a compound requirement's `;` after its noexcept ([#99](https://github.com/amritk/nishfmt/issues/99)) ([e81cff6](https://github.com/amritk/nishfmt/commit/e81cff6a31c0cfc759418947cd07cdf6887cade2))
+* **cpp:** parse `if consteval` and `if !consteval` as clang-format does ([#100](https://github.com/amritk/nishfmt/issues/100)) ([a37668d](https://github.com/amritk/nishfmt/commit/a37668d731553cd533588a50653ecdbc8030b18e))
+* **cpp:** read no declaration name in a #pragma line as clang-format does ([#101](https://github.com/amritk/nishfmt/issues/101)) ([e0e55e1](https://github.com/amritk/nishfmt/commit/e0e55e1ec39c61fe1df1f38ae10b44e975155558))
+* **dart:** port beginToken of cascade sections and the pre-2.14 &gt;&gt;&gt; scan ([#94](https://github.com/amritk/nishfmt/issues/94)) ([47f334b](https://github.com/amritk/nishfmt/commit/47f334b06b9fe9a9cfc643bf8e93459fc1aaabdd))
+* match each reference formatter on its own language's source tree ([#88](https://github.com/amritk/nishfmt/issues/88)) ([814ca57](https://github.com/amritk/nishfmt/commit/814ca571e3938b5ad5be6d02ffb0c62ac384c866))
+* never change what the code does, and check every output against its input ([#93](https://github.com/amritk/nishfmt/issues/93)) ([c42c871](https://github.com/amritk/nishfmt/commit/c42c871ef815537cc70fac0a572cbbb895b66c04))
+* **ruby:** skip a file whose corrections outgrow a work bound ([#98](https://github.com/amritk/nishfmt/issues/98)) ([0a1895b](https://github.com/amritk/nishfmt/commit/0a1895b6135a95165e46cc061f6eb26b860c5bb0))
+* **rust:** read a ( after } by where its statement started ([#95](https://github.com/amritk/nishfmt/issues/95)) ([24ba65a](https://github.com/amritk/nishfmt/commit/24ba65aced3391c8a848ec86b976109ce3acde71))
+* **swift:** keep the comments three rules lost, and the type in `case let Foo.bar` ([#96](https://github.com/amritk/nishfmt/issues/96)) ([724442f](https://github.com/amritk/nishfmt/commit/724442f69135da51c48f458136ae864b9450339b))
+
 ## [0.4.0](https://github.com/amritk/nishfmt/compare/v0.3.0...v0.4.0) (2026-12-02)
 
 
