@@ -433,6 +433,34 @@ const swRedundantBindings = (f: SwFormatter, lo: i32, hi: i32): boolean => {
   return !isEmpty;
 };
 
+/**
+ * Whether the tokens from `lo` up to the `.` at `dot` are a type: names joined by `.`, each
+ * with generic arguments or none, with spaces, linebreaks and comments between.
+ */
+const swIsTypeBefore = (f: SwFormatter, lo: i32, dot: i32): boolean => {
+  let j = lo;
+  let name = true;
+  while (j >= 0 && j < dot) {
+    if (name) {
+      if (f.k(j) !== SW_IDENT) {
+        return false;
+      }
+      name = false;
+    } else if (f.tok(j, SW_START, "<")) {
+      j = swEndOfScope(f, j);
+      if (j < 0 || j >= dot) {
+        return false;
+      }
+    } else if (f.op(j, ".", SW_OP_INFIX)) {
+      name = true;
+    } else {
+      return false;
+    }
+    j = f.indexAfter(SW_T_NON_SPACE_OR_COMMENT_OR_LINEBREAK, j);
+  }
+  return j === dot && !name && f.op(dot, ".", SW_OP_INFIX);
+};
+
 /** redundantPattern. */
 export const swRuleRedundantPattern = (f: SwFormatter): void => {
   for (let i = f.enumStart(); i >= 0; i = f.enumNext()) {
@@ -464,9 +492,20 @@ export const swRuleRedundantPattern = (f: SwFormatter): void => {
           const vl = swIndexAfterWhere(f, eos, (g, j) => g.kw(j, "let") || g.kw(j, "var"));
           const oi = f.indexBefore(SW_T_OPERATOR, prevIndex);
           if (vl >= 0 && oi >= 0 && vl < oi) {
-            // The `let` goes; a comment between it and the pattern is not provably its own,
-            // so nishfmt keeps it.
-            f.removeCode(vl, oi);
+            // SwiftFormat removes from the `let` to the `.` before the case name, meaning the
+            // `let` of `case let .foo`. The `let` goes; a comment between it and the pattern is
+            // not provably its own, so nishfmt keeps it. Where a type comes before the `.`
+            // (`case let Foo.bar(_, _)`), SwiftFormat removes the type with the `let` and writes
+            // `case .bar`, which no longer compiles where the value is not a `Foo` (`Any`, a
+            // protocol): nishfmt removes only the `let`, `case Foo.bar`, as SwiftFormat writes
+            // `case Foo.bar(_, _)`. Where anything else stands between them, the `let` is not
+            // the pattern's, and stays.
+            const first = f.indexAfter(SW_T_NON_SPACE_OR_COMMENT_OR_LINEBREAK, vl);
+            if (first === oi) {
+              f.removeCode(vl, oi);
+            } else if (first >= 0 && swIsTypeBefore(f, first, oi)) {
+              f.removeCode(vl, first);
+            }
           }
         }
         continue;

@@ -530,7 +530,35 @@ const swPreferForLoopAt = (f: SwFormatter, forEachIndex: i32): void => {
   toks.push(new SwTok(SW_SPACE, " ", 0));
   toks.push(new SwTok(SW_START, "{", 0));
   const end = inKeyword >= 0 ? inKeyword : open;
-  f.replaceTokens(subjectLo, toI32(toU32(end) + 1), toks);
+  // SwiftFormat replaces everything from the subject to `in` (or `{`) and writes back only the
+  // subject's tokens, so the comments between the subject and `.forEach`, in `forEach (`, and
+  // in the closure's parameters and before its `in` are lost: they belong to code the rule
+  // rewrites, not removes, and nishfmt keeps them after the loop's `{`, as such a comment
+  // stands after `{ ... in` of a closure it leaves.
+  let hi = toI32(toU32(end) + 1);
+  const kept = f.commentsIn(hi > subjectHi ? toI32(toU32(subjectHi) + 1) : hi, hi, f.linebreakLine(subjectLo));
+  const nk = toI32(kept.length);
+  let keepLast = true;
+  if (nk > 0 && kept[nk - 1].k === SW_LINEBREAK) {
+    // The last is a `//` comment: the linebreak after `in` ends it, when one follows.
+    let e = hi;
+    while (f.k(e) === SW_SPACE) {
+      e = toI32(toU32(e) + 1);
+    }
+    if (f.k(e) === SW_LINEBREAK) {
+      keepLast = false;
+      hi = e;
+    }
+  }
+  if (nk > 0) {
+    toks.push(new SwTok(SW_SPACE, " ", 0));
+  }
+  for (let q = 0; q < kept.length; q++) {
+    if (keepLast || q < nk - 1) {
+      toks.push(kept[q]);
+    }
+  }
+  f.replaceTokens(subjectLo, hi, toks);
 };
 
 /** preferForLoop. */

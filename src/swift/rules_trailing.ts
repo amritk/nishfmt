@@ -275,13 +275,32 @@ export const swRuleTrailingClosures = (f: SwFormatter): void => {
       } else {
         continue;
       }
+      // SwiftFormat replaces `(` or `,` up to the closure's `{` (the label, if any) and loses
+      // the comments there, which belong to the argument it rewrites: nishfmt keeps a block
+      // comment before the trailing closure's `{`, and leaves the call alone where a `//`
+      // comment would have to stand there, which would end the line before the closure.
+      let lineComment = false;
+      for (let j = startIndex; j < openingBrace; j++) {
+        if (f.tok(j, SW_START, "//")) {
+          lineComment = true;
+        }
+      }
+      if (lineComment) {
+        continue;
+      }
       const wasParen = startIndex === open;
+      const toks: SwTok[] = wasParen
+        ? [new SwTok(SW_SPACE, " ", 0)]
+        : [new SwTok(SW_END, ")", 0), new SwTok(SW_SPACE, " ", 0)];
+      const kept = f.commentsIn(startIndex, openingBrace, 0);
+      for (const t of kept) {
+        toks.push(t);
+      }
+      if (kept.length > 0) {
+        toks.push(new SwTok(SW_SPACE, " ", 0));
+      }
       swRemoveParen(f, closingParen);
-      f.replaceTokens(
-        startIndex,
-        openingBrace,
-        wasParen ? [new SwTok(SW_SPACE, " ", 0)] : [new SwTok(SW_END, ")", 0), new SwTok(SW_SPACE, " ", 0)],
-      );
+      f.replaceTokens(startIndex, openingBrace, toks);
       continue;
     }
     if (count < 2) {

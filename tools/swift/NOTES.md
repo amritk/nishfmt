@@ -292,6 +292,39 @@ unless said:
   wrote `@GenericContainer<Int>.Maker _:`).
 - redundantPattern: `case let .foo(_, _)` becomes `case .foo`; a comment between the removed
   `let` and the pattern stays (`redundant_pattern_comment`).
+- redundantPattern removes from the `let` up to the operator before the case name
+  (`varOrLetIndex ..< operatorIndex`), meant for the `.` of `case let .foo`. With a type
+  before the `.`, `case let Foo.bar(_, _)`, that range holds the type, and SwiftFormat
+  writes `case .bar`, which no longer compiles where the value is not a `Foo`: on an `Any`,
+  `case Foo.bar` matches through a cast, and `case .bar` is "type 'Any' has no member
+  'bar'" (checked with Swift 6.2's compiler). nishfmt removes only the `let` and keeps the
+  type, generic arguments and all, as SwiftFormat writes `case Foo.bar(_, _)` (no `let`):
+  `case Foo.bar` (`redundant_pattern_type`, which fails on main's binary; SwiftFormat writes
+  `case .bar` for it, and leaves nishfmt's output unchanged). Where anything but a type
+  stands between the `let` and the `.`, the `let` is not the pattern's and stays.
+- preferForLoop replaces everything from the loop's subject to the closure's `in` (or `{`)
+  with `for x in subject {`, so the comments between the subject and `.forEach`, around
+  `forEach(`, and in the closure's parameters and before `in` are lost. The rule rewrites
+  that code rather than removing it, so nishfmt keeps them after the loop's `{`, where a
+  comment after a closure's `in` stays, and a `//` comment ends that line
+  (`prefer_for_loop_comment`).
+- nestedIf with comment lines between the two ifs replaces what lies between the nested
+  condition and its `{`, and between the outer condition and the nested one, so it loses a
+  comment after the nested `if` (`if /* c */ b`) or before its `{` (`b // c`); without
+  comment lines it keeps them. nishfmt keeps them on the nested condition's lines, before
+  and after it (`nested_if_condition_comment`).
+- trailingClosures replaces `(` or `,` up to the closure's `{` (with the label it drops), so
+  it loses the comments there. nishfmt keeps a block comment before the trailing closure's
+  `{` (`trailing_closures_comment`; SwiftFormat writes `async /* c */ { ... }` itself for a
+  comment before the `(`), and leaves the call alone where a `//` comment stands there, which
+  would end the line before the closure (`trailing_closures_line_comment`, which SwiftFormat
+  converts, dropping the comment). Guard: `trailing_closures_comment_in_closure`, a `//`
+  comment inside the closure and after the call, both converted; it passes on main's binary
+  and fails with the comment scan running to the `)` instead of the `{`.
+
+These three were found by inserting `/* c */` and `// c` at each token boundary of small
+inputs each rule rewrites: main's binary faulted on 93 of 1332 variants, this one on none,
+and changes no variant it matched SwiftFormat on but the kept type of `case let Foo.bar`.
 - redundantSwiftUIGroup: the `Group` goes and its closure's body takes its place, which
   SwiftFormat takes from the body's first token to its last; the comments before and after
   those, on their own lines or not, and in `Group ... {`, may as well be the body's, and stay

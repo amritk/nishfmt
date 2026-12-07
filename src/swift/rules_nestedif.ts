@@ -313,7 +313,27 @@ const swMergeNestedIf = (f: SwFormatter, ifIndex: i32): boolean => {
     if (ci.length !== 0) {
       indented.push(new SwTok(SW_SPACE, ci, 0));
     }
-    const bodyBreak: SwTok[] = [new SwTok(SW_LINEBREAK, "\n", line)];
+    // SwiftFormat replaces what lies between the nested condition and its `{`, and between the
+    // outer condition and the nested one, which takes in the nested `if`; the comments there
+    // that are not the comment lines it writes back (`if /* c */ b`, `b // c` + `{`) belong to
+    // the nested condition, which the rule keeps, and are lost by accident. nishfmt keeps them
+    // on the condition's lines, before and after it.
+    const bodyBreak: SwTok[] = [];
+    const after = f.commentsIn(toI32(toU32(nce) + 1), nbs, line);
+    if (after.length > 0) {
+      bodyBreak.push(new SwTok(SW_SPACE, " ", 0));
+    }
+    for (let q = 0; q < after.length; q++) {
+      const t = after[q];
+      if (t.k !== SW_LINEBREAK) {
+        bodyBreak.push(t);
+      } else if (q + 1 < after.length) {
+        for (const u of indented) {
+          bodyBreak.push(u);
+        }
+      }
+    }
+    bodyBreak.push(new SwTok(SW_LINEBREAK, "\n", line));
     if (outerIndent.length !== 0) {
       bodyBreak.push(new SwTok(SW_SPACE, outerIndent, 0));
     }
@@ -329,6 +349,21 @@ const swMergeNestedIf = (f: SwFormatter, ifIndex: i32): boolean => {
       for (const t of indented) {
         sep.push(t);
       }
+    }
+    const before = f.commentsIn(toI32(toU32(nested) + 1), ncs, line);
+    let endsLine = true;
+    for (const t of before) {
+      endsLine = t.k === SW_LINEBREAK;
+      if (!endsLine) {
+        sep.push(t);
+      } else {
+        for (const u of indented) {
+          sep.push(u);
+        }
+      }
+    }
+    if (!endsLine) {
+      sep.push(new SwTok(SW_SPACE, " ", 0));
     }
     f.replaceTokens(toI32(toU32(oce) + 1), ncs, sep);
   }

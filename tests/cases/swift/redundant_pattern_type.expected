@@ -1,0 +1,11 @@
+func f(_ x: Any) -> Int {
+    switch x {
+    case Foo.bar: return 1
+    case Outer.Foo.baz: return 2
+    case /* c */ Box<Int>.some: return 3
+    case .qux: return 4
+    default: return 0
+    }
+}
+
+if case Foo.bar = x {}

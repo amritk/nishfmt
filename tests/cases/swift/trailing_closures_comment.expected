@@ -1,0 +1,4 @@
+func f() {
+    DispatchQueue.main.async /* label */ { print(1) }
+    DispatchQueue.main.async /* colon */ { print(2) }
+}

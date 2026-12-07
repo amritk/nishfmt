@@ -1,0 +1,6 @@
+func f() {
+    DispatchQueue.main.async { // inside
+        print(1)
+    }
+    items.map { $0 + 1 } // after
+}
