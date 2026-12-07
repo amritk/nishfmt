@@ -4,7 +4,18 @@
 // Batsov).
 
 import { fault } from "../core/fault";
-import { NT_ARRAY, NT_DSTR, NT_DSYM, NT_REGEXP, NT_STR, NT_SYM, NT_XSTR } from "./ast";
+import {
+  F_HEREDOC_BODY,
+  F_HEREDOC_END,
+  M_HEREDOC,
+  NT_ARRAY,
+  NT_DSTR,
+  NT_DSYM,
+  NT_REGEXP,
+  NT_STR,
+  NT_SYM,
+  NT_XSTR,
+} from "./ast";
 import { RbRewriter } from "./rewriter";
 import { RbSource } from "./source";
 
@@ -104,15 +115,6 @@ export const rbAtOff = (src: RbSource, x: i32, k: i32): i32 => {
 };
 
 /**
- * The comments in [s, e) but those in [ks, ke), each on a line of its own
- * at the indentation of the line `s` is on: what a correction that replaces
- * [s, e) with [ks, ke) would drop (RuboCop's do), for nishfmt's to write
- * above the line.
- */
-export const rbCommentsOutside = (src: RbSource, s: i32, e: i32, ks: i32, ke: i32): string =>
-  rbCommentsBesides(src, s, e, [ks, ke], src.lineStart(src.line(s)));
-
-/**
  * Writes, with `k`, the comments in [s, e) but those in the ranges of
  * `keeps` (pairs of offsets) above the line `s` is on, each on a line of its
  * own at that line's indentation: what a correction that replaces [s, e)
@@ -123,20 +125,42 @@ export const rbCommentsOutside = (src: RbSource, s: i32, e: i32, ks: i32, ke: i3
 export const rbKeepComments = (src: RbSource, k: RbRewriter, s: i32, e: i32, keeps: i32[]): void =>
   rbKeepCommentsAt(src, k, s, s, e, keeps);
 
-/** rbKeepComments, above the line `at` is on rather than the line `s` is on. */
+/**
+ * rbKeepComments, above the line `at` is on rather than the line `s` is on:
+ * every correction that keeps a comment RuboCop's drops writes it here, so
+ * that none lands where a comment line changes the code.
+ */
 export const rbKeepCommentsAt = (src: RbSource, k: RbRewriter, at: i32, s: i32, e: i32, keeps: i32[]): void => {
-  const ls = rbCommentLine(src, at);
-  const kept = rbCommentsBesides(src, s, e, keeps, ls);
-  if (kept.length > 0) {
-    k.insertAfter(ls, ls, kept);
+  if (!rbHasCommentsBesides(src, s, e, keeps)) {
+    return;
   }
+  const ls = rbCommentLine(src, at);
+  k.insertAfter(ls, ls, rbCommentsBesides(src, s, e, keeps, ls));
+};
+
+/** A literal whose text a comment line inside it would become part of. */
+const rbIsLiteral = (src: RbSource, n: i32): boolean => {
+  const t = src.a.type(n);
+  return (
+    t === NT_STR ||
+    t === NT_DSTR ||
+    t === NT_XSTR ||
+    t === NT_DSYM ||
+    t === NT_SYM ||
+    t === NT_REGEXP ||
+    (t === NT_ARRAY && src.at(src.a.exS(n)) === 37)
+  );
 };
 
 /**
  * The start of the line that `s` is on or, where a comment line before it
  * would change the code, of the nearest line before it where one would
- * not: a line that a `\` at the end of the one before continues, or that
- * starts inside a string, symbol, regexp or %-array, moves up.
+ * not. A line moves up to the one before it when that one ends in a `\`
+ * (the comment would end the continued line), and to the first line of a
+ * string, symbol, regexp or %-array it starts inside, or of a heredoc
+ * whose body or closing line it is (the comment would become text: a
+ * heredoc node's range is its opener alone, and its body is the lines
+ * after).
  */
 export const rbCommentLine = (src: RbSource, s: i32): i32 => {
   const a = src.a;
@@ -149,16 +173,15 @@ export const rbCommentLine = (src: RbSource, s: i32): i32 => {
     }
     let to = l;
     for (const n of src.pre) {
-      const t = a.type(n);
-      const lit =
-        t === NT_STR ||
-        t === NT_DSTR ||
-        t === NT_XSTR ||
-        t === NT_DSYM ||
-        t === NT_SYM ||
-        t === NT_REGEXP ||
-        (t === NT_ARRAY && src.at(a.exS(n)) === 37);
-      if (lit && a.exS(n) < ls && ls < a.exE(n)) {
+      if (!rbIsLiteral(src, n)) {
+        continue;
+      }
+      let inside = a.exS(n) < ls && ls < a.exE(n);
+      const m = a.map(n);
+      if (!inside && a.mapKind(m) === M_HEREDOC) {
+        inside = src.line(a.fS(m, F_HEREDOC_BODY)) <= l && l <= src.line(a.fS(m, F_HEREDOC_END));
+      }
+      if (inside) {
         const nl = src.line(a.exS(n));
         if (nl < to) {
           to = nl;
@@ -179,11 +202,35 @@ export const rbNoRanges = (): i32[] => {
   return r;
 };
 
+/** Whether [s, e) holds a comment outside every range of `keeps`. */
+const rbHasCommentsBesides = (src: RbSource, s: i32, e: i32, keeps: i32[]): boolean => {
+  const commS = src.commS;
+  for (let i = 0; i < commS.length; i++) {
+    const cs = commS[i];
+    if (cs >= s && cs < e && !rbInRanges(cs, keeps)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+/** Whether `x` lies in one of the ranges of `r` (pairs of offsets). */
+const rbInRanges = (x: i32, r: i32[]): boolean => {
+  for (let j = 1; j < r.length && j < 2147483640; j += 2) {
+    if (x >= r[j - 1] && x < r[j]) {
+      return true;
+    }
+  }
+  return false;
+};
+
 /**
- * rbCommentsOutside, keeping the comments in any range of `keeps` (pairs of
- * offsets), at the indentation of the line that starts at `ls`.
+ * The comments in [s, e) but those in any range of `keeps` (pairs of
+ * offsets), each on a line of its own at the indentation of the line that
+ * starts at `ls`: what a correction that replaces [s, e) with the code of
+ * `keeps` would drop (RuboCop's do), for nishfmt's to write above the line.
  */
-export const rbCommentsBesides = (src: RbSource, s: i32, e: i32, keeps: i32[], ls: i32): string => {
+const rbCommentsBesides = (src: RbSource, s: i32, e: i32, keeps: i32[], ls: i32): string => {
   let ind = ls;
   while (ind < src.n && (src.at(ind) === 32 || src.at(ind) === 9)) {
     ind++;
@@ -198,13 +245,7 @@ export const rbCommentsBesides = (src: RbSource, s: i32, e: i32, keeps: i32[], l
     if (cs < s || cs >= e) {
       continue;
     }
-    let kept = false;
-    for (let j = 1; j < keeps.length && j < 2147483640; j += 2) {
-      if (cs >= keeps[j - 1] && cs < keeps[j]) {
-        kept = true;
-      }
-    }
-    if (kept) {
+    if (rbInRanges(cs, keeps)) {
       continue;
     }
     const t = src.src(cs, ce);

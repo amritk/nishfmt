@@ -5,7 +5,7 @@
 
 import { NT_CVAR, NT_CVASGN, NT_GVAR, NT_GVASGN, NT_IF, NT_IVAR, NT_IVASGN, NT_LVAR, NT_LVASGN, V_NIL } from "../ast";
 import { RbCop } from "../cop";
-import { rbCommentsOutside } from "../help";
+import { rbKeepComments } from "../help";
 import { RbRewriter } from "../rewriter";
 import { RbSource } from "../source";
 import { scnIfBranch } from "./style_cond_help";
@@ -33,15 +33,12 @@ const soaName = (src: RbSource, n: i32): string => src.a.text(src.a.kid(n, 0));
 
 /**
  * RuboCop drops the comments of `n` but those of the value it keeps,
- * `v`; nishfmt writes them on lines of their own above `n`'s line.
+ * `v`; nishfmt writes them on lines of their own above `n`'s line
+ * (rbKeepComments).
  */
 const soaKeepComments = (src: RbSource, k: RbRewriter, n: i32, v: i32): void => {
   const a = src.a;
-  const kept = rbCommentsOutside(src, a.exS(n), a.exE(n), a.exS(v), a.exE(v));
-  if (kept.length > 0) {
-    const ls = src.lineStart(src.line(a.exS(n)));
-    k.insertBefore(ls, ls, kept);
-  }
+  rbKeepComments(src, k, a.exS(n), a.exE(n), [a.exS(v), a.exE(v)]);
 };
 
 export class CopStyleOrAssignment {

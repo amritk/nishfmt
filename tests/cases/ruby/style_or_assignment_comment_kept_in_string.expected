@@ -1,0 +1,14 @@
+# frozen_string_literal: true
+
+value = nil
+# default
+label = "a
+b" + (value ||= 2).to_s
+other = nil
+# fallback
+puts <<~FIRST, <<~SECOND
+  a
+FIRST
+  #{other ||= 4}
+SECOND
+puts label, value, other

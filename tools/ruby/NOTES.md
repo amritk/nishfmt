@@ -46,7 +46,7 @@ nothing and reports no offense:
 
 Each fails on main (4bf1edc), which writes what RuboCop writes. The
 comments of an expression a correction replaces go above its line through
-`rbCommentsOutside` (`src/ruby/help.ts`). For each,
+`rbKeepComments` (`src/ruby/help.ts`), as below. For each,
 `rubocop -a` on the nearest form written by hand (the comment above the
 statement; `trailing words` inside the `=begin` comment) gives the same
 output as nishfmt.
@@ -69,11 +69,16 @@ and here (the file is left as it is); RuboCop writes `# =enil` for one.
 
 More corrections drop comments, found where the check fired on corpus-lang
 (main wrote RuboCop's output for them). nishfmt's ports keep the words the
-same way, above the line of the code they replace (`rbKeepComments`,
-`src/ruby/help.ts`), or above the first line of the statement where that
-line is continued by a `\` or starts inside a string, symbol, regexp or
-%-array, which a comment line would change. `rubocop -a` leaves each output
-unchanged, and each case fails on main (4bf1edc):
+same way, above the line of the code they replace. Every port that keeps a
+comment writes it through `rbKeepComments` (`src/ruby/help.ts`), and
+`rbCommentLine` picks the line: where a comment line above it would change
+the code, the line moves up, past a line continued by a `\` (the comment
+would end the continued line: `puts \` / `# c` / `x += 2` is a bare `puts`
+and a statement) and to the first line of a string, symbol, regexp or
+%-array the line starts inside or of a heredoc whose body or closing line it
+is (the comment would become text; a heredoc node's range is its opener
+alone). `rubocop -a` leaves each output unchanged, and each case fails on
+main (4bf1edc):
 
 | Case | RuboCop | nishfmt | Reference bug or intended |
 | --- | --- | --- | --- |
@@ -85,7 +90,30 @@ unchanged, and each case fails on main (4bf1edc):
 | `layout_space_after_not_comment_kept.rb` | `! # c` / `y` becomes `!y`, without the comment; Style/BlockDelimiters puts one there (`(a \|\| !x.all? { ... }) # c` past the line limit, `test/ruby/test_yjit.rb`) | the comment above the line | a bug: the space removed holds the comment |
 
 A comment written above a line inside a heredoc's body would become text,
-and the check faults.
+and the check faults. These cases pin where the comment goes, each failing
+on the branch head before it (5843dce), where Style/SelfAssignment,
+OrAssignment and TrivialAccessors wrote it above the line of their node
+itself and `rbCommentLine` took a heredoc's range for its opener alone; the
+expected output is the comment above the statement's first line, and
+`rubocop -a` leaves it unchanged:
+
+| Case | The branch head before it |
+| --- | --- |
+| `style_self_assignment_comment_kept_continued.rb` | `puts \` / `# plus one` / `total += 2`: prints an empty line where the input prints 3 |
+| `style_or_assignment_comment_kept_continued.rb` | `puts \` / `# default` / `value \|\|= 2`, as above |
+| `style_trivial_accessors_comment_kept_continued.rb` | `return \` / `# the name` / `attr_reader :name`: returns `nil` |
+| `style_self_assignment_comment_kept_in_string.rb` | the comment inside `"a` / `b"` and inside a heredoc's body: a formatter fault, the file skipped |
+| `style_or_assignment_comment_kept_in_string.rb` | the same, in the second of two heredocs on one line |
+| `style_trivial_accessors_comment_kept_in_string.rb` | the same, for a `def` interpolated in a string and in a heredoc |
+| `lint_literal_in_interpolation_comment_kept_heredoc.rb` | `#{2 # two` / `}` in a heredoc: the comment in its body, a formatter fault |
+| `lint_redundant_splat_expansion_comment_kept_heredoc.rb` | the same for `when *[1, # one` and Layout/SpaceAfterNot's `! # negated` in a heredoc's interpolations |
+
+Style/SoleNestedConditional alone writes the comments it keeps elsewhere:
+where RuboCop's `correct_for_comment` writes those it moves, just before the
+outer `if` keyword. That is always code (inside an interpolation it stays
+code), and a `\` before an `if` that is not a modifier follows a token after
+which the newline that ends the comment is ignored (`x = \` / `# c` /
+`if a && b` parses as before).
 
 ### Comments of code removed by design
 

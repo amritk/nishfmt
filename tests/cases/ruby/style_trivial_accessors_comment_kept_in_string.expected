@@ -1,0 +1,12 @@
+# frozen_string_literal: true
+
+# A class whose accessors are defined in strings.
+class Holder
+  # the name
+  label = "a
+  #{attr_writer :name}"
+  # the size
+  puts <<~TEXT, label
+    #{attr_reader :size}
+  TEXT
+end
