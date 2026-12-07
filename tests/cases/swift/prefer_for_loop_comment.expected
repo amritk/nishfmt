@@ -1,0 +1,17 @@
+func f() {
+    for item in items { /* subject */
+        print(item)
+    }
+    for item in items { /* call */
+        print(item)
+    }
+    for item in items { // element
+        print(item)
+    }
+    for (a, b) in pairs { /* second */
+        print(a, b)
+    }
+    for item in items { // anonymous
+        print(item)
+    }
+}

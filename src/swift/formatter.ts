@@ -879,6 +879,70 @@ export class SwFormatter {
     return keep;
   }
 
+  /**
+   * The comments in [lo, hi), for a rule that rewrites the code there and writes them back
+   * elsewhere: each after a space but the first and those that start a line, a `//` comment
+   * followed by a linebreak of line `line`. Spaces and linebreaks between comments are not kept.
+   */
+  commentsIn(lo: i32, hi: i32, line: i32): SwTok[] {
+    const out: SwTok[] = [];
+    let depth = 0;
+    let inLine = false;
+    let lastK = SW_LINEBREAK; // the kind of out's last token
+    let heldLo = -1; // where the spaces in a `//` comment line not yet known to end it start
+    for (let j = lo < 0 ? 0 : lo; j < hi && j < this.count(); j++) {
+      const k = this.k(j);
+      const s = this.s(j);
+      if (inLine) {
+        if (k === SW_LINEBREAK) {
+          out.push(new SwTok(SW_LINEBREAK, "\n", line));
+          lastK = SW_LINEBREAK;
+          inLine = false;
+          heldLo = -1;
+        } else if (k === SW_SPACE) {
+          if (heldLo < 0) {
+            heldLo = j;
+          }
+        } else {
+          for (let q = heldLo; q >= 0 && q < j; q++) {
+            out.push(new SwTok(this.k(q), this.s(q), this.a(q)));
+          }
+          heldLo = -1;
+          out.push(new SwTok(k, s, this.a(j)));
+          lastK = k;
+        }
+        continue;
+      }
+      if (depth > 0) {
+        out.push(new SwTok(k, s, this.a(j)));
+        lastK = k;
+        if (k === SW_END && s === "*/") {
+          depth = depth - 1;
+        } else if (k === SW_START && s === "/*") {
+          depth = add32(depth, 1);
+        }
+        continue;
+      }
+      if (k === SW_START && (s === "//" || s === "/*")) {
+        if (lastK !== SW_LINEBREAK) {
+          out.push(new SwTok(SW_SPACE, " ", 0));
+        }
+        out.push(new SwTok(k, s, this.a(j)));
+        lastK = k;
+        if (s === "//") {
+          inLine = true;
+        } else {
+          depth = 1;
+        }
+      }
+    }
+    if (inLine) {
+      // A `//` comment that runs to hi: its line ends here.
+      out.push(new SwTok(SW_LINEBREAK, "\n", line));
+    }
+    return out;
+  }
+
   /** replaceTokens(in: lo ..< hi, with: toks), but for the comments there, which stay after toks. */
   replaceCode(lo: i32, hi: i32, toks: SwTok[]): void {
     if (!this.hasCommentIn(lo, hi)) {

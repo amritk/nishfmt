@@ -35,8 +35,10 @@
 // simplifyGenericConstraints, the property's comments around a removed
 // `get {`, those before `= nil` or after `let error`, after a redundant
 // pattern's `let`, around a redundant SwiftUI `Group`'s body:
-// SwFormatter.removeCode) or writes other code than it means to
-// (repeatedGuard's `guard a,, b`, modifierOrder dropping a repeated
+// SwFormatter.removeCode; in what preferForLoop, nestedIf and
+// trailingClosures rewrite: SwFormatter.commentsIn) or
+// writes other code than it means to (redundantPattern's type before the case,
+// repeatedGuard's `guard a,, b`, modifierOrder dropping a repeated
 // modifier), the port keeps the comment or the code (tools/swift/NOTES.md,
 // Code check). A rule that breaks its class is a nishfmt bug: the file is
 // left untouched, reported as a formatter fault.
