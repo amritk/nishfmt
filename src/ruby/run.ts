@@ -19,6 +19,16 @@ import { RbTeam } from "./team";
 
 const RB_MAX_ITERATIONS: i32 = 200;
 
+// The code points all passes over one file may inspect together, both
+// inspection loops counted. Each pass holds its source, tokens, AST and
+// rewrites until the file is done, so memory grows with this sum: a file
+// whose corrections keep growing it (deeply nested blocks re-indented and
+// split pass after pass, as in ruby/ruby's benchmark/app_lc_fizzbuzz.rb,
+// where RuboCop itself ends in an infinite loop) would exhaust memory long
+// before RuboCop's loop check stops it. Past the budget the file is left as
+// it is. No corpus file comes near it (tools/ruby/NOTES.md).
+const RB_MAX_WORK: i32 = 8000000;
+
 // RuboCop's AllCops Include patterns (config/default.yml).
 const RB_EXTENSIONS: string =
   ".rb,.arb,.axlsx,.builder,.gemfile,.gemspec,.jb,.jbuilder,.mspec,.opal,.pluginspec,.podspec,.rabl,.rake,.rbw,.ru,.ruby,.schema,.spec,.thor";
@@ -126,6 +136,8 @@ export class RubyEngine {
   scriptFix: boolean = false;
   // The passes run so far over the file, for the ones after the chmod.
   passes: i32 = 0;
+  // The code points those passes inspected (RB_MAX_WORK).
+  work: i32 = 0;
   // The comments of the file and of its output (samecomments.ts).
   keepIn: RbCommentPrint = new RbCommentPrint();
   keepOut: RbCommentPrint = new RbCommentPrint();
@@ -371,6 +383,14 @@ const rbInspectionLoop = (e: RubyEngine, path: string, pts0: i32[], first: boole
   const causes: string[] = [];
   let lastCauses = "";
   for (let it = 0; it < RB_MAX_ITERATIONS; it++) {
+    const len = pts.length;
+    const done = e.work;
+    if (done < 0 || done > RB_MAX_WORK || len > RB_MAX_WORK - done) {
+      e.why = "its corrections outgrow the work bound";
+      res.ok = false;
+      return res;
+    }
+    e.work = add32(done, len);
     const rs = new RbSource(pts, path);
     // A source that does not parse ends RuboCop's loop: the first one is
     // left as it is, and a corrected one is what RuboCop writes, broken.
@@ -488,6 +508,7 @@ export const formatRuby = (e: RubyEngine, path: string, src: u8[], n: i32, out: 
   e.errors = [];
   e.chmod = false;
   e.passes = 0;
+  e.work = 0;
   e.keepDrop = new RbCommentPrint();
   if (n < 0 || n > src.length) {
     fault();

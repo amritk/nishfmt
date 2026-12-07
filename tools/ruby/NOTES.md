@@ -161,6 +161,35 @@ empty pieces counted. `lint_redundant_cop_enable_directive_text_after.rb`
 (already a case) faults when the text after a directive's cops is not
 counted, the one mutation the other guard passes.
 
+## The work bound
+
+Each pass of the inspection loop keeps its source, tokens, AST and rewrites
+until the file is done (Nish frees nothing sooner), so memory grows with the
+code points all passes inspect together, about 100 bytes each. RuboCop runs
+up to 200 passes (`Runner::MAX_ITERATIONS`). A file whose corrections keep
+growing it reaches gigabytes before RuboCop's loop check would stop it:
+ruby/ruby's `benchmark/app_lc_fizzbuzz.rb` (a lambda-calculus FizzBuzz,
+15 KB on one line) grows to 1.5 million code points by pass 30. RuboCop
+1.92.3 never settles it: it runs all 200 passes (131 million code points
+in all, about 5 minutes and 1.1 GB) and reports `Infinite loop detected
+... caused by Layout/BlockAlignment, Layout/IndentationWidth,
+Layout/LineLength`. nishfmt's passes match RuboCop's length for length, and
+main died of memory exhaustion at pass 49 (14 GB in 13 s).
+
+`RB_MAX_WORK` (`src/ruby/run.ts`) caps the sum at 8 million code points,
+both inspection loops counted: past it the file is left as it is, with
+`its corrections outgrow the work bound`, and the run fails, as RuboCop's
+does on such a file. That costs about 0.85 GB at most. The largest sum on
+either corpus is 705101 (`fastlane_fastlane/fastlane_core/spec/itunes_transporter_spec.rb`
+in `repos2.txt`; 537082 in `repos.txt`), so no corpus file comes within a
+factor of 11. The bound also gives up inputs RuboCop does settle, given
+enough passes: `skip_lambda_nesting_outgrows.rb`, reduced from the
+benchmark file and written twice, settles after 98 passes in RuboCop (30 s,
+227 MB), and main formatted it as RuboCop does, in 1.8 s and 1.8 GB; the
+case fails on main, which formats it. Formatting such a file in bounded
+memory would mean freeing each pass's memory, which the cops' state, kept
+in `e.team` across passes, does not allow without a rework.
+
 ## What is not ported
 
 A configuration that asks for any of these leaves the file untouched
