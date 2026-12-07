@@ -151,7 +151,6 @@ import {
   rsExprHasAttrs,
   rsExprInnerBlock,
   rsFirstLineEndsWith,
-  rsIdentStr,
   rsLastLineExtendable,
   rsLoWithAttrs,
 } from "./utils";

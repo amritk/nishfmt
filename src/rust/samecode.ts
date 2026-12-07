@@ -1052,7 +1052,7 @@ const rsSameComments = (a: RsTokens, b: RsTokens): boolean => {
 // The walks' modes: every group walked; an output's, which leaves out the
 // groups it can pair with the input's (RsCodeWalk.emitGroup); an input's,
 // which leaves out the groups the output's left out with the same kind.
-const WM_ALL: i32 = 0;
+// WM_ALL = 0, the field initializer RsCodeWalk.mode writes as a literal.
 const WM_OUT: i32 = 1;
 const WM_IN: i32 = 2;
 
@@ -1091,7 +1091,7 @@ class RsCodeWalk {
   bracketOpen: u64;
   bracketClose: u64;
   // WM_ALL, or what rsKeptCode's walks leave out (emitGroup), with `skip`.
-  mode: i32 = 0;
+  mode: i32 = 0; // WM_ALL
   skip: RsCodeSkip;
   constructor(x: RsCodeToks, p: RsCodePrint, skip: RsCodeSkip) {
     this.x = x;

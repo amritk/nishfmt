@@ -55,7 +55,7 @@ import { rsTrimmedLastLineWidth } from "./comment";
 import { RsCtx } from "./context";
 import { T_RSTR } from "./lexer";
 import { rsStrContentOk } from "./litcheck";
-import { rsFirstLineOpt, rsHasByte, rsIndexOfByte, rsLastLineOpt, rsLines, rsTrim, rsWsLenAt } from "./str";
+import { rsFirstLineOpt, rsHasByte, rsIndexOfByte, rsLastLineOpt, rsTrim, rsWsLenAt } from "./str";
 
 /** rewrite_ident: the snippet of the ident token `tok`. */
 export const rsIdentStr = (ctx: RsCtx, tok: i32): string => {
