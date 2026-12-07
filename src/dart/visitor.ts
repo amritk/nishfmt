@@ -1286,7 +1286,7 @@ export class DtVisitor {
   visitNode(node: i32, context: i32): void {
     const prev = this.parentContext;
     this.parentContext = context;
-    const first = this.a.begOf(node);
+    const first = this.a.v1BegOf(node);
     if (this.cw.hasComments(first)) {
       const comments = this.takeCommentsBefore(first);
       this.begin();

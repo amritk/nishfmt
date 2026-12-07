@@ -2071,7 +2071,7 @@ export class DtsVisitor {
     this.v(this.f(n, 0));
     this.builder.nestExpression(DTS_INDENT_CASCADE, true);
     this.builder.startBlockArgumentNesting();
-    const firstTok = this.a.begOf(dtsAt(sections, 0));
+    const firstTok = this.a.v1BegOf(dtsAt(sections, 0));
     this.writePrecedingCommentsAndNewlines(firstTok);
     this.suppress(firstTok);
     this.builder = this.builder.startBlock(null, false, false);
@@ -2079,7 +2079,7 @@ export class DtsVisitor {
       this.newline();
       this.v(dtsAt(sections, i));
     }
-    const lastTok = this.a.begOf(dtsLastOf(sections));
+    const lastTok = this.a.v1BegOf(dtsLastOf(sections));
     this.writePrecedingCommentsAndNewlines(lastTok);
     this.suppress(lastTok);
     this.builder = this.builder.endBlock(true);
