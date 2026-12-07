@@ -920,9 +920,13 @@ export const rsRewriteMacroDef = (ctx: RsCtx, shape: RsShape, bi: i32, al: i32, 
       const br = branches[k];
       const r = rewriteBranch(ctx, br, armShape, multi);
       const semi = !isRules && br.hi !== atI32(t.hi, br.bodyClose) ? ";" : "";
-      if (r === null && ctx.macroRewriteFailure) {
-        return rsTrim(ctx.snippet(atI32(t.hi, br.bodyOpen), atI32(t.lo, br.bodyClose))) + semi;
-      }
+      // A branch that cannot be formatted fails the list, and the
+      // definition is kept as written (rewrite_macro_def's `return
+      // snippet`). rustfmt's other fallback, which writes such a branch's
+      // body alone and loses its matcher, runs only under
+      // `context.macro_rewrite_failure`, which nothing sets in the fresh
+      // context visit_item gives rewrite_macro_def (get_context), so it is
+      // not ported (tools/rust/NOTES.md).
       return r === null ? null : r + semi;
     },
     ctx.spanAfter(lo, hi, "{"),
