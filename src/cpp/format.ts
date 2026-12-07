@@ -1001,7 +1001,7 @@ export class Formatter {
     if (this.endCommentsInserted) {
       return false;
     }
-    const at: i32[] = []; // source offset, line of the namespace
+    const at: i32[] = []; // source offset, line of the namespace, newline after
     let trigger = false;
     let off = false; // inside a `// clang-format off` region
     let ct = 0;
@@ -1040,6 +1040,10 @@ export class Formatter {
       const end = nrb >= 0 ? nrb : rb;
       at.push(fwAt(d.end, end));
       at.push(o);
+      // computeEndCommentText ends it with a newline when code follows on
+      // the line (`} int a;`), which it would otherwise comment out.
+      const next = fwAdd(end, 1);
+      at.push(next < d.ntok && fwAt(d.kind, next) !== K_EOF && fwAt(d.nl, next) === 0 ? 1 : 0);
       // The comments up to the next code token, directive lines between
       // them included, are read while the `}` line is pending.
       for (let c = fwAdd(end, 1); c < d.ntok && (fwAt(d.kind, c) === K_COMMENT || fwAt(d.inPP, c) === 1); c++) {
@@ -1060,16 +1064,12 @@ export class Formatter {
     this.endCommentsInserted = true;
     const out: u8[] = [];
     let from = 0;
-    for (let i = 0; i < at.length; i += 2) {
+    for (let i = 0; i < at.length && i < 2147483645; i += 3) {
       const e = at[i];
-      if (i + 1 >= at.length || i >= 2147483646) {
-        // (Where `at[i + 1]` or `i += 2` panicked.)
-        fault();
-        return false;
-      }
-      const o = at[i + 1];
+      // (Where `at[i + 2]` panicked, fwAt faults.)
+      const o = fwAt(at, i + 1);
       fwPushBytes(out, d.src, from, e);
-      const text = ` ${this.endCommentText(o)}`;
+      const text = fwAt(at, i + 2) === 1 ? ` ${this.endCommentText(o)}\n` : ` ${this.endCommentText(o)}`;
       for (let k = 0; k < toI32(text.length); k++) {
         out.push(toU8(text.charCodeAt(k)));
       }
@@ -4201,7 +4201,11 @@ export class Formatter {
     const d = this.d;
     let run: i32[] = [];
     let labels: u8[][] = [];
-    const edits: i32[] = []; // triples: replaced range [a, b), source line (-1 deletes)
+    // Triples: replaced range [a, b), then the source line put there, or -1
+    // to delete the range, or -2 - k to put `texts[k]` there (the end
+    // comments endCommentsBeforeDedup adds).
+    const edits0: i32[] = [];
+    const texts: u8[][] = [];
     let off = false;
     for (let l = d.topHead; l >= 0; l = fwAt(d.lSibling, l)) {
       const lf = fwAt(d.lFirst, l);
@@ -4215,7 +4219,7 @@ export class Formatter {
         label = this.usingLabel(f);
       }
       if (!candidate || fwAt(d.nl, lf) > 1 || label.length === 0) {
-        this.endUsingRun(run, labels, edits);
+        this.endUsingRun(run, labels, edits0);
         run = [];
         labels = [];
       }
@@ -4234,10 +4238,11 @@ export class Formatter {
         }
       }
     }
-    this.endUsingRun(run, labels, edits);
-    if (edits.length === 0) {
+    this.endUsingRun(run, labels, edits0);
+    if (edits0.length === 0) {
       return false;
     }
+    const edits = this.endCommentsBeforeDedup(edits0, texts);
     const out: u8[] = [];
     let at = 0;
     for (let i = 0; i < edits.length; i += 3) {
@@ -4258,12 +4263,108 @@ export class Formatter {
       fwPushBytes(out, d.src, at, ea);
       if (src >= 0) {
         fwPushBytes(out, d.src, fwAt(d.start, fwAt(d.lFirst, src)), fwAt(d.end, fwAt(d.lLast, src)));
+      } else if (src <= -2) {
+        const k = fwSub(-2, src);
+        if (k < 0 || k >= texts.length) {
+          fault();
+          return false;
+        }
+        const text = texts[k];
+        fwPushBytes(out, text, 0, toI32(text.length));
       }
       at = eb;
     }
     fwPushBytes(out, d.src, at, d.n);
     d.reset(out, toI32(out.length));
     return true;
+  }
+
+  /**
+   * clang-format's NamespaceEndCommentsFixer runs before its
+   * UsingDeclarationsSorter, so a namespace whose body the sorter shortens
+   * to one line by dropping a repeated using-declaration still gets its end
+   * comment: `edits` (sortUsings's triples) with the insertions of those
+   * end comments merged in.
+   */
+  endCommentsBeforeDedup(edits: i32[], texts: u8[][]): i32[] {
+    const d = this.d;
+    const gone: i32[] = []; // where the deleted lines end
+    for (let i = 0; i < edits.length && i < 2147483640; i += 3) {
+      if (fwAt(edits, i + 2) === -1) {
+        gone.push(fwAt(edits, i + 1));
+      }
+    }
+    if (gone.length === 0 || !this.bracesBalance()) {
+      return edits;
+    }
+    const ins: i32[] = []; // pairs: offset, namespace line
+    for (let l = 0; l < d.nline; l++) {
+      const rb = fwAt(d.lFirst, l);
+      if (fwAt(d.kind, rb) !== P_RBRACE || !this.closesNamespace(l) || fwAt(d.inPP, rb) === 1) {
+        continue;
+      }
+      const o = fwAt(d.lOpen, l);
+      let after = fwAt(d.nxt, rb);
+      if (after >= 0 && fwAt(d.kind, after) === P_SEMI) {
+        after = fwAt(d.nxt, after);
+      }
+      if (after >= 0 || !this.samePPContext(fwAt(d.lLast, o), rb)) {
+        continue;
+      }
+      const body = fwSub(fwSub(l, o), 1);
+      let lost = 0;
+      const from = fwAt(d.end, fwAt(d.lLast, o));
+      const to = fwAt(d.start, rb);
+      for (let g = 0; g < gone.length; g++) {
+        const x = gone[g];
+        if (x > from && x <= to) {
+          lost = fwAdd(lost, 1);
+        }
+      }
+      if (body > 1 && fwSub(body, lost) <= 1) {
+        const nrb = fwAt(d.nxt, rb);
+        ins.push(fwAt(d.end, nrb >= 0 ? nrb : rb));
+        ins.push(o);
+      }
+    }
+    if (ins.length === 0) {
+      return edits;
+    }
+    // Both lists ascend: merged, an insertion first where they meet. The
+    // insertions' texts follow the others in `texts`.
+    const base = toI32(texts.length);
+    for (let j = 1; j < ins.length && j < 2147483640; j += 2) {
+      const text = ` ${this.endCommentText(ins[j])}`;
+      const b: u8[] = [];
+      for (let k = 0; k < toI32(text.length); k++) {
+        b.push(toU8(text.charCodeAt(k)));
+      }
+      texts.push(b);
+    }
+    const all: i32[] = [];
+    let i = 0;
+    let j = 0;
+    while (i < edits.length || j < ins.length) {
+      if (i >= 2147483640 || j >= 2147483640) {
+        fault();
+        return edits;
+      }
+      if (j + 1 < ins.length && (i >= edits.length || fwAt(ins, j) <= fwAt(edits, i))) {
+        const x = fwAt(ins, j);
+        all.push(x);
+        all.push(x);
+        all.push(fwSub(fwSub(-2, base), j >> 1));
+        j += 2;
+      } else if (i + 2 < edits.length) {
+        all.push(fwAt(edits, i));
+        all.push(fwAt(edits, i + 1));
+        all.push(fwAt(edits, i + 2));
+        i += 3;
+      } else {
+        break;
+      }
+    }
+    return all;
   }
 
   /** The sort label of the using-declaration at `u`, or empty when it is not one. */
@@ -4361,9 +4462,12 @@ export class Formatter {
       for (let i = 0; i < n; i++) {
         const l = fwAt(run, i);
         if (i >= toI32(kept.length)) {
+          // A repeated declaration goes, its comments with it, as
+          // UsingDeclarationsSorter deletes the whole line: from the end of
+          // the token before it (in the text: `prv` stops at its line's
+          // start).
           const f = fwAt(d.lFirst, l);
-          const pf = fwAt(d.prv, f);
-          edits.push(pf >= 0 ? fwAt(d.end, pf) : 0);
+          edits.push(f > 0 ? fwAt(d.end, f - 1) : 0);
           edits.push(fwAt(d.end, fwAt(d.lLast, l)));
           edits.push(-1);
         } else {

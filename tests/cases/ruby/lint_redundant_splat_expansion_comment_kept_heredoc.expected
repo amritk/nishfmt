@@ -1,0 +1,13 @@
+# frozen_string_literal: true
+
+def describe(value, items)
+  # negated
+  # one
+  puts <<~TEXT
+    #{case value
+      when 1, 2
+        'small'
+      end}
+    #{!items}
+  TEXT
+end

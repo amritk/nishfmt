@@ -5,7 +5,7 @@
 // Developers): types.rs.
 
 import { add32, atI32, sub32 } from "../core/arr";
-import { rsParamSpanHi, rsParamSpannedLo, rsRewriteParam } from "./items";
+import { rsParamAttrsTwice, rsParamSpanHi, rsParamSpanLo, rsParamSpannedLo, rsRewriteParam } from "./items";
 import {
   AT_DOC,
   FN_EXTERN,
@@ -74,7 +74,7 @@ import { OC_PRECISE, OC_SEGMENT_PARAM, OC_TY, rsRewriteWithAngleBrackets } from 
 import { RsPairParts, SPB_BACK, rsRewritePair } from "./pairs";
 import { RsShape, rsIndentStr, rsIndentStrNl, rsShapeIndented, rsShapeLegacy } from "./shape";
 import { rsHasByte, rsTrim, rsTrimEnd, rsTrimStart } from "./str";
-import { rsExtraOffset, rsFormatExtern, rsIdentStr, rsLastLineExtendable } from "./utils";
+import { rsExtraOffset, rsFormatExtern, rsIdentStr, rsLastLineExtendable, rsSpanHasComment } from "./utils";
 
 export const PC_EXPR: i32 = 0;
 export const PC_TYPE: i32 = 1;
@@ -176,8 +176,9 @@ const rewriteSegment = (ctx: RsCtx, pc: i32, seg: i32, st: SegState, spanHi: i32
     if (gs === null) {
       return null;
     }
-    // rustfmt 1.10 drops empty generic args, inside macros too.
-    if (atI32(ast.kind, args) === N_GARGS && atI32(ast.ln, args) > 0) {
+    // rustfmt 1.10 drops empty generic args, inside macros too (where
+    // nishfmt keeps them, as it keeps those with a comment).
+    if (atI32(ast.kind, args) === N_GARGS && (atI32(ast.ln, args) > 0 || gs.length !== 0)) {
       const sepSnippet = rsTrim(ctx.snippet(atI32(ctx.f.t.hi, atI32(ast.d, seg)), atI32(ast.lo, args)));
       const force = ctx.insideMacro && sepSnippet.startsWith("::");
       if (pc === PC_EXPR || force) {
@@ -196,7 +197,13 @@ export const rsRewriteGenericArgs = (ctx: RsCtx, args: i32, shape: RsShape, lo: 
   const k = atI32(ast.kind, args);
   if (k === N_GARGS) {
     if (atI32(ast.ln, args) === 0) {
-      return "";
+      // rustfmt drops empty generic args, with a comment in them, and inside
+      // a macro's arguments too, where the macro reads every token; nishfmt
+      // keeps those, as written.
+      if (rsSpanHasComment(ctx, atI32(ast.lo, args), atI32(ast.hi, args))) {
+        return rsTrim(ctx.snippet(atI32(ast.lo, args), atI32(ast.hi, args)));
+      }
+      return ctx.insideMacro ? "<>" : "";
     }
     const items: i32[] = [];
     for (let i = 0; i < atI32(ast.ln, args); i++) {
@@ -305,7 +312,7 @@ const formatFunctionType = (
       listStr = comment;
     }
   } else {
-    const items = rsItemizeList(
+    let items = rsItemizeList(
       ctx,
       n,
       ")",
@@ -318,6 +325,33 @@ const formatFunctionType = (
       spanHi,
       false,
     );
+    // An unnamed param's list item starts at its type, so a block comment
+    // after its attributes makes them a pre-comment too, and rustfmt 1.10
+    // writes them twice; nishfmt starts such an item at its attributes, as a
+    // named param's.
+    let twice = false;
+    for (let i = 0; i < n && i < items.length; i++) {
+      if (rsParamAttrsTwice(ast, ast.kid(decl, i), items[i].pre)) {
+        twice = true;
+      }
+    }
+    if (twice) {
+      items = rsItemizeList(
+        ctx,
+        n,
+        ")",
+        ",",
+        (i: i32): i32 => {
+          const p = ast.kid(decl, i);
+          return rsParamAttrsTwice(ast, p, "") ? rsParamSpanLo(ast, p) : rsParamSpannedLo(ast, p);
+        },
+        (i: i32): i32 => rsParamSpanHi(ast, ast.kid(decl, i)),
+        (i: i32): string | null => rsRewriteParam(ctx, ast.kid(decl, i), listShape),
+        listLo,
+        spanHi,
+        false,
+      );
+    }
     tactic = getTactics(items, out, shape);
     const fmt = new RsListFormatting(listShape, cfg);
     fmt.tactic = tactic;
@@ -476,6 +510,26 @@ const rewritePolyTraitRef = (ctx: RsCtx, b: i32, shape0: RsShape): string | null
   const ps = rsRewritePath(ctx, PC_TYPE, -1, atI32(ast.a, b), sh);
   if (ps === null) {
     return null;
+  }
+  // rustfmt 1.10 drops a comment between the qualifiers and the path
+  // (`const /* c */ S`); nishfmt keeps it before the path, as a missed span.
+  const pathLo = atI32(ast.lo, atI32(ast.a, b));
+  const qualLo = atI32(ast.lo, b);
+  if (rsSpanHasComment(ctx, qualLo, pathLo)) {
+    const quals = `${binder}${constness}${asyncness}${polarity}`;
+    // The comment's span: from the last qualifier token's end.
+    const t = ctx.f.t;
+    let qualHi = qualLo;
+    for (let i = 0; i < t.nt && i < t.lo.length && i < t.hi.length; i++) {
+      const a = t.lo[i];
+      if (a >= pathLo) {
+        break;
+      }
+      if (a >= qualLo) {
+        qualHi = t.hi[i];
+      }
+    }
+    return rsCombineStrsWithMissingComments(ctx, rsTrimEnd(quals), ps, qualHi, pathLo, shape0, true);
   }
   return `${binder}${constness}${asyncness}${polarity}${ps}`;
 };
@@ -823,16 +877,20 @@ export const rsRewriteTy = (ctx: RsCtx, ty: i32, shape: RsShape): string | null 
   }
   if (k === N_TY_UNSAFE_BINDER) {
     // `unsafe<>` always (`unsafe<> T` and `T` differ); bound params that
-    // fail to rewrite leave the binder out altogether, as rustfmt 1.10 does.
+    // fail to rewrite leave the binder out altogether in rustfmt 1.10, so
+    // nishfmt leaves such a file alone.
     const gp = atI32(ast.a, ty);
     let result = "";
     if (atI32(ast.ln, gp) === 0) {
       result = "unsafe<> ";
     } else {
       const ls = rsRewriteBoundParams(ctx, shape, gp);
-      if (ls !== null) {
-        result = "unsafe<" + ls + "> ";
+      // Bound params that fail to rewrite leave the binder out in rustfmt
+      // 1.10; nishfmt fails the type's rewrite instead.
+      if (ls === null) {
+        return null;
       }
+      result = "unsafe<" + ls + "> ";
     }
     const inner = shape.offsetLeft(toI32(result.length));
     if (inner === null) {
@@ -944,9 +1002,14 @@ const rewriteRefTy = (ctx: RsCtx, ty: i32, shape: RsShape): string | null => {
 const rewriteFnPtr = (ctx: RsCtx, ty: i32, shape: RsShape): string | null => {
   const ast = ctx.ast;
   let result = "";
-  const bs = rsRewriteBoundParams(ctx, shape, atI32(ast.c, ty));
+  const binder = atI32(ast.c, ty);
+  const bs = rsRewriteBoundParams(ctx, shape, binder);
   if (bs !== null) {
     result = "for<" + bs + "> ";
+  } else if (binder >= 0 && atI32(ast.ln, binder) > 0) {
+    // Bound params that fail to rewrite leave the binder out in rustfmt
+    // 1.10; nishfmt fails the type's rewrite instead.
+    return null;
   }
   const f = atI32(ast.fl, ty);
   if ((f & FN_UNSAFE) !== 0) {
@@ -965,8 +1028,16 @@ const rewriteFnPtr = (ctx: RsCtx, ty: i32, shape: RsShape): string | null => {
   // A `self` param has no type node: it is never the C variadic.
   const lastTy = n > 0 ? atI32(ast.b, ast.kid(decl, n - 1)) : -1;
   const variadic = lastTy >= 0 && atI32(ast.kind, lastTy) === N_TY_CVARARGS;
-  // rustfmt 1.10 looks for the parameter list from the start of the whole type.
-  const rw = formatFunctionType(ctx, decl, atI32(ast.a, decl), variadic, atI32(ast.lo, ty), atI32(ast.hi, ty), fs);
+  // rustfmt 1.10 looks for the parameter list from the start of the whole
+  // type: a `(` before it (in the binder's attributes, say) is taken for it,
+  // and the list's text replaced. nishfmt looks from the list's own `(`
+  // then.
+  const tyHi = atI32(ast.hi, ty);
+  let listFrom = atI32(ast.lo, ty);
+  if (ctx.optSpanAfter(listFrom, tyHi, "(") !== add32(atI32(ast.lo, decl), 1)) {
+    listFrom = atI32(ast.lo, decl);
+  }
+  const rw = formatFunctionType(ctx, decl, atI32(ast.a, decl), variadic, listFrom, tyHi, fs);
   if (rw === null) {
     return null;
   }

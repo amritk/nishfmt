@@ -61,7 +61,7 @@ import { OC_PAT, OC_TUPLE_PAT, rsRewriteWithParens, rsRewriteWithSquareBrackets 
 import { RsShape, rsIndentStr, rsIndentStrNl, rsShapeLegacy } from "./shape";
 import { rsHasByte } from "./str";
 import { PC_EXPR, rsRewritePath } from "./types";
-import { rsIdentStr, rsLoWithAttrs } from "./utils";
+import { rsIdentStr, rsLoWithAttrs, rsSpanHasComment } from "./utils";
 import { add32, atI32, sub32 } from "../core/arr";
 
 const isShortPatternInner = (ast: RsAst, p: i32): boolean => {
@@ -418,8 +418,24 @@ const rewritePatField = (ctx: RsCtx, f: i32, shape: RsShape): string | null => {
     }
     s = `${idStr}:\n${rsIndentStr(ctx.cfg, nested.bi, nested.al)}${r}`;
   }
-  // rustfmt 1.10 takes the missing span up to the pattern, so it covers `ident:` too.
-  return rsCombineStrsWithMissingComments(ctx, attrsStr, s, hiPos, atI32(ast.lo, pat), nested, false);
+  // rustfmt 1.10 takes the missing span up to the pattern, so it covers
+  // `ident:` too, which a comment there writes a second time; nishfmt takes
+  // it up to the field's name, and a comment after the name's `:` goes
+  // between the two.
+  if (na === 0) {
+    return rsCombineStrsWithMissingComments(ctx, attrsStr, s, hiPos, atI32(ast.lo, pat), nested, false);
+  }
+  const patLo = atI32(ast.lo, pat);
+  const identLo = atI32(ctx.f.t.lo, atI32(ast.d, f));
+  if (rsSpanHasComment(ctx, identLo, patLo)) {
+    const colonHi = ctx.spanAfter(identLo, patLo, ":");
+    const r = rsCombineStrsWithMissingComments(ctx, idStr + ":", patStr, colonHi, patLo, nested, true);
+    if (r === null) {
+      return null;
+    }
+    s = r;
+  }
+  return rsCombineStrsWithMissingComments(ctx, attrsStr, s, hiPos, identLo, nested, false);
 };
 
 /** The span of a tuple pattern field. */

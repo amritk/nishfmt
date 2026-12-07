@@ -1,0 +1,11 @@
+class C
+{
+#if HAVE_ASYNC
+    int x;
+
+    public static new Task<C> LoadAsync(JsonReader reader)
+    {
+        return null;
+    }
+#endif
+}

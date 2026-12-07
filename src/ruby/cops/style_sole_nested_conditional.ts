@@ -161,18 +161,48 @@ export class CopStyleSoleNestedConditional {
     this.rep(k, a.exS(ic), a.exE(ic), this.chainable(src, ib));
     const es = ssxFS(src, n, F_END);
     const ee = ssxFE(src, n, F_END);
+    let ds = es;
+    let de = ee;
     if (src.line(es) === src.line(ssxFS(src, ib, F_END))) {
       this.rep(k, es, ee, "");
     } else {
-      this.rep(k, scnWholeS(src, es), scnWholeE(src, ee, true), "");
+      ds = scnWholeS(src, es);
+      de = scnWholeE(src, ee, true);
+      this.rep(k, ds, de, "");
     }
     // correct_for_comment
     const icl = src.line(a.exS(ic));
-    const texts: string[] = [];
+    let texts: string[] = [];
+    const moved: i32[] = [];
     for (const c of this.as.of(ib)) {
       if (src.line(atI32(src.commS, c)) < icl) {
         texts.push(src.src(atI32(src.commS, c), atI32(src.commE, c)));
+        moved.push(c);
       }
+    }
+    // RuboCop moves only those, and drops the other comments it replaces
+    // (`if a # b`) or removes (`end # c`): nishfmt moves those too, all in
+    // order.
+    const all: string[] = [];
+    let lost = false;
+    for (let c = 0; c < src.commS.length && c < src.commE.length; c++) {
+      const cs = src.commS[c];
+      let was = false;
+      for (const m of moved) {
+        if (m === c) {
+          was = true;
+        }
+      }
+      const gone = (cs >= a.exE(nc) && cs < a.exS(ic)) || (cs >= ds && cs < de);
+      if (gone && !was) {
+        lost = true;
+      }
+      if (gone || was) {
+        all.push(src.src(cs, src.commE[c]));
+      }
+    }
+    if (lost) {
+      texts = all;
     }
     if (texts.length > 0) {
       const ks = ssxFS(src, n, F_KEYWORD);

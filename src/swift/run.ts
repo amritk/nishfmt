@@ -10,6 +10,7 @@ import { fault } from "../core/fault";
 import { Out } from "../core/out";
 import { SwFormatter } from "./formatter";
 import { swRunRule } from "./dispatch";
+import { swNetHeld } from "./samecode";
 import { swRuleName, SW_RULE_COUNT, SW_RULE_INDENT, SW_RULE_TRAILING_SPACE, swRuleRunsOnce } from "./rules";
 import { SW_COMMENT, SW_ERROR, SW_OP, SwTokList } from "./token";
 import { swTokenize, swValidUtf8 } from "./tokenizer";
@@ -141,6 +142,7 @@ const swApplyRules = (e: SwiftEngine, path: string, tokens0: SwTokList, directiv
           return null;
         }
       }
+      f.lgReset();
       if (!swRunRule(f, r)) {
         if (e.debug) {
           console.error(`${path}: rule ${f.rule} is not handled here`);
@@ -152,6 +154,15 @@ const swApplyRules = (e: SwiftEngine, path: string, tokens0: SwTokList, directiv
         if (e.debug) {
           console.error(`${path}: ${errors[0]}`);
         }
+        return null;
+      }
+      // The net (samecode.ts): a rule that changed what it may not is a nishfmt bug, or
+      // SwiftFormat deleting a comment or a string with the code around it.
+      if (!swNetHeld(f.lg, f.rule)) {
+        if (e.debug) {
+          console.error(`${path}: rule ${f.rule} changed code, a string or a comment it may not`);
+        }
+        fault();
         return null;
       }
     }

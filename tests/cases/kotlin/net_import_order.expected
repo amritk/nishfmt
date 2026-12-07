@@ -1,0 +1,7 @@
+package a
+
+import b.Bar
+import m.*
+import z.Zed
+
+fun f() = Bar(Zed(), mm())

@@ -12,11 +12,12 @@ import { DtFeature, dtFeatures } from "./features";
 import { DtAst, dtNodeName, dtSig, N_NAMED_TYPE } from "./ast";
 import { DtParser } from "./parser";
 import { DtPiece, dtFixedState, dtKids, dtPin, dtSetStyle, dtV313 } from "./pieces";
-import { DtTokens, dtPredictionsHeld, dtScan, dtScanPlain } from "./scanner";
+import { DtTokens, dtPredictionsHeld, dtScan, dtScanPlain, dtScanSized } from "./scanner";
 import { DtBuilder, DtCache, dtEmit, dtSolve } from "./solver";
 import { DtVisitor } from "./visitor";
 import { DTS_STATE } from "./short";
 import { DtsVisitor } from "./shortvisit";
+import { dtOneFieldRecords, dtRestoreStrings, dtSameCode, dtStringBreaksChange } from "./samecode";
 
 /** One file's Dart state; a fresh one formats each file, in a region of its own. */
 export class DartEngine {
@@ -146,7 +147,7 @@ export const formatDart = (e: DartEngine, path: string, src: u8[], n: i32, out: 
       return false;
     }
     out.str(text);
-    return true;
+    return dtKeptCode(e, path, src, n, toks, p.a, unit, out);
   }
   // The tall style's language-versioned switches (FormattingStyle).
   dtSetStyle(ver === 3007, ver >= 3013);
@@ -174,6 +175,62 @@ export const formatDart = (e: DartEngine, path: string, src: u8[], n: i32, out: 
   b.finish();
   const t5 = monotonicNanos();
   dtProfAdd(DT_PROF, t0, t1, t2, t3, t4, t5);
+  return dtKeptCode(e, path, src, n, toks, p.a, unit, out);
+};
+
+/**
+ * Whether the output in `out` keeps the code of `src[0, n)`, scanned as
+ * `toks` and parsed as `a` from `unit` (samecode.ts), once the escaped line
+ * breaks in its strings are written back as they were (dart format writes
+ * the file's line ending at each line break in a string). A run that
+ * changes the code (dtSameCode, which holds dart_style's own check of its
+ * output too) is a nishfmt bug, and faults.
+ */
+const dtKeptCode = (
+  e: DartEngine,
+  path: string,
+  src: u8[],
+  n: i32,
+  toks: DtTokens,
+  a: DtAst,
+  unit: i32,
+  out: Out,
+): boolean => {
+  if (dtSameBytes(src, n, out.buf, out.n)) {
+    return true;
+  }
+  // dart format writes the file's line ending at each line break in a
+  // string, which keeps the string's value but at an escaped line break;
+  // nishfmt writes an escaped one as it is.
+  const eol = dtLineEnding(src, n);
+  if (dtStringBreaksChange(toks, eol === "\r\n") && !dtRestoreStrings(toks, out, eol)) {
+    if (e.debug) {
+      console.error(`${path}: the output's strings do not pair with the input's`);
+    }
+    fault();
+    return false;
+  }
+  const after = dtScanSized(out.buf, out.n, "", toks.count, toks.nc);
+  if (after.failed || !dtSameCode(toks, after, dtOneFieldRecords(a, toks, unit))) {
+    if (e.debug) {
+      console.error(`${path}: the output's code differs from the input's`);
+    }
+    fault();
+    return false;
+  }
+  return true;
+};
+
+/** Whether `a[0, an)` and `b[0, bn)` hold the same bytes. */
+const dtSameBytes = (a: u8[], an: i32, b: u8[], bn: i32): boolean => {
+  if (an !== bn || an < 0 || an > a.length || bn > b.length) {
+    return false;
+  }
+  for (let i = 0; i < an && i < a.length && i < b.length; i++) {
+    if (a[i] !== b[i]) {
+      return false;
+    }
+  }
   return true;
 };
 

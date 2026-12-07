@@ -7,3 +7,5 @@ macro m { ($i:ident) => { $i + 1 }, ($i:ident, $j:ident) => { $i + $j } }
 macro m { }
 macro m { ($i:ident) => { aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, $i) } }
 fn f() { macro m($i:ident) { $i } }
+macro m { ($i:ident) => ( $i ) }
+macro m { ($i:ident) => [ $i ] }

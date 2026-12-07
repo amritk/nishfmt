@@ -810,6 +810,9 @@ export class RbTeam {
   cfgNoFix: Set<string> | null = null;
   // The cops whose offenses the last pass corrected, in registry order.
   corrected: string[];
+  // The comments (indices into its source) of the code the last pass's
+  // merged corrections remove by design (RbCop.drop), each once.
+  drop: i32[];
 
   constructor() {
     this.bundlerDuplicatedGem = new CopBundlerDuplicatedGem();
@@ -1601,6 +1604,7 @@ export class RbTeam {
       this.styleZeroLengthPredicate.c,
     ];
     this.corrected = [];
+    this.drop = [];
   }
 
   private on(name: string): boolean {
@@ -3585,6 +3589,8 @@ export class RbTeam {
     const applied: string[] = [];
     const noFix = this.cfgNoFix;
     this.corrected = [];
+    this.drop = [];
+    const dropped = new Set<i32>();
     for (const c of this.cops) {
       // A cop whose correction is not applied leaves its offenses uncorrected.
       if (c.rw.empty() || (noFix !== null && noFix.has(c.name))) {
@@ -3602,7 +3608,16 @@ export class RbTeam {
       if (skip) {
         continue;
       }
-      merged.merge(c.rw);
+      if (merged.merge(c.rw)) {
+        // (Two cops may remove the same code: Lint/EmptyInterpolation and
+        // LiteralInInterpolation an interpolation of `''`.)
+        for (const d of c.drop) {
+          if (!dropped.has(d)) {
+            dropped.add(d);
+            this.drop.push(d);
+          }
+        }
+      }
       applied.push(c.name);
     }
     return merged.empty() ? null : merged;

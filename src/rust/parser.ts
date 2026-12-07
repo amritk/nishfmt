@@ -161,6 +161,7 @@ import {
   FD_UNSAFE,
   FN_ASYNC,
   FN_CONST,
+  FN_CONTRACT,
   FN_DEFAULT,
   FN_FINAL,
   FN_EXTERN,
@@ -1384,7 +1385,11 @@ export class RsParser {
       return tc;
     }
     if (kk === KW_TYPE) {
-      return this.parseTypeAlias(lo);
+      const ta = this.parseTypeAlias(lo);
+      if (ta >= 0) {
+        rsPrOr(this.ast.fl, ta, IT_FINAL);
+      }
+      return ta;
     }
     if (kk === KW_IMPL) {
       return this.parseImpl(lo, IT_FINAL);
@@ -1709,7 +1714,9 @@ export class RsParser {
     rsPrPut(this.ast.a, n, g);
     const gv7 = this.parseFnDecl(true);
     rsPrPut(this.ast.b, n, gv7);
-    this.parseContract();
+    if (this.parseContract()) {
+      rsPrOr(this.ast.fl, n, FN_CONTRACT);
+    }
     this.parseWhereInto(g);
     if (this.failed) {
       return -1;
@@ -1728,26 +1735,30 @@ export class RsParser {
   /**
    * parse_contract: `contract_requires { .. }` (a block) then `contract_ensures
    * expr`. rustfmt keeps no node for it: the text is what lies between the
-   * fn's decl and its body.
+   * fn's decl and its body. Answers whether there was one.
    */
-  parseContract(): void {
+  parseContract(): boolean {
+    let any = false;
     if (this.isKw(KW_CONTRACT_REQUIRES)) {
+      any = true;
       this.bump();
       if (!this.is(T_LBRACE)) {
         this.fail();
-        return;
+        return any;
       }
       this.parseBlock(this.lo(), 0);
       // parse_block: an inner attribute is not permitted in this context.
       if (!this.failed && this.lastBlockInner > 0) {
         this.fail();
-        return;
+        return any;
       }
     }
     if (!this.failed && this.isKw(KW_CONTRACT_ENSURES)) {
+      any = true;
       this.bump();
       this.parseExpr();
     }
+    return any;
   }
 
   parseFnDecl(items: boolean): i32 {

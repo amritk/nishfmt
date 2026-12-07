@@ -1,0 +1,8 @@
+// --- c.swift
+public import SameNameAlias
+
+// --- b.swift
+internal import Original // note b
+
+// --- a.swift
+import Original

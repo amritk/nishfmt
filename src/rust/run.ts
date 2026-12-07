@@ -9,6 +9,7 @@ import { rsDump } from "./dump";
 import { rsFormatSource, rsHasTrailingWhitespaceError } from "./format";
 import { RsTokens, rsLex } from "./lexer";
 import { RsParser } from "./parser";
+import { RsCodePrint, rsCodePrint, rsKeptCode, rsSameCode, rsSameCodeWhy } from "./samecode";
 import { rsConfigWithMaxWidth } from "./shape";
 import { add32, newU8s } from "../core/arr";
 import { fault } from "../core/fault";
@@ -18,6 +19,9 @@ export class RustEngine {
   debug: boolean = false;
   dump: boolean = false;
   parseOnly: boolean = false;
+  // Whether a run's output is checked to keep the code (samecode.ts); the
+  // dev driver turns it off to show what the run wrote.
+  checkCode: boolean = true;
   // nishfmt's Rust style: edition 2024, style_edition 2024, max_width 120.
   edition: i32 = 2024;
   styleEdition: i32 = 2024;
@@ -130,8 +134,71 @@ export const formatRust = (e: RustEngine, path: string, src0: u8[], n0: i32, out
   }
   // The text's bytes become the buffer, which holds them and nothing more.
   const b = rsTextBytes(r.text);
+  // The run must have kept the code (samecode.ts): one that did not is a
+  // nishfmt bug, and the file is left as it was.
+  if (e.checkCode && !rsSameBytes(src, n, b)) {
+    const t0 = r.tokens;
+    const tb = t0 !== null ? t0 : new RsTokens(src, n, e.edition);
+    if (t0 === null) {
+      rsLex(tb);
+    }
+    // The frontmatter is written as it is (format.ts), byte for byte: the
+    // print below reads its whitespace as a comment's, so it is compared
+    // first.
+    if (tb.front > 0 && !rsSamePrefix(src, b, tb.front)) {
+      if (e.debug) {
+        console.error(`${path}: formatting would change the frontmatter`);
+      }
+      fault();
+      return false;
+    }
+    const nb = toI32(b.length);
+    const ta = new RsTokens(b, nb, e.edition);
+    rsLex(ta);
+    if (!rsKeptCode(tb, ta)) {
+      if (e.debug) {
+        // The prints in full, to say where they differ.
+        const before = new RsCodePrint();
+        before.track = true;
+        rsCodePrint(tb, before);
+        const after = new RsCodePrint();
+        after.track = true;
+        rsCodePrint(ta, after);
+        const why = rsSameCode(before, after) ? "the prints agree" : rsSameCodeWhy(before, after);
+        console.error(`${path}: formatting would change the code: ${why}`);
+      }
+      fault();
+      return false;
+    }
+  }
   out.buf = b;
   out.n = toI32(b.length);
+  return true;
+};
+
+/** Whether `src[0, n)` is `b`. */
+const rsSameBytes = (src: u8[], n: i32, b: u8[]): boolean => {
+  if (n !== toI32(b.length) || n > src.length) {
+    return false;
+  }
+  for (let i = 0; i < n && i < src.length && i < b.length; i++) {
+    if (src[i] !== b[i]) {
+      return false;
+    }
+  }
+  return true;
+};
+
+/** Whether `a` and `b` hold the same first `n` bytes. */
+const rsSamePrefix = (a: u8[], b: u8[], n: i32): boolean => {
+  if (n > a.length || n > b.length) {
+    return false;
+  }
+  for (let i = 0; i < n && i < a.length && i < b.length; i++) {
+    if (a[i] !== b[i]) {
+      return false;
+    }
+  }
   return true;
 };
 

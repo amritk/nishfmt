@@ -1,0 +1,6 @@
+func f() {
+    guard let a = x,
+          b,
+          c else { return }
+    g()
+}

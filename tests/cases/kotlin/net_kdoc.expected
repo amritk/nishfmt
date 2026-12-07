@@ -1,0 +1,16 @@
+/**
+ * A table:
+ *
+ * | a   | b   |
+ * |-----|----:|
+ * | one | two |
+ *
+ * > a quote on two lines
+ *
+ * @param y y
+ * @return x
+ */
+fun f(y: Int) = y
+
+/** ************* Banner ************** */
+fun g() = 1

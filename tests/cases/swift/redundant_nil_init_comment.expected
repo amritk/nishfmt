@@ -1,0 +1,5 @@
+class A {
+    var a: Int? /* c */
+    var b: Int? // c
+    var c: Int?
+}

@@ -32,6 +32,7 @@ import {
 import { add32, sub32 } from "../../core/arr";
 import { fault } from "../../core/fault";
 import { RbCop } from "../cop";
+import { rbKeepComments, rbNoRanges } from "../help";
 import { rnHeredoc } from "../node";
 import { rbReplaceAll } from "../util";
 import { RbSource } from "../source";
@@ -370,6 +371,16 @@ export class CopLintLiteralInInterpolation {
     if (ssxIs(src, f, NT_STR) && !lliValidUtf8(a.text(a.kid(f, 0)))) {
       repl = this.stripQuotes(src.nodeSrc(f));
     }
+    if (repl.length === 0) {
+      // An interpolation whose value is empty goes by design, with the
+      // comments in it (as Lint/EmptyInterpolation removes `#{''}`).
+      k.replace(a.exS(b), a.exE(b), repl);
+      this.c.commitDropping(k, a.exS(b), a.exE(b), rbNoRanges());
+      return;
+    }
+    // The interpolation becomes its value's text: RuboCop drops a comment in
+    // it, which nishfmt writes above the line.
+    rbKeepComments(src, k, a.exS(b), a.exE(b), rbNoRanges());
     k.replace(a.exS(b), a.exE(b), repl);
     this.c.commit(k);
   }

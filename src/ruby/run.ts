@@ -13,6 +13,7 @@ import { RbFileConfig, rbConfigFor, rbConfigOptIn } from "./config";
 import { ldhOptedInNames } from "./cops/lint_detect_help";
 import { LdhRegistry } from "./cops/lint_directive_help";
 import { rbEncodingHandled } from "./encoding";
+import { RbCommentPrint, rbCommentPrint, rbCommentPrintAdd, rbSameCommentsWith } from "./samecomments";
 import { RbSource } from "./source";
 import { RbTeam } from "./team";
 
@@ -125,6 +126,11 @@ export class RubyEngine {
   scriptFix: boolean = false;
   // The passes run so far over the file, for the ones after the chmod.
   passes: i32 = 0;
+  // The comments of the file and of its output (samecomments.ts).
+  keepIn: RbCommentPrint = new RbCommentPrint();
+  keepOut: RbCommentPrint = new RbCommentPrint();
+  // The comments the corrections removed by design, with their code.
+  keepDrop: RbCommentPrint = new RbCommentPrint();
 
   constructor() {
     this.team = new RbTeam();
@@ -351,8 +357,11 @@ const rbScriptOffense = (e: RubyEngine, rs: RbSource): boolean => {
   return any;
 };
 
-/** Runner#do_inspection_loop from `pts`. */
-const rbInspectionLoop = (e: RubyEngine, path: string, pts0: i32[]): RbLoopResult => {
+/**
+ * Runner#do_inspection_loop from `pts`; `first`: the file as read, whose
+ * comments go to `e.keepIn`.
+ */
+const rbInspectionLoop = (e: RubyEngine, path: string, pts0: i32[], first: boolean): RbLoopResult => {
   const res = new RbLoopResult(pts0);
   let pts = pts0;
   // Runner#iterate_until_no_changes: every source the loop has inspected,
@@ -375,6 +384,9 @@ const rbInspectionLoop = (e: RubyEngine, path: string, pts0: i32[]): RbLoopResul
       res.ok = false;
       return res;
     }
+    if (first && it === 0) {
+      rbCommentPrint(rs, e.keepIn);
+    }
     let script = false;
     if (e.passes === 0) {
       script = rbScriptOffense(e, rs);
@@ -388,6 +400,7 @@ const rbInspectionLoop = (e: RubyEngine, path: string, pts0: i32[]): RbLoopResul
       res.last = rs;
       return res;
     }
+    rbCommentPrintAdd(rs, e.team.drop, e.keepDrop);
     causes.push(e.team.corrected.join(", "));
     lastCauses = rbPassCauses(e, script).join(", ");
     res.text = rw.process(pts);
@@ -475,6 +488,7 @@ export const formatRuby = (e: RubyEngine, path: string, src: u8[], n: i32, out: 
   e.errors = [];
   e.chmod = false;
   e.passes = 0;
+  e.keepDrop = new RbCommentPrint();
   if (n < 0 || n > src.length) {
     fault();
     return false;
@@ -494,7 +508,7 @@ export const formatRuby = (e: RubyEngine, path: string, src: u8[], n: i32, out: 
   if (pts0 === null) {
     return false;
   }
-  let r = rbInspectionLoop(e, path, pts0);
+  let r = rbInspectionLoop(e, path, pts0, true);
   if (!r.ok) {
     if (r.syntax) {
       e.errors.push(`${path}: F: Lint/Syntax: the source does not parse`);
@@ -530,7 +544,7 @@ export const formatRuby = (e: RubyEngine, path: string, src: u8[], n: i32, out: 
       fails = fails || rcdd.c.offS.length > 0;
     } else if (!rcdd.c.rw.empty()) {
       const text = rcdd.c.rw.process(last.pts);
-      const r2 = rbInspectionLoop(e, path, rbEncode(text));
+      const r2 = rbInspectionLoop(e, path, rbEncode(text), false);
       if (!r2.ok) {
         if (r2.syntax) {
           e.errors.push(`${path}: F: Lint/Syntax: the source does not parse`);
@@ -558,6 +572,22 @@ export const formatRuby = (e: RubyEngine, path: string, src: u8[], n: i32, out: 
     return true;
   }
   if (!rbScriptParses(rbEncode(r.text), path)) {
+    return false;
+  }
+  // The output must parse and keep every comment but those of the code the
+  // corrections removed by design (e.keepDrop). (A loop that stopped on a
+  // source it had seen, or at the last iteration, has not parsed it.)
+  const done = r.last;
+  const outSrc = done !== null ? done : new RbSource(rbEncode(r.text), path);
+  if (!outSrc.valid) {
+    e.why = "a correction would not parse";
+    return false;
+  }
+  rbCommentPrint(outSrc, e.keepOut);
+  if (!rbSameCommentsWith(e.keepIn, e.keepOut, e.keepDrop)) {
+    // A correction lost a comment's words: a nishfmt bug (where RuboCop's
+    // own correction drops them, its port keeps them).
+    fault();
     return false;
   }
   e.failed = fails;

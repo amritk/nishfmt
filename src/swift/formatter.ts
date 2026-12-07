@@ -40,6 +40,7 @@ import {
 } from "./token";
 import { add32, sub32 } from "../core/arr";
 import { fault } from "../core/fault";
+import { SW_NET_COMMENT, SW_NET_DROPPED, SW_NET_LEN, swNetBase, swNetClass, swNetHash, swNetMix } from "./samecode";
 
 /** The line after a linebreak's original line (its aux value). */
 const swLineAfter = (v: i32): i32 => {
@@ -113,6 +114,11 @@ export class SwFormatter {
   ruleNames: string = "";
   // containsMultilineStringLiteral: -1 unknown, 0 no, 1 yes.
   multilineStrings: i32 = -1;
+  // The net's ledger (samecode.ts): what the edits since lgReset removed and inserted, per
+  // class a count and two sums of hashes, each wrapping.
+  lg: u64[];
+  // Whether the edit under way is dropTokens': its comments enter the ledger as dropped.
+  lgDrop: boolean = false;
 
   constructor(t: SwTokList) {
     this.t = t;
@@ -132,6 +138,56 @@ export class SwFormatter {
     this.dirLine = [];
     this.dirIndex = [];
     this.dirNames = [];
+    this.lg = [];
+    this.lgReset();
+  }
+
+  /** Empties the ledger: no token removed or inserted. */
+  lgReset(): void {
+    const lg = this.lg;
+    const zero: u64 = 0;
+    for (let i = 0; i < lg.length; i++) {
+      lg[i] = zero;
+    }
+    while (lg.length < SW_NET_LEN) {
+      lg.push(zero);
+    }
+  }
+
+  /** Enters token (k, s) in the ledger as inserted (`add`) or removed. */
+  private lgAdd(k: i32, s: string, add: boolean): void {
+    const c = swNetClass(k, s);
+    if (c < 0) {
+      return;
+    }
+    const h = swNetHash(s, c === SW_NET_COMMENT);
+    const m = swNetMix(h);
+    const lg = this.lg;
+    const b = swNetBase(c === SW_NET_COMMENT && this.lgDrop ? SW_NET_DROPPED : c);
+    if (b < 0 || b > 12 || lg.length < SW_NET_LEN) {
+      fault();
+      return;
+    }
+    const one: u64 = 1;
+    if (add) {
+      lg[b] = lg[b] + one;
+      lg[b + 1] = lg[b + 1] + h;
+      lg[b + 2] = lg[b + 2] + m;
+    } else {
+      lg[b] = lg[b] - one;
+      lg[b + 1] = lg[b + 1] - h;
+      lg[b + 2] = lg[b + 2] - m;
+    }
+  }
+
+  /** Enters tokens [lo, hi) in the ledger as removed. */
+  private lgRemoved(lo: i32, hi: i32): void {
+    const t = this.t;
+    const tk = t.k;
+    const ts = t.s;
+    for (let i = lo; i >= 0 && i < hi && i < tk.length && i < ts.length; i++) {
+      this.lgAdd(tk[i], ts[i], false);
+    }
   }
 
   count(): i32 {
@@ -596,6 +652,8 @@ export class SwFormatter {
     if (tk[i] === k && ta[i] === a && ts[i] === s) {
       return;
     }
+    this.lgAdd(tk[i], ts[i], false);
+    this.lgAdd(k, s, true);
     t.set(i, k, s, a);
     this.bump();
   }
@@ -658,6 +716,7 @@ export class SwFormatter {
       fault();
       return;
     }
+    this.lgRemoved(i, add32(i, 1));
     this.t.removeAt(i);
     this.bump();
     const ei = this.ei;
@@ -688,19 +747,159 @@ export class SwFormatter {
         this.ei = ei - 1;
       }
     }
+    this.lgRemoved(lo, hi);
     this.t.removeRange(lo, hi);
     this.bump();
+  }
+
+  /**
+   * removeTokens(in: lo ..< hi) where SwiftFormat removes a construct on purpose with its own
+   * comments: the comments go too, entered in the ledger as dropped (samecode.ts allows that
+   * only of the rules it names).
+   */
+  dropTokens(lo: i32, hi: i32): void {
+    this.lgDrop = true;
+    this.removeTokens(lo, hi);
+    this.lgDrop = false;
+  }
+
+  /** replaceTokens(in: lo ..< hi, with: toks), dropping the comments there as dropTokens does. */
+  dropReplaceTokens(lo: i32, hi: i32, toks: SwTok[]): void {
+    this.lgDrop = true;
+    this.replaceTokens(lo, hi, toks);
+    this.lgDrop = false;
+  }
+
+  /**
+   * Enters the comments among `toks` in the ledger as dropped rather than removed, for a rule
+   * whose edits remove them along with other tokens and never write them back, as SwiftFormat
+   * drops them on purpose with the construct they belong to (sortTypealiases' repeated type,
+   * whose tokens go where another element's are written in their place). Call it once for each
+   * such comment, before or after the edits: the comment class gains what they will take, the
+   * dropped class loses it (samecode.ts allows that only of the drop rules).
+   */
+  lgDropComments(toks: SwTok[]): void {
+    for (const t of toks) {
+      if (swNetClass(t.k, t.s) !== SW_NET_COMMENT) {
+        continue;
+      }
+      this.lgAdd(t.k, t.s, true);
+      this.lgDrop = true;
+      this.lgAdd(t.k, t.s, false);
+      this.lgDrop = false;
+    }
+  }
+
+  /** Whether a comment token lies in [lo, hi). */
+  hasCommentIn(lo: i32, hi: i32): boolean {
+    for (let j = lo < 0 ? 0 : lo; j < hi && j < this.count(); j++) {
+      if (this.isComment(j)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * removeTokens(in: lo ..< hi), but for the comments there: where SwiftFormat rewrites code
+   * into another form and deletes the comments in it or after it on its line, nishfmt keeps the
+   * comments where the code was (a `//` comment with its linebreak), apart by a space, and
+   * later rules lay them out.
+   */
+  removeCode(lo: i32, hi: i32): void {
+    if (!this.hasCommentIn(lo, hi)) {
+      this.removeTokens(lo, hi);
+      return;
+    }
+    this.replaceTokens(lo, hi, this.codeKeep(lo, hi));
+  }
+
+  /** The tokens removeCode leaves in place of [lo, hi): its comments, laid out. */
+  codeKeep(lo: i32, hi: i32): SwTok[] {
+    const keep: SwTok[] = [];
+    let lastK = -1; // the kind of keep's last token
+    let depth = 0;
+    let line = false;
+    // Whether the range starts on the line of a `//` comment, whose linebreak a kept comment
+    // must keep: the code after it would be in the comment otherwise.
+    let needBreak = false;
+    for (let j = sub32(lo, 1); this.has(j) && this.k(j) !== SW_LINEBREAK; j = sub32(j, 1)) {
+      if (this.k(j) === SW_START && this.s(j) === "//") {
+        needBreak = true;
+        break;
+      }
+    }
+    for (let j = lo < 0 ? 0 : lo; j < hi && j < this.count(); j++) {
+      const k = this.k(j);
+      const s = this.s(j);
+      if (needBreak && !line && depth === 0 && k === SW_LINEBREAK) {
+        keep.push(new SwTok(k, s, this.a(j)));
+        lastK = k;
+        needBreak = false;
+        continue;
+      }
+      if (line) {
+        keep.push(new SwTok(k, s, this.a(j)));
+        lastK = k;
+        if (k === SW_LINEBREAK) {
+          line = false;
+        }
+        continue;
+      }
+      if (depth > 0) {
+        keep.push(new SwTok(k, s, this.a(j)));
+        lastK = k;
+        if (k === SW_END && s === "*/") {
+          depth = depth - 1;
+        } else if (k === SW_START && s === "/*") {
+          depth = add32(depth, 1);
+        }
+        continue;
+      }
+      if (k === SW_START && (s === "//" || s === "/*")) {
+        const before = sub32(lo, 1);
+        const last = keep.length > 0 ? lastK : this.has(before) ? this.k(before) : SW_LINEBREAK;
+        if (last !== SW_LINEBREAK && last !== SW_SPACE) {
+          keep.push(new SwTok(SW_SPACE, " ", 0));
+        }
+        keep.push(new SwTok(k, s, this.a(j)));
+        lastK = k;
+        if (s === "//") {
+          line = true;
+        } else {
+          depth = 1;
+        }
+      }
+    }
+    const nk = keep.length > 0 ? lastK : SW_SPACE;
+    const after = this.has(hi) ? this.k(hi) : SW_LINEBREAK;
+    if (nk !== SW_LINEBREAK && nk !== SW_SPACE && after !== SW_LINEBREAK && after !== SW_SPACE) {
+      keep.push(new SwTok(SW_SPACE, " ", 0));
+    }
+    return keep;
+  }
+
+  /** replaceTokens(in: lo ..< hi, with: toks), but for the comments there, which stay after toks. */
+  replaceCode(lo: i32, hi: i32, toks: SwTok[]): void {
+    if (!this.hasCommentIn(lo, hi)) {
+      this.replaceTokens(lo, hi, toks);
+      return;
+    }
+    this.removeCode(lo, hi);
+    this.insertToks(toks, lo);
   }
 
   removeLastToken(): void {
     const i = toI32(this.t.k.length) - 1;
     this.updateRefs(i, -1);
+    this.lgRemoved(i, add32(i, 1));
     this.t.removeAt(i);
     this.bump();
   }
 
   insert(k: i32, s: string, a: i32, at: i32): void {
     this.updateRefs(at, 1);
+    this.lgAdd(k, s, true);
     this.t.insertAt(at, k, s, a);
     this.bump();
     const ei = this.ei;
@@ -733,6 +932,7 @@ export class SwFormatter {
         return;
       }
       const tj = toks[j];
+      this.lgAdd(tj.k, tj.s, true);
       this.t.set(d, tj.k, tj.s, tj.a);
       d = d + 1;
     }

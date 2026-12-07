@@ -1,0 +1,25 @@
+// A header comment.
+using System;
+using System.IO; // a trailing comment
+using System.Text;
+using Newtonsoft.Json;
+using static System.Math;
+using Alias = System.Collections.Generic.List<int>;
+#if HAVE_LINQ
+using System.Linq;
+#endif
+
+#if DEBUG
+using System.Diagnostics;
+#else
+using Foo.Release;
+#endif
+
+namespace N
+{
+    // a comment on Alpha
+    using Alpha;
+    using Zeta;
+
+    class C { }
+}

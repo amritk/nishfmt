@@ -1,0 +1,5 @@
+func makeParamNestedBound(@GenericContainer<Int>.Maker fn _: () -> Void) {}
+func q(@escaping
+    a _: () -> Void) {}
+func t(x _: Int, @Maker
+    fn _: () -> Void) {}

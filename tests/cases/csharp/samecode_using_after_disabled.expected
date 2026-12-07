@@ -1,0 +1,9 @@
+using Polly.Utils;
+#if NET
+using System.Runtime.InteropServices;
+#endif
+
+#if NET
+#endif
+
+class C { }

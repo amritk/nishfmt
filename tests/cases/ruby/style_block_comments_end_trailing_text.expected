@@ -1,0 +1,11 @@
+# frozen_string_literal: true
+
+# some words
+# trailing words
+x = 1
+# only after
+y = 2
+# a
+#
+# b
+p x, y

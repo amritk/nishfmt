@@ -1,0 +1,10 @@
+#if DEBUG
+class D { }
+
+namespace N
+{
+    using Alpha;
+    using Zed;
+}
+// end
+#endif

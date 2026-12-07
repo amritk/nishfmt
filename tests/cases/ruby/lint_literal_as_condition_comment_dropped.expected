@@ -1,0 +1,23 @@
+# frozen_string_literal: true
+
+def show(ms)
+  ms
+end
+
+# TODO: now, it is only for C APIs.
+
+def dead_else(x)
+  x.call # done
+end
+
+def dead_elsif(x)
+  if x.a
+    x.one
+  else
+    x.three
+  end
+end
+
+def dead_loop(_x)
+  nil
+end

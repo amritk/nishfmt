@@ -199,7 +199,8 @@ export const swRuleTypeSugar = (f: SwFormatter): void => {
     if (d2 >= 0 && f.ks(d2, SW_OP, ".")) {
       const sw = f.indexBefore(SW_T_NON_SPACE_OR_COMMENT_OR_LINEBREAK, d2);
       if (sw >= 0 && f.tok(sw, SW_IDENT, "Swift")) {
-        f.removeTokens(sw, typeIndex);
+        // `Swift.` goes as the type is rewritten; a comment in it stays.
+        f.removeCode(sw, typeIndex);
       }
     }
   }

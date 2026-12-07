@@ -196,6 +196,7 @@ export const FN_DEFAULT: i32 = 16;
 export const FN_SAFE: i32 = 32;
 export const FN_GEN: i32 = 64;
 export const FN_FINAL: i32 = 128; // Defaultness::Final
+export const FN_CONTRACT: i32 = 256; // a contract_requires or contract_ensures (parse_contract)
 
 export const IT_UNSAFE: i32 = 1;
 export const IT_AUTO: i32 = 2;

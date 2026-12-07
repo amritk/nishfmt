@@ -34,6 +34,7 @@ import {
   F_Attribute_Name,
   F_BaseList_ColonToken,
   F_BaseList_Types,
+  F_Block_AttributeLists,
   F_Block_CloseBraceToken,
   F_Block_OpenBraceToken,
   F_Block_Statements,
@@ -524,6 +525,7 @@ import {
   cswAppendNodeUnformatted,
   cswAppendUnformatted,
   cswAttributeLists,
+  cswHasDroppedAttrs,
   cswConstraintClauses,
   cswExtraNewLines,
   cswHasIgnoreComment,
@@ -663,6 +665,20 @@ export const cswNode = (P: CsPrint, n: i32): i32 => {
 export const cswUnhandled = (P: CsPrint, n: i32): i32 => cswTrimmedSrc(P, P.t.fullStart(n), P.t.fullEnd(n));
 
 const cswDispatch = (P: CsPrint, n: i32): i32 => {
+  if (P.k(n) === K_Block || !cswHasDroppedAttrs(P, n)) {
+    return cswDispatchNode(P, n);
+  }
+  // the blank lines go above the attributes, as a local function's do
+  const extra = cswExtraNewLines(P, n);
+  const attrs = cswAttributeLists(P, n, P.s(n, 0));
+  const was = P.extraPrinted;
+  P.extraPrinted = n;
+  const body = cswDispatchNode(P, n);
+  P.extraPrinted = was;
+  return P.cc([extra, attrs, body]);
+};
+
+const cswDispatchNode = (P: CsPrint, n: i32): i32 => {
   const y = P.t.ty(n);
   switch (y) {
     case Y_CompilationUnit:
@@ -1839,6 +1855,7 @@ export const cswBlock = (P: CsPrint, n: i32): i32 => {
   const pk = P.k(p);
   const result = D.group([
     P.is(p, Y_ParenthesizedLambdaExpression) || pk === K_Block || pk === K_GlobalStatement ? DOC_NULL : DOC_LINE,
+    cswHasDroppedAttrs(P, n) ? cswAttributeLists(P, n, P.s(n, F_Block_AttributeLists)) : DOC_NULL,
     cswTok(P, open),
     ns === 0 ? DOC_SPACE : D.concat([inner, sep]),
     cswTok(P, close),
@@ -1925,7 +1942,12 @@ const cswIfStatement = (P: CsPrint, n: i32): i32 => {
 const cswElseClause = (P: CsPrint, n: i32): i32 => {
   const st = P.s(n, F_ElseClause_Statement);
   const kw = cswTok(P, P.s(n, F_ElseClause_ElseKeyword));
-  return P.cc([kw, P.k(st) === K_IfStatement ? P.cc([DOC_SPACE, cswIfStatement(P, st)]) : cswOptionalBraces(P, st)]);
+  return P.cc([
+    kw,
+    P.k(st) === K_IfStatement && !cswHasDroppedAttrs(P, st)
+      ? P.cc([DOC_SPACE, cswIfStatement(P, st)])
+      : cswOptionalBraces(P, st),
+  ]);
 };
 
 const cswForStatement = (P: CsPrint, n: i32): i32 => {
@@ -1955,7 +1977,10 @@ const cswForStatement = (P: CsPrint, n: i32): i32 => {
     ]),
     cswTok(P, P.s(n, F_ForStatement_CloseParenToken)),
   ]);
-  const body = P.k(st) === K_ForStatement ? D.group([DOC_HARDLINE, cswForStatement(P, st)]) : cswOptionalBraces(P, st);
+  const body =
+    P.k(st) === K_ForStatement && !cswHasDroppedAttrs(P, st)
+      ? D.group([DOC_HARDLINE, cswForStatement(P, st)])
+      : cswOptionalBraces(P, st);
   return D.concat([extra, head, body]);
 };
 
@@ -2004,7 +2029,7 @@ const cswForEach = (P: CsPrint, n: i32): i32 => {
   ]);
   const sk = P.k(st);
   const body =
-    sk === K_ForEachStatement || sk === K_ForEachVariableStatement
+    (sk === K_ForEachStatement || sk === K_ForEachVariableStatement) && !cswHasDroppedAttrs(P, st)
       ? D.group([DOC_HARDLINE, cswForEach(P, st)])
       : cswOptionalBraces(P, st);
   return D.concat([extra, head, body]);
@@ -2022,7 +2047,9 @@ const cswWhileStatement = (P: CsPrint, n: i32): i32 => {
     cswTok(P, P.s(n, F_WhileStatement_CloseParenToken)),
   ]);
   const body =
-    P.k(st) === K_WhileStatement ? D.group([DOC_HARDLINE, cswWhileStatement(P, st)]) : cswOptionalBraces(P, st);
+    P.k(st) === K_WhileStatement && !cswHasDroppedAttrs(P, st)
+      ? D.group([DOC_HARDLINE, cswWhileStatement(P, st)])
+      : cswOptionalBraces(P, st);
   return D.concat([extra, head, body]);
 };
 

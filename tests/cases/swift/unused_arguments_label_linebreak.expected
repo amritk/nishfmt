@@ -1,0 +1,9 @@
+func f(_: // c
+    Int) {}
+func g(x // c
+    _: Int) {}
+func h(_: Int) {}
+func k(x _: Int) {}
+func m(_ /* c */:
+    Int) {}
+func s(x _: Int, y _: Int) {}

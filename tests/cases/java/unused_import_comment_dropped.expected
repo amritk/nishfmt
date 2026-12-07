@@ -1,0 +1,8 @@
+import java.util.List;
+// kept
+import java.util.Map;
+
+class C {
+  List<String> x;
+  Map<String, String> m;
+}

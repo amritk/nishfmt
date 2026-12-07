@@ -43,6 +43,7 @@ import {
   N_EX_WHILE,
   N_EX_YIELD,
   N_PATH,
+  PATH_GLOBAL,
   RsAst,
   VIS_CRATE,
   VIS_IN,
@@ -54,7 +55,7 @@ import { rsTrimmedLastLineWidth } from "./comment";
 import { RsCtx } from "./context";
 import { T_RSTR } from "./lexer";
 import { rsStrContentOk } from "./litcheck";
-import { rsFirstLineOpt, rsHasByte, rsIndexOfByte, rsLastLineOpt, rsLines, rsWsLenAt } from "./str";
+import { rsFirstLineOpt, rsHasByte, rsIndexOfByte, rsLastLineOpt, rsTrim, rsWsLenAt } from "./str";
 
 /** rewrite_ident: the snippet of the ident token `tok`. */
 export const rsIdentStr = (ctx: RsCtx, tok: i32): string => {
@@ -78,6 +79,30 @@ export const rsPathSegmentsStr = (ctx: RsCtx, path: i32): string => {
   return out;
 };
 
+/** Whether `src[lo, hi)`, a span that holds no literal, holds a comment. */
+export const rsSpanHasComment = (ctx: RsCtx, lo: i32, hi: i32): boolean => {
+  const src = ctx.f.src;
+  for (let i = lo; i >= 0 && i < hi && i + 1 < src.length; i++) {
+    if (toI32(src[i]) === 47) {
+      const d = toI32(src[i + 1]);
+      if (d === 47 || d === 42) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
+/**
+ * A restriction's path (`pub(in a::b)`, `mut(..)`, `impl(..)`), its segments
+ * joined as format_visibility joins them. rustfmt 1.10 drops a global
+ * path's leading `::` (its `{{root}}` segment is skipped); nishfmt keeps it.
+ */
+export const rsRestrictionPathStr = (ctx: RsCtx, path: i32): string => {
+  const segs = rsPathSegmentsStr(ctx, path);
+  return (atI32(ctx.ast.fl, path) & PATH_GLOBAL) !== 0 ? "::" + segs : segs;
+};
+
 /** format_visibility for vis node `v` (or -1 for inherited). */
 export const rsFormatVisibility = (ctx: RsCtx, v: i32): string => {
   if (v < 0) {
@@ -88,8 +113,13 @@ export const rsFormatVisibility = (ctx: RsCtx, v: i32): string => {
   if ((f & (VIS_CRATE | VIS_RESTRICTED)) === 0) {
     return "pub ";
   }
+  // rustfmt 1.10 drops a comment in `pub(..)`; nishfmt keeps the
+  // visibility as written then.
+  if (rsSpanHasComment(ctx, atI32(ast.lo, v), atI32(ast.hi, v))) {
+    return rsTrim(ctx.snippet(atI32(ast.lo, v), atI32(ast.hi, v))) + " ";
+  }
   const pa = atI32(ast.a, v);
-  const path = pa >= 0 && atI32(ast.kind, pa) === N_PATH ? rsPathSegmentsStr(ctx, pa) : "";
+  const path = pa >= 0 && atI32(ast.kind, pa) === N_PATH ? rsRestrictionPathStr(ctx, pa) : "";
   const isKw = path === "crate" || path === "self" || path === "super";
   const inStr = isKw ? "" : "in ";
   return `pub(${inStr}${path}) `;
@@ -217,10 +247,13 @@ const unescapeStr = (s: string, a: i32, e: i32): string => {
 };
 
 /** Abi::symbol_unescaped: the value of an ABI string literal token. */
-export const rsAbiStr = (ctx: RsCtx, tok: i32): string => {
-  const s = ctx.tokStr(tok);
+export const rsAbiStr = (ctx: RsCtx, tok: i32): string =>
+  rsAbiValue(ctx.tokStr(tok), atI32(ctx.f.t.kind, tok) === T_RSTR);
+
+/** The value of string literal `s`, raw (`r"..."`, `r#"..."#`) when `raw`: StrLit::symbol_unescaped. */
+export const rsAbiValue = (s: string, raw: boolean): string => {
   const n = toI32(s.length);
-  if (atI32(ctx.f.t.kind, tok) === T_RSTR) {
+  if (raw) {
     let i = 1;
     while (i < n && s.charCodeAt(i) === 35) {
       i++;
@@ -258,7 +291,26 @@ export const rsFormatExtern = (ctx: RsCtx, isExtern: boolean, abi: i32): string 
     ctx.unsupported("an ABI string with a literal error");
     return "";
   }
-  return `extern "${rsAbiStr(ctx, abi)}" `;
+  // format_extern writes the ABI by its value, `"{symbol_unescaped}"`, so
+  // `r"C"` and `"\x43"` are `"C"`. A value holding a `"`, a `\` or a CR
+  // would not read back as itself (rustfmt writes `extern "a"b"` for
+  // `extern "a\"b"`): nishfmt keeps that literal as written.
+  const v = rsAbiStr(ctx, abi);
+  if (!rsAbiPlain(v)) {
+    return `extern ${ctx.snippet(atI32(ctx.f.t.lo, abi), atI32(ctx.f.t.hi, abi))} `;
+  }
+  return `extern "${v}" `;
+};
+
+/** Whether string value `v`, written between `"`s as it is, is a string literal of that value: no `"`, `\` or CR. */
+export const rsAbiPlain = (v: string): boolean => {
+  for (let i = 0; i < toI32(v.length); i++) {
+    const c = v.charCodeAt(i);
+    if (c === 34 || c === 92 || c === 13) {
+      return false;
+    }
+  }
+  return true;
 };
 
 /** Whether ABI string token `tok` (no suffix: parse_abi takes none) holds no literal error. */

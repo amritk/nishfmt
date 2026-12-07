@@ -349,13 +349,30 @@ const swUnusedFunctionArguments = (f: SwFormatter): boolean => {
     for (const a of todo) {
       if (isOperator) {
         if (a.externalLabelIndex >= 0 && !a.hasExternalLabel) {
-          f.removeTokens(toI32(toU32(a.externalLabelIndex) + 1), toI32(toU32(a.internalLabelIndex) + 1));
+          swRemoveInternalLabel(f, a.externalLabelIndex, a.internalLabelIndex);
         } else {
           f.replaceToken(a.internalLabelIndex, SW_IDENT, "_", 0);
         }
       } else if (a.externalLabelIndex >= 0 && !a.hasExternalLabel) {
-        f.removeTokens(toI32(toU32(a.externalLabelIndex) + 1), toI32(toU32(a.internalLabelIndex) + 1));
+        swRemoveInternalLabel(f, a.externalLabelIndex, a.internalLabelIndex);
       } else if (a.externalLabelIndex < 0) {
+        // SwiftFormat looks for the external label past spaces and comments but not a
+        // linebreak, so it takes `x // c` + linebreak + `a:` for one label and writes
+        // `x // c` + `a _:`, three names. nishfmt treats the label before the linebreak as the
+        // external label it is, as SwiftFormat treats `x /* c */ a:`.
+        // Only a name that starts the parameter is a label: in `@A<Int>.Maker` + linebreak +
+        // `fn:`, `Maker` ends an attribute.
+        const el = f.indexBefore(SW_T_NON_SPACE_OR_COMMENT_OR_LINEBREAK, a.internalLabelIndex);
+        const bl = el >= 0 ? f.indexBefore(SW_T_NON_SPACE_OR_COMMENT_OR_LINEBREAK, el) : -1;
+        const opens = bl >= 0 && (f.s(bl) === "(" || f.s(bl) === ",");
+        if (opens && (f.k(el) === SW_IDENT || f.s(el) === "_") && !swIsAttribute(f, el)) {
+          if (f.s(el) === "_") {
+            swRemoveInternalLabel(f, el, a.internalLabelIndex);
+          } else {
+            f.replaceToken(a.internalLabelIndex, SW_IDENT, "_", 0);
+          }
+          continue;
+        }
         f.insert(SW_IDENT, "_", 0, toI32(toU32(a.internalLabelIndex) + 1));
         f.insert(SW_SPACE, " ", 0, toI32(toU32(a.internalLabelIndex) + 1));
       } else {
@@ -563,6 +580,24 @@ const swUnusedClosureArguments = (f: SwFormatter): boolean => {
     }
   }
   return true;
+};
+
+/**
+ * Removes the internal label at `internal` after the `_` at `external`, with the whitespace
+ * between them. SwiftFormat removes a comment between them too; nishfmt keeps it before the colon.
+ */
+const swRemoveInternalLabel = (f: SwFormatter, external: i32, internal: i32): void => {
+  const lo = toI32(toU32(external) + 1);
+  const hi = toI32(toU32(internal) + 1);
+  if (f.indexInType(SW_T_COMMENT, lo, internal) < 0) {
+    f.removeTokens(lo, hi);
+    return;
+  }
+  let s = internal;
+  while (s > lo && f.k(toI32(toU32(s) - 1)) === SW_SPACE) {
+    s = toI32(toU32(s) - 1);
+  }
+  f.removeTokens(s, hi);
 };
 
 /** unusedArguments. */

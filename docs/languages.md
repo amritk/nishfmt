@@ -15,7 +15,12 @@ semicolons, `@Foo()`, `(x) ->`), import removal and ordering, modifier
 ordering, the javadoc formatter, and long-string wrapping with the partial
 reformat google-java-format runs before it. Constructs javac 21 rejects,
 such as module imports and value classes, are left untouched; the notes are
-in `tools/java/NOTES.md`. The corpus is the Java sources of public
+in `tools/java/NOTES.md`. Where google-java-format would change the code
+(a string re-flow that changes an escape), nishfmt keeps it; an unused import goes
+with the comments inside it and a repeated one with its trailing comment
+lines, as google-java-format removes them. A changed file whose code is not the input's
+is a formatter fault (`src/java/samecode.ts`; the notes' "Keeping the
+code"). The corpus is the Java sources of public
 repositories as found (the first corpus, `bench/corpus/repos.txt`), 7627
 files once the 4 google-java-format rejects are left out.
 
@@ -30,7 +35,12 @@ sorting with the removal of unused imports, multiline string handling and
 trailing commas. As ktfmt 0.65 does, a `.kt` file parses as a regular file
 and a `.kts` file as a script.
 [tools/kotlin/NOTES.md](../tools/kotlin/NOTES.md) lists what the move from
-ktfmt 0.64 and to kotlinlang style changed.
+ktfmt 0.64 and to kotlinlang style changed. Where ktfmt would change the
+code (a `;` it drops that changes the parse), nishfmt keeps it; an import it
+removes as unused or repeated goes with the comments in it and after it on
+its line, as ktfmt removes them. A changed file whose code is not the
+input's is a formatter fault
+(`src/kotlin/samecode.ts`; the notes' "Keeping the code").
 
 ## C#
 
@@ -44,7 +54,10 @@ The corpus is Newtonsoft.Json, AutoMapper, MediatR, Polly, Serilog, Dapper,
 NUnit, xUnit, CSharpier, Humanizer, CleanArchitecture, EF Core, NLog,
 RestSharp and FluentValidation; a second corpus of the same files first
 formatted with other widths and indents (`cs2`) also matches on all 13988.
-The 4 files CSharpier refuses are left out.
+The 4 files CSharpier refuses are left out. Where CSharpier writes changed
+code (and reports that it failed its validation), nishfmt keeps the code, and
+a port of that validation checks every file it writes
+([tools/csharp/NOTES.md](../tools/csharp/NOTES.md#keeping-the-code)).
 
 ## Dart
 
@@ -74,8 +87,10 @@ expressions, chains, patterns, types, comments, imports and macros, with
 edition 2024, style edition 2024 (version-sorted imports and the other
 style-guide changes) and `max_width = 120`, and measures width as rustfmt
 does, with unicode-width 0.1.14. The corpus is cargo, tokio, serde, ripgrep,
-clap, hyper, alacritty, diesel, bevy, regex, fd, bat and nushell: 8321 of its
-8349 files match, and the 28 rustfmt rejects (unstable syntax, mostly) are
+clap, hyper, alacritty, diesel, bevy, regex, fd, bat and nushell: 8320 of its
+8349 files match (the other keeps a frontmatter's `https://`, which rustfmt
+writes as `https: //`: nishfmt keeps the code rustfmt would change, see
+`tools/rust/NOTES.md`), and the 28 rustfmt rejects (unstable syntax, mostly) are
 left out of the comparison; nishfmt leaves all but one untouched, and
 formats that one (`mod gen;`, an error rustc goes on from) as rustfmt
 formats it under another name. `rust2`, the same

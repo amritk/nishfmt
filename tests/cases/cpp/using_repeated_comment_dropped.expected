@@ -1,0 +1,12 @@
+using A; // y
+using B; // x
+int q;
+// not this one
+
+namespace N {
+using A::b;
+} // namespace N
+
+struct S {
+  using A::b; /* one */ // two
+};

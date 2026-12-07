@@ -1,0 +1,5 @@
+class C {
+  public static final int X = 1;
+
+  private static synchronized void f() {}
+}

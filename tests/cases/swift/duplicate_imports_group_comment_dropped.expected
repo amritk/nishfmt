@@ -1,0 +1,6 @@
+public import D // warn d
+internal import B
+private import A
+private import C
+
+func f() {}

@@ -18,6 +18,7 @@ import {
   V_NIL,
 } from "../ast";
 import { RbCop } from "../cop";
+import { rbKeepCommentsAt } from "../help";
 import { RbSource } from "../source";
 import { ssxFE, ssxFS, ssxInList, ssxIs, ssxMeth, ssxSymText } from "./style_syntax_help";
 
@@ -88,6 +89,10 @@ export class CopStyleSelfAssignment {
       const os = ssxFS(src, n, F_OPERATOR);
       k.insertBefore(os, ssxFE(src, n, F_OPERATOR), op);
       k.replace(a.exS(expr), a.exE(expr), src.nodeSrc(newRhs));
+      // RuboCop drops the comments of the expression but the new right-hand
+      // side's (`x = x + # one` and `1`); nishfmt writes them on lines of
+      // their own above the statement's line (rbKeepCommentsAt).
+      rbKeepCommentsAt(src, k, a.exS(n), a.exS(expr), a.exE(expr), [a.exS(newRhs), a.exE(newRhs)]);
       this.c.commit(k);
     }
   }

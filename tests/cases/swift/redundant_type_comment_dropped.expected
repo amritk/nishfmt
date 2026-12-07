@@ -1,0 +1,5 @@
+func testReassignment() {
+    let c = 12
+    c = 32
+    _ = c
+}

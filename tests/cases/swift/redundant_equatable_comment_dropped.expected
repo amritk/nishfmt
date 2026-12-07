@@ -1,0 +1,7 @@
+struct S: Equatable {
+    let a: Int
+
+    // MARK: - Other
+
+    func z() {}
+}

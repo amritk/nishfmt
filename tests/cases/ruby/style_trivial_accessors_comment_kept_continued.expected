@@ -1,0 +1,14 @@
+# frozen_string_literal: true
+
+# A class that defines its reader on demand.
+class Holder
+  def self.define(now)
+    if now
+      # the name
+      return \
+        attr_reader :name
+    end
+    :later
+  end
+end
+p Holder.define(true)

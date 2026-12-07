@@ -1,0 +1,6 @@
+do {} catch /* c */ {}
+do {
+} catch // c
+{
+    print(error)
+}

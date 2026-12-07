@@ -33,7 +33,7 @@ import {
   V_NIL,
 } from "../ast";
 import { RbCop } from "../cop";
-import { rbSpaceEnd } from "../help";
+import { rbNoRanges, rbSpaceEnd } from "../help";
 import { RbSource } from "../source";
 import { lalBeginsItsLine } from "./layout_align_help";
 import {
@@ -179,13 +179,19 @@ export class CopLintRedundantRequireStatement {
         continue;
       }
       const p = src.parent(n);
+      let rs = a.exS(n);
+      let re = rbSpaceEnd(src, a.exE(n), 2, true, false, false);
       if (lrrsModifierForm(src, p)) {
         k.insertAfter(a.exS(p), a.exE(p), "\nend");
-        k.remove(a.exS(n), rbSpaceEnd(src, a.exE(n), 2, true, false, false));
       } else {
-        k.remove(lrrsStatementRemovalS(src, a.exS(n), a.exE(n)), lrrsStatementRemovalE(src, a.exS(n), a.exE(n)));
+        rs = lrrsStatementRemovalS(src, a.exS(n), a.exE(n));
+        re = lrrsStatementRemovalE(src, a.exS(n), a.exE(n));
       }
-      this.c.commit(k);
+      k.remove(rs, re);
+      // The statement goes by design, with the comments in it and, where it
+      // is the whole line, the one after it (range_for_statement_removal
+      // takes the line when the rest of it is a comment).
+      this.c.commitDropping(k, rs, re, rbNoRanges());
     }
   }
 }

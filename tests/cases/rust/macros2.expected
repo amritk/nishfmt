@@ -12,7 +12,7 @@ pub /* c */ macro m($i:ident) {
 macro m {
     ($i:ident) => {
         $i + 1
-    }
+    };
     ($i:ident, $j:ident) => {
         $i + $j
     }
@@ -26,4 +26,10 @@ fn f() {
     macro m($i:ident) {
         $i
     }
+}
+macro m($i:ident) {
+    $i
+}
+macro m($i:ident) {
+    $i
 }

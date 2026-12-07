@@ -218,3 +218,118 @@ fix each was run against:
 ktfmt throws `StackOverflowError` in `Parser.parse`'s recursive
 `collectDescendantsOfType` walk, a limit of the JVM's thread stack that
 nishfmt does not copy, so nishfmt formats the file.
+
+## Keeping the code
+
+nishfmt formats; it does not change the code. ktfmt changes it in a few
+places, and there nishfmt keeps every token and comment and lays the kept
+code out the way ktfmt lays out the nearest form it handles. Each case's
+`.expected` is nishfmt's output, which main at 4bf1edc does not write; the
+last column says what ktfmt 0.65 does when run on that output:
+
+| Case | What ktfmt does | ktfmt on nishfmt's output |
+| --- | --- | --- |
+| `for_empty_body_semicolon` | `RedundantSemicolonDetector` keeps the `;` that is the empty body of an `if` or a `while` but not of a `for`, so `for (x in xs);` and the next statement become `for (x in xs) println(1)`. nishfmt keeps it, as `for (x in xs) ;` (ktfmt's layout of `while (c) ;`). A bug: the detector leaves `KtForExpression` out | drops it again |
+| `invoked_lambda_semicolon` | the detector keeps a `;` before a lambda, or before a dot-qualified expression whose receiver is a lambda, but not before `{ ... }()` or `{ ... } + 1`, which then becomes the previous call's trailing lambda. nishfmt keeps the `;` before any expression whose leftmost operand is a lambda (`isExtraSemicolon` in `passes.ts`). A bug | drops it again |
+| `primary_constructor_modifier` | `class Foo private () : Bar` parses as a primary constructor with a modifier and no `constructor` keyword (the compiler rejects it; JetBrains/kotlin's PSI tests have it). ktfmt breaks before the modifiers only with the keyword, and writes `class Fooprivate ()`, another name. nishfmt keeps the space (`visitPrimaryConstructor`). A bug, on code that does not compile | joins them again |
+| `mlstring_template_lines` | `MultilineStringFormatter`'s template pattern misses a `${` before `(`, so it re-indents a `trimMargin()` string whose template's code spans lines, and puts a `\|` margin into that code (before a nested `"""` line), which no longer parses as the same program. nishfmt leaves such a string as ktfmt leaves one whose template the pattern sees (`mlstring.ts`, `codeLines`). A bug | corrupts it again |
+| `mlstring_template_nested_string` | the same miss in a `trimIndent()` string re-indents the template's code, which changes nothing but its whitespace, but for a string inside that code that spans lines: `${("""` and its lines move, and the nested string's value with them. nishfmt leaves such a string as it is (`codeLines`), and re-indents one whose template's code alone spans lines, as ktfmt does (`mlstring_template_lines_indent`). A bug | changes the value again |
+| `labeled_lambda_semicolon` | the detector keeps a `;` before a lambda, but not before a labeled or annotated one (`foo(); l@{ ... }`, `foo(); @Ann { ... }()`): a trailing lambda may have a label and annotations, so it becomes `foo()`'s. nishfmt keeps the `;` before an expression whose leftmost operand is a lambda through labels and annotations too (`isExtraSemicolon`), and lays the statement out as ktfmt lays out one that starts a block (`l@ { ... }()`). A bug | drops it again |
+
+A byte order mark is not code: ktfmt writes a changed file without it
+(`bom_changed`), and nishfmt does too.
+
+The imports ktfmt removes by design go with their own comments, as ktfmt
+removes them, and nishfmt does the same (`src/kotlin/passes.ts`, a port).
+An import directive's text holds the comments inside it and, through the
+`TrailingCommentsBinder` the compiler's `KotlinParsing.parseImportDirective`
+sets on it (`B_TRAILING_COMMENTS` in `src/kotlin/parser.ts`), the `//` and
+block comments after it on its line;
+a comment on a line of its own is the import list's, and
+`sortedAndDistinctImports` moves it before the imports:
+
+| Case | What ktfmt does |
+| --- | --- |
+| `import_repeated_comment_dropped` | `sortedAndDistinctImports` sorts the directives by their canonical text (name, alias, `*`) and keeps the first of equal ones (`distinctBy`): the other goes with its text, the comment inside it with it |
+| `unused_import_comment_dropped` | `dropRedundantElements` deletes the text of each directive `RedundantImportDetector` finds unused, the comment inside it with it |
+| `import_comments_dropped`, `import_semicolon_comment_dropped` | the same two, in a list with other comments (an own-line `// between` moved first, a used import's `// keep me` kept), with comments after a repeat (`/* c2 */`) and an unused import (`// c4`) on their line, and with `;`s, through the combined pass and through the passes one at a time (`sortImports`, `redundantImports`) |
+
+### The safety net
+
+`src/kotlin/samecode.ts` checks every changed file: `formatKotlin0` prints
+the input's code (`kscPrint`, over the lexemes the parser read), and
+`formatKotlin` lexes the output with a second `KLexemes`, prints it, and
+compares (`kscSame`). A print hashes the code tokens in order and the
+comments' text apart from them; what ktfmt changes by design is allowed,
+each allowance listed at the top of the module. A mismatch is a formatter
+fault: the file is left as it was and nishfmt reports it. It catches each
+change in the table above with its fix reverted (each case then fails with
+"the output's code is not the input's"), and fires on no file of either
+corpus. Comments go through `src/gdoc/samecode.ts`, which Java shares.
+
+Each allowance has a guard case that fails under the one-line mutation of
+`samecode.ts` that removes it (`src/gdoc/samecode.ts` for the slashes):
+
+| Allowance | Mutation | Guards that fail |
+| --- | --- | --- |
+| a soft keyword reads as an identifier (the parser retypes the input's lexemes) | `kscType` answers `ty` | most cases, `net_import_order` among them |
+| a `;` among the imports | `break` for `i++` in the header loop | `import_semicolon_comment_dropped`, `net_semicolons` |
+| imports as a set | the header area hashed in order | `net_import_order`, `net_import_unused` |
+| an import that went was unused | the removal check always fires | `net_import_unused`, `unused_imports_only` |
+| ... or from the file's package without an alias | `free` always false | `net_import_unused` |
+| a declaration's name is no use: after `class` and the like, a property's name, a function's name, an enum entry | each of the four tests off | `net_import_unused` |
+| ... nor a parameter's, a type parameter's, a `for` variable, a destructured entry, a lambda's parameter, a label (`kscDeclared`) | `kscDeclared` not read | `unused_import_declared_names` |
+| an import's names without backticks | hashed with them | `import_repeated_backticks` |
+| comments among the imports, as words | the region test off | `import_comments_dropped` |
+| ... less those of a directive that went unused | the test `bi.indexOf(u) < 0` gone from `kscKeptWords` | `unused_import_comment_dropped`, `import_comments_dropped`, `import_semicolon_comment_dropped` |
+| ... or repeated | the test `ai.indexOf(u) !== j` gone | `import_repeated_comment_dropped`, `import_comments_dropped`, `import_semicolon_comment_dropped` |
+| ... with the comments after it on its line | `kscBoundEnd` binds none | `import_comments_dropped` |
+| a redundant `;` | the drop test off | `net_semicolons`, `kotlinlang_trailing_comma_removed` |
+| ... and the `;` of `if (c) ; else` | the `else` test off | `net_semicolons` |
+| ... and the `;` after a `do`'s `while (...)`, read as the parser reads it | no `while` a `do`'s | `do_while_semicolon` |
+| a trailing comma | not before `)` | `net_trailing_comma`, `kotlinlang_trailing_comma_kept`, `kotlinlang_trailing_comma_removed` |
+| a re-indented raw string, by its trimmed value | hashed as tokens | `kotlinlang_kdoc_mlstring`, `next_line_char` |
+| ... `trimMargin()` by its margin | read as `trimIndent()` | `net_trim_string` |
+| ... its `?.trimIndent()` as `.trimIndent()` | the `?` hashed | `trim_string_safe_call` |
+| KDoc as a multiset of words | KDoc read as a comment | `net_kdoc`, `kdoc_link_errors` |
+| ... a table's `\|`, its `-` and `:` row, a quote's `>`, a banner's stars | each test off | `net_kdoc` |
+| a line comment's slashes (a wrapped `//` comment) | slashes kept | `net_comments`, `next_line_char` |
+| a shebang line's trailing whitespace | not trimmed | `shebang_comment` |
+
+The semicolons the net keeps (before a lambda, labeled or annotated too,
+after `else`, after an `if`, `while` or `for` header) are what
+`for_empty_body_semicolon`, `invoked_lambda_semicolon` and
+`labeled_lambda_semicolon` hold: with either fix reverted, the net rejects
+the case. `mlstring_template_nested_string` is a guard (it passes at
+5843dce): it fails, the net rejecting the re-indented nested string, when
+`trimIndent()` strings never set `codeLines`.
+
+An import that went must be unused, as `RedundantImportDetector` reads use:
+a reference expression without PSI children, a name after `.`, a named
+argument's (`g(name = 1)`) and a file annotation's included; a name the code
+declares is none, and neither is a label, whose reference holds its `@`.
+`kscNameUsed` reads that off the output's tokens, and where they cannot tell
+(a setter's parameter, `set(v)`, reads like a call) it counts the name as a
+use. `unused_import_declared_names` pins the declarations (it faulted, 5, at
+5843dce). The use side was probed with the remover mutated to remove every
+import (`!isUsed` read as `true` in `passes.ts`): the check faults (5) on
+each of 64 one-use files, among them a named argument, a call argument,
+`when` branches (`name ->`, `1, name ->`), a `where` constraint's subject,
+a bound, type arguments, a function type's parameter type, `@Foo` before a
+top-level declaration and on a file annotation (`@file:Foo`, `@file:[Foo]`,
+`@file:Bar(Foo::class)`, which the header loop used to skip), a nullable
+receiver type (`val Foo?.x`), `super<Foo>`, and a lambda's body; and the
+unmutated binary writes ktfmt's output for 26 one-declaration files. `primary_constructor_modifier` also holds ktfmt's layout where no
+two tokens join (`class Baz<T>private`, `class Ann@Ann`): it fails when the
+space is also written after type parameters or before an annotation.
+
+The check costs about 6% of a run: corpus/kt with `-j 1` on one core, the
+median of 5 interleaved runs, went from 10.82 s to 11.50 s of CPU (on a
+shared machine).
+
+In the language corpus, 14 files now differ from ktfmt's output, each for
+one of the cases above: 7 with an empty `for` body (`emptyFor.kt`, the four
+`storeStackBeforeInline` tests, two in `js.translator`), 2 with an invoked
+lambda after a `;` (`kt42482.kt`, `cleaner_workers.kt`), 4 with
+`Foo private ()` (PSI and raw FIR test data), and 1 with a nested
+`trimMargin()` string (`ComplexDataFlowBenchmark.kt`).

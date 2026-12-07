@@ -21,6 +21,7 @@ import { kIsComment, kIsPsiChild } from "./input";
 import { kdocReferences } from "./kdoclinks";
 import { K_REMOVE_REDUNDANT_TRAILING_COMMAS } from "./options";
 import {
+  N_ANNOTATED_EXPRESSION,
   N_ARRAY_ACCESS_EXPRESSION,
   N_CALL_EXPRESSION,
   N_CLASS,
@@ -37,6 +38,7 @@ import {
   N_IMPORT_DIRECTIVE,
   N_IMPORT_LIST,
   N_LABEL,
+  N_LABELED_EXPRESSION,
   N_LAMBDA_EXPRESSION,
   N_LONG_STRING_TEMPLATE_ENTRY,
   N_LITERAL_STRING_TEMPLATE_ENTRY,
@@ -60,6 +62,7 @@ import {
   N_VALUE_PARAMETER_LIST,
   N_WHEN_ENTRY,
   N_WHILE,
+  N_FOR,
   T_ARROW,
   T_COMMA,
   T_COMPANION_KEYWORD,
@@ -741,24 +744,34 @@ export class KPasses {
       return s !== this.enumTerminatingSemicolon(parent) || !this.hasPsiChildren(parent);
     }
     const prevLeaf = this.prevLeaf(s);
-    if (prev >= 0 && (t.ty(prev) === N_IF || t.ty(prev) === N_WHILE) && prevLeaf >= 0) {
+    // ktfmt keeps the semicolon that is the empty body of an `if` or a
+    // `while`, but not of a `for`, whose body the next statement then
+    // becomes: nishfmt keeps that one too.
+    const pt2 = prev >= 0 ? t.ty(prev) : -1;
+    if ((pt2 === N_IF || pt2 === N_WHILE || pt2 === N_FOR) && prevLeaf >= 0) {
       const lt = t.ty(prevLeaf);
       if ((lt === N_THEN || lt === N_ELSE || lt === N_BODY) && t.en(prevLeaf) === t.st(prevLeaf)) {
         return false;
       }
     }
-    const nx = this.nextConcrete(s);
-    if (nx >= 0) {
-      const nt = t.ty(nx);
-      if (nt === N_LAMBDA_EXPRESSION) {
+    // ktfmt keeps the semicolon before a lambda, or a dot-qualified
+    // expression whose receiver is one, but not before any other expression
+    // that starts with a lambda, as `{ ... }()`: the lambda then becomes the
+    // previous call's trailing lambda. nishfmt keeps the semicolon before any
+    // expression whose leftmost operand is a lambda, a label or annotations
+    // before it too (`l@{ ... }`, `@A { ... }`: a trailing lambda may have
+    // them).
+    let x = this.nextConcrete(s);
+    while (x >= 0) {
+      const xt = t.ty(x);
+      if (xt === N_LAMBDA_EXPRESSION) {
         return false;
       }
-      if (nt === N_DOT_QUALIFIED_EXPRESSION) {
-        const r = this.firstExpr(nx);
-        if (r >= 0 && t.ty(r) === N_LAMBDA_EXPRESSION) {
-          return false;
-        }
+      const r = this.firstExpr(x);
+      if (r < 0 || (t.st(r) !== t.st(x) && xt !== N_LABELED_EXPRESSION && xt !== N_ANNOTATED_EXPRESSION)) {
+        break;
       }
+      x = r;
     }
     return true;
   }

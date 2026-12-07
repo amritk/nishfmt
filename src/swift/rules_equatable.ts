@@ -293,7 +293,8 @@ export const swRuleRedundantEquatable = (f: SwFormatter): void => {
     if (nonEquatable) {
       continue;
     }
-    f.removeTokens(swDeclLo(f, fn), toI32(toU32(swDeclHi(f, fn)) + 1));
+    // Declaration.remove(): the declaration's range, with its leading comments.
+    f.dropTokens(swDeclLo(f, fn), toI32(toU32(swDeclHi(f, fn)) + 1));
   }
   swReleaseDecls(f, decls);
 };

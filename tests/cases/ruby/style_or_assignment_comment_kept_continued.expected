@@ -1,0 +1,7 @@
+# frozen_string_literal: true
+
+value = nil
+# default
+puts \
+  value ||= 2
+puts value

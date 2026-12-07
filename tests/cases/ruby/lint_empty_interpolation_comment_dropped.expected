@@ -1,0 +1,16 @@
+# frozen_string_literal: true
+
+module UnicodeNormalize
+  accents = '[a-z' \
+    ']'
+  REGEXP_C_STRING = '' \
+    '|' \
+    '[a]?'
+  REGEXP_K = '[a-z' \
+    "]#{accents}*" \
+    '|' \
+    '[A-Z]'
+  OTHER = 'ab'
+  NOTHING = 'ab'
+  ONLY = 'ab'
+end

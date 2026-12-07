@@ -1,0 +1,6 @@
+typealias Dependencies
+    = BaazProviding
+    & BarProviding
+    & FooProviding
+
+typealias Other = /* c */ Bar & Foo

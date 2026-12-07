@@ -391,10 +391,22 @@ export const swRuleModifierOrder = (f: SwFormatter): void => {
   }
 };
 
+// SwiftFormat keeps the first of two equal modifiers (`override override func`), which is no
+// longer the same code; nishfmt keeps both, together where the first goes.
 const swSetModifier = (names: string[], ranges: SwTok[][], name: string, toks: SwTok[]): void => {
   const q = names.indexOf(name);
   if (q >= 0 && q < ranges.length) {
-    ranges[q] = toks;
+    const later = ranges[q];
+    const both: SwTok[] = [];
+    for (const t of toks) {
+      both.push(t);
+    }
+    for (const t of later) {
+      both.push(t);
+    }
+    if (q < ranges.length) {
+      ranges[q] = both;
+    }
   } else if (q >= 0) {
     fault();
   } else {
@@ -824,6 +836,15 @@ export const swRuleSortTypealiases = (f: SwFormatter): void => {
         }
       }
       newToks.push(toks);
+    }
+    // Each position takes the sorted element there, or goes where that is a repeated type: what
+    // goes is the element written there before, whose tokens another position takes, so the
+    // tokens that vanish are the repeated types', with the comments SwiftFormat groups with
+    // them, which go with the type on purpose.
+    for (const e of sorted) {
+      if (e.dup) {
+        f.lgDropComments(e.toks);
+      }
     }
     for (let q = toI32(parsed.length) - 1; q >= 0; q--) {
       if (q >= parsed.length || q >= sorted.length || q >= newToks.length) {

@@ -42,6 +42,27 @@ export class CopStyleBlockComments {
         eS = sub32(ce, 6);
         eE = sub32(ce, 2);
       }
+      // RuboCop takes the comment to end in `=end` and its newline, and cuts
+      // that many bytes off it: from an `=end` line with more on it, words or
+      // blanks, it cuts the line's end and leaves the rest of `=end` to
+      // comment out the line below. nishfmt cuts the `=end` line whole, and
+      // writes the words after `=end` as a comment line of their own.
+      const nlEnd = rbAtOff(src, ce, -1) === 10;
+      const lineE = nlEnd ? sub32(ce, 1) : ce;
+      let endLine = lineE;
+      while (endLine > bE && rbAtOff(src, endLine, -1) !== 10) {
+        endLine = sub32(endLine, 1);
+      }
+      const len = toI64(lineE) - toI64(endLine);
+      const exact = len === toI64(4) || (len === toI64(5) && rbAtOff(src, lineE, -1) === 13);
+      if (!exact && endLine >= bE && src.src(endLine, add32(endLine, 4)) === "=end") {
+        const after = this.endText(src, add32(endLine, 4), lineE);
+        const body = endLine > bE ? this.commented(src, bE, endLine) : "";
+        k.remove(cs, bE);
+        k.replace(bE, ce, after.length > 0 ? `${body}# ${after}${nlEnd ? "\n" : ""}` : body);
+        this.c.commit(k);
+        continue;
+      }
       k.remove(cs, bE);
       if (eS > bE) {
         k.replace(bE, eS, this.commented(src, bE, eS));
@@ -49,6 +70,19 @@ export class CopStyleBlockComments {
       k.remove(eS, eE);
       this.c.commit(k);
     }
+  }
+
+  /** The text of [s, e) without the blanks around it. */
+  private endText(src: RbSource, s0: i32, e0: i32): string {
+    let s = s0;
+    let e = e0;
+    while (s < e && (src.at(s) === 32 || src.at(s) === 9 || src.at(s) === 13)) {
+      s = add32(s, 1);
+    }
+    while (e > s && (rbAtOff(src, e, -1) === 32 || rbAtOff(src, e, -1) === 9 || rbAtOff(src, e, -1) === 13)) {
+      e = sub32(e, 1);
+    }
+    return s < e ? src.src(s, e) : "";
   }
 
   /** contents.gsub(/\A/, '# ').gsub("\n\n", "\n#\n").gsub(/\n(?=[^#])/, "\n# ") */

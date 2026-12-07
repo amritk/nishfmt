@@ -36,7 +36,7 @@ const jIsDigit = (c: i32): boolean => c >= 48 && c <= 57;
 const jIsIdentChar = (c: i32): boolean => jIsLetter(c) || jIsDigit(c);
 
 /** The length of the longest Java operator at `src[i]` (javac's grouping). */
-const opLength = (src: u8[], i: i32, n: i32): i32 => {
+export const opLength = (src: u8[], i: i32, n: i32): i32 => {
   if (i < 0 || i >= src.length) {
     fault();
     return 1;
@@ -192,7 +192,16 @@ const isParamComment = (src: u8[], a: i32, b: i32): boolean => {
 };
 
 /** Lexes `src[0, n)` into `inp`'s toks and tokens; answers false on a lexical error. */
-export const lexJava = (inp: GInput, src: u8[], n: i32): boolean => {
+export const lexJava = (inp: GInput, src: u8[], n: i32): boolean => jLex(inp, src, n, true);
+
+/**
+ * Lexes as lexJava does, accepting and rejecting the same texts, but keeps
+ * only the toks of tokens and comments, with no columns and no tokens built:
+ * what the code check (samecode.ts) reads, at a fraction of the cost.
+ */
+export const lexJavaCode = (inp: GInput, src: u8[], n: i32): boolean => jLex(inp, src, n, false);
+
+const jLex = (inp: GInput, src: u8[], n: i32, full: boolean): boolean => {
   // Every read below is under n, so n <= src.length makes each one fit src;
   // the bound is tested again beside each read, where a call has passed. No
   // real file comes near 2147483632 bytes; under it, an offset under n plus a
@@ -217,6 +226,9 @@ export const lexJava = (inp: GInput, src: u8[], n: i32): boolean => {
         } else {
           break;
         }
+      }
+      if (!full) {
+        continue;
       }
       // Split as JavaInput does; every piece's column advances by the whole run.
       const c0 = col.col;
@@ -252,7 +264,9 @@ export const lexJava = (inp: GInput, src: u8[], n: i32): boolean => {
         i++;
       }
       inp.addTok(a, i, TF_LINE_COMMENT, JK_COMMENT, col.col);
-      updateColumn(inp, col, a, i);
+      if (full) {
+        updateColumn(inp, col, a, i);
+      }
       continue;
     }
     if (c === 47 && i + 1 < n && i + 1 < src.length && toI32(src[i + 1]) === 42) {
@@ -282,7 +296,9 @@ export const lexJava = (inp: GInput, src: u8[], n: i32): boolean => {
         f |= TF_PARAM_COMMENT;
       }
       inp.addTok(a, i, f, JK_COMMENT, col.col);
-      updateColumn(inp, col, a, i);
+      if (full) {
+        updateColumn(inp, col, a, i);
+      }
       continue;
     }
     if (jIsLetter(c)) {
@@ -290,13 +306,17 @@ export const lexJava = (inp: GInput, src: u8[], n: i32): boolean => {
         i++;
       }
       inp.addTok(a, i, TF_TOKEN, JK_IDENT, col.col);
-      updateColumn(inp, col, a, i);
+      if (full) {
+        updateColumn(inp, col, a, i);
+      }
       continue;
     }
     if (jIsDigit(c) || (c === 46 && i + 1 < n && i + 1 < src.length && jIsDigit(toI32(src[i + 1])))) {
       i = scanNumber(src, i, n);
       inp.addTok(a, i, TF_TOKEN, JK_NUMBER, col.col);
-      updateColumn(inp, col, a, i);
+      if (full) {
+        updateColumn(inp, col, a, i);
+      }
       continue;
     }
     if (c === 34) {
@@ -325,7 +345,9 @@ export const lexJava = (inp: GInput, src: u8[], n: i32): boolean => {
           return false;
         }
         inp.addTok(a, i, TF_TOKEN, JK_TEXT_BLOCK, col.col);
-        updateColumn(inp, col, a, i);
+        if (full) {
+          updateColumn(inp, col, a, i);
+        }
         continue;
       }
       i++;
@@ -354,7 +376,9 @@ export const lexJava = (inp: GInput, src: u8[], n: i32): boolean => {
         return false;
       }
       inp.addTok(a, i, TF_TOKEN, JK_STRING, col.col);
-      updateColumn(inp, col, a, i);
+      if (full) {
+        updateColumn(inp, col, a, i);
+      }
       continue;
     }
     if (c === 39) {
@@ -384,7 +408,9 @@ export const lexJava = (inp: GInput, src: u8[], n: i32): boolean => {
         return false;
       }
       inp.addTok(a, i, TF_TOKEN, JK_CHAR, col.col);
-      updateColumn(inp, col, a, i);
+      if (full) {
+        updateColumn(inp, col, a, i);
+      }
       continue;
     }
     if (c === 92 && i + 1 < n && i + 1 < src.length && toI32(src[i + 1]) === 117) {
@@ -415,7 +441,9 @@ export const lexJava = (inp: GInput, src: u8[], n: i32): boolean => {
     col.col = c0 + len * len;
   }
   inp.addEof(n, col.col);
-  inp.buildTokens();
+  if (full) {
+    inp.buildTokens();
+  }
   return true;
 };
 

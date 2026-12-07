@@ -165,6 +165,108 @@ java.lang.Character answers: isWhitespace, the identifier start and part
 tests, and Character.digit in base 16. `tools/java/jchar/Mk.java`
 generates it.
 
+## Keeping the code
+
+nishfmt formats; it does not change the code. google-java-format changes it
+in one place, and there nishfmt keeps every token and lays the kept code out
+the way gjf lays out the nearest form it handles. The case's `.expected` is
+nishfmt's output, which main at 4bf1edc does not write; the last column says
+what gjf 2.0.0 does when run on that output:
+
+| Case | What gjf does | gjf on nishfmt's output |
+| --- | --- | --- |
+| `string_split_octal` | StringWrapper re-flows `"\0" + "1..."` into literals that spell `"\01..."`, an octal escape with another value; gjf's own check then fails ("Something has gone terribly wrong", exit 1), on the input and on nishfmt's output alike. nishfmt leaves a chain whose value a re-flow would change as it is (`keepingValues` in `src/java/strings.ts`) and wraps the rest. A bug in gjf, which its check catches | rejects it (exit 1), as it rejects the input |
+
+The imports gjf removes by design go with their own comments, as gjf
+removes them, and nishfmt does the same (`src/java/imports.ts`, a port):
+
+| Case | What gjf does |
+| --- | --- |
+| `unused_import_comment_dropped` | `RemoveUnusedImports.buildReplacements` deletes an unused import from its start to its end (`getEndPosition`, after the `;`), then the spaces and one line break after it: a comment inside that range goes, one after the `;` stays (`// kept`), and trails the import before once the line is gone |
+| `import_repeated_comment_dropped` | `ImportOrderer.scanImports` adds each import, with its trailing text (the spaces, a line break, and the `//` comment lines that follow, `Import.trailing`), to an `ImmutableSortedSet` ordered by type and name, which keeps the first of two equal imports: the second goes with its trailing comment lines (`// second`, `// own line`). A `/* */` comment after an import is no part of it and stays (`/* blk */`) |
+| `import_repeated_unused_comment_dropped` | the two together: once RemoveUnusedImports deleted the unused imports after a repeated one, their trailing comment lines (`// u`, `// own`) are the repeat's, and go with it |
+
+### The safety net
+
+`src/java/samecode.ts` checks every changed file: `formatJava` prints the
+input's code from its first lex (`jscPrint`, once needed: before a pass
+lexes another text, or at the check), and at the end lexes the output into
+a second `GInput` (`lexJavaCode`, which keeps only tokens and comments),
+prints it and compares (`jscSame`). A print
+hashes the code tokens in order and the comments' text apart from them;
+what gjf changes by design is allowed, each allowance listed at the top of
+the module, and the comment text goes through `src/gdoc/samecode.ts`, which
+Kotlin shares. A mismatch is a formatter fault: the file is left as it was
+and nishfmt reports it. It catches `string_split_octal` with its fix
+reverted, and fires on no file of either corpus.
+
+An import that went must have been unused, as RemoveUnusedImports reads
+use: its UnusedImportScanner counts each JCIdent, a simple name javac
+parses as an expression or a type, and nothing else. A name the code
+declares is none: a field, a method, a parameter, a local, a lambda's
+parameter, an enum constant, a type parameter, a label (and the one `break`
+and `continue` name), a catch parameter, a pattern's binding, a record
+component; nor is a member's name after `.` or `::`. `jscIsUse` reads that
+off the output's tokens, and where they cannot tell (a constructor's name,
+`f(a < b, c > x)`, which reads like a parameter `Map<K, V> x`) it counts the
+name as a use, so the check faults rather than accept a removal gjf would
+not make. `unused_import_declared_names` and
+`unused_import_field_named_alike` pin the declarations (both faulted, 5,
+at 5843dce). The use side was probed with the remover mutated to remove
+every import (`|| used.has(simple)` gone in `src/java/imports.ts`): the
+check faults (5) on each of 68 one-use files, among them a call argument,
+`case X ->` and `case A, X ->`, `case B b when X`, `f(a < b, c > X)`,
+`@A X x` and `@A(1) X x`, a lambda's body, a cast, `new X()`, `List<X>`,
+`throws X`, `extends X`, `X::m`, `this.<X>m()`, `{X}`, `X:` after `?`, `yield
+X`, `@B(X = 1)` (an annotation's element name is a JCIdent), Mockito's
+`when(...)`, and `g(switch (x) {...} < X, y)`; and the unmutated binary
+writes gjf's output for 33 one-declaration files.
+
+The comments among the imports are a multiset of words, less the words of
+the comments that go with a removed import: those inside an import that
+went, and the trailing comment lines (`jscTrail`, as `scanImports` reads
+them) of a repeated import that went, with those of the unused imports
+after it that RemoveUnusedImports deleted.
+
+Javadoc's paragraph markup counts as reflow: JavadocFormatter infers `<p>`
+at a blank line, drops it before the first text, standardizes `<P>` and
+`<p/>`, drops the closing `</p>`, `</li>`, `</dt>` and `</dd>`, and writes
+`<br>` its own way. That is HTML's paragraph structure, not the comment's
+words, and writing it is the javadoc formatter's documented job, so the net
+reads javadoc without it.
+
+Each allowance has a guard case that fails under the one-line mutation that
+removes it (in `src/java/samecode.ts`, or `src/gdoc/samecode.ts` for the
+last three):
+
+| Allowance | Mutation | Guards that fail |
+| --- | --- | --- |
+| imports as a set | compared in order | `net_import_order`, `net_import_implicit`, `import_repeated_comment_dropped` |
+| an import that went was unused | the removal check always fires | `net_import_unused`, `pass_order_unused_import`, `unused_import_declared_names`, `unused_import_field_named_alike` |
+| ... or from `java.lang` or the file's package | `free` not read | `net_import_implicit` |
+| comments among the imports, as words | the region test off | `net_import_order`, `import_repeated_comment_dropped` |
+| ... less those inside an unused import | `left.take(own[j])` gone for an import that went | `unused_import_comment_dropped` |
+| ... and a repeat's trailing comment lines | `left.take(trail[j])` gone | `import_repeated_comment_dropped`, `import_repeated_unused_comment_dropped` |
+| ... with those of the unused imports deleted after it | `left.take(cont[x])` gone | `import_repeated_unused_comment_dropped` |
+| a `;` after an import | the import loop stops at it | `net_import_semicolon` |
+| a run of modifiers, sorted | not sorted | `net_modifier_order` |
+| a redundant `;` | kept | `cleanup_redundant_semicolons` |
+| `@Foo()` and `(x) ->` | each test off | `cleanup_annotation_parens`, `cleanup_lambda_parens` |
+| a string chain, by its value | hashed as tokens | `net_string_wrap`, `string_split_octal` |
+| a text block, by its value | hashed as a token | `text_block_hugged` and four more |
+| `> >` | the `>` test off | `net_type_args_space` |
+| javadoc's `<p>` and closing tags, and `<br>` | each test off | `net_comments` |
+| a line comment's slashes | kept | `net_comments`, `hug_lambda_comment` |
+| a `/**` comment's leading stars | kept | `net_comments`, `javadoc_blockquote` and more |
+| ... and the stars before its `*/` | kept | `javadoc_trailing_stars` |
+
+The check first cost about 10% of a run: corpus/java with `-j 1` on one
+core, the median of 7 interleaved runs, went from 8.54 s to 9.40 s of CPU
+(on a shared machine). A lighter lex of the output, the input printed only
+when needed, and keeping the lex when ImportOrderer writes the same text
+brought a run back under main's before the check (9.45 s against 9.77 s,
+5 pairs; instructions on a quarter of the corpus 18.38 G against 18.50 G).
+
 ## Files that are not UTF-8
 
 google-java-format reads its input with `new String(bytes, UTF_8)`, which

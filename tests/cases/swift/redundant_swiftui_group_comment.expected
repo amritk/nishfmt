@@ -1,0 +1,17 @@
+struct MyView: View {
+    var body: some View {
+        content
+    }
+
+    @ViewBuilder
+    var content: some View {
+        // The rows.
+        Text("foo")
+        Text("bar") // last
+        /* end */
+    }
+
+    var other: some View {
+        /* g */ Text("baz")
+    }
+}

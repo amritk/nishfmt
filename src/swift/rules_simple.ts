@@ -26,6 +26,7 @@ import {
   SW_SPACE,
   SW_START,
   SW_T_IDENTIFIER,
+  SW_T_COMMENT,
   SW_T_NON_SPACE,
   SW_T_NON_SPACE_OR_COMMENT_OR_LINEBREAK,
   SW_T_START_OF_SCOPE,
@@ -260,7 +261,13 @@ export const swRuleRedundantLetError = (f: SwFormatter): void => {
     if (scopeIndex < 0 || !f.tok(scopeIndex, SW_START, "{")) {
       continue;
     }
-    f.removeTokens(letIndex, scopeIndex);
+    // SwiftFormat removes from `let` up to `{`. `let error` goes with the comments between the
+    // two, as SwiftFormat removes it on purpose; those after `error` are not provably its own,
+    // so nishfmt keeps them.
+    const afterError = toI32(toU32(errorIndex) + 1);
+    f.dropTokens(letIndex, afterError);
+    // `{` moved back by the tokens dropped: scopeIndex - (afterError - letIndex).
+    f.removeCode(letIndex, toI32(toU32(scopeIndex) - toU32(afterError) + toU32(letIndex)));
   }
 };
 
@@ -286,7 +293,55 @@ export const swRuleRedundantGet = (f: SwFormatter): void => {
     if (nextIndex < 0 || !f.tok(nextIndex, SW_END, "}")) {
       continue;
     }
-    f.removeTokens(closeIndex, nextIndex);
-    f.removeTokens(toI32(toU32(prevIndex) + 1), toI32(toU32(openIndex) + 1));
+    // SwiftFormat removes `get`'s `}` up to the property's, and the property's `{` up to
+    // `get`'s, with the comments there. `get`, its braces and the comments on their lines go as
+    // in SwiftFormat; the comments before `get` (on the property's `{` line, or on their own
+    // above `get`) and those on their own lines after its `}` belong to the property, whose
+    // getter survives as its body: nishfmt keeps them.
+    const closeEnd = swLineEndAfter(f, closeIndex, nextIndex);
+    if (closeEnd >= 0 && f.indexInType(SW_T_COMMENT, closeEnd, nextIndex) >= 0) {
+      // `}` and the rest of its line go, and the linebreak before it when it starts the line.
+      let s = closeIndex;
+      while (s > openIndex && f.k(toI32(toU32(s) - 1)) === SW_SPACE) {
+        s = toI32(toU32(s) - 1);
+      }
+      s = s > openIndex && f.k(toI32(toU32(s) - 1)) === SW_LINEBREAK ? toI32(toU32(s) - 1) : closeIndex;
+      f.dropTokens(s, closeEnd);
+    } else {
+      f.dropTokens(closeIndex, nextIndex);
+    }
+    const lo = toI32(toU32(prevIndex) + 1);
+    const hi = toI32(toU32(openIndex) + 1);
+    if (f.indexInType(SW_T_COMMENT, lo, i) < 0) {
+      f.dropTokens(lo, hi);
+    } else {
+      // Comments before `get`: they stay, and the body follows them. `get` goes up to its `{`,
+      // and the linebreak before it when both `get` and the body start a line.
+      let s = i;
+      while (s > lo && f.k(toI32(toU32(s) - 1)) === SW_SPACE) {
+        s = toI32(toU32(s) - 1);
+      }
+      const after = f.indexAfter(SW_T_NON_SPACE, openIndex);
+      if (s > lo && f.k(toI32(toU32(s) - 1)) === SW_LINEBREAK && after >= 0 && f.k(after) === SW_LINEBREAK) {
+        s = toI32(toU32(s) - 1);
+      }
+      f.dropTokens(s, hi);
+    }
   }
+};
+
+/** The first linebreak after `i` and before `hi` outside a block comment, or -1. */
+const swLineEndAfter = (f: SwFormatter, i: i32, hi: i32): i32 => {
+  let depth = 0;
+  for (let j = toI32(toU32(i) + 1); j < hi && j < f.count(); j++) {
+    const k = f.k(j);
+    if (k === SW_START && f.s(j) === "/*") {
+      depth = toI32(toU32(depth) + 1);
+    } else if (k === SW_END && f.s(j) === "*/" && depth > 0) {
+      depth = depth - 1;
+    } else if (k === SW_LINEBREAK && depth === 0) {
+      return j;
+    }
+  }
+  return -1;
 };

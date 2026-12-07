@@ -1,0 +1,15 @@
+class C
+{
+    public static void M() { }
+
+    private static readonly int x = 1;
+
+    public override string ToString() => "";
+
+    public /* c */
+    static new int Y;
+
+    private static async Task N() { }
+
+    public static void Sorted() { }
+}

@@ -271,7 +271,8 @@ const swRemoveType = (
   wasValue: boolean,
 ): void => {
   if (c.isInferred) {
-    f.removeTokens(c.colonIndex, toI32(toU32(c.typeEndIndex) + 1));
+    // The type annotation, with the comments in it.
+    f.dropTokens(c.colonIndex, toI32(toU32(c.typeEndIndex) + 1));
     if (f.has(toI32(toU32(c.colonIndex) - 1)) && f.k(toI32(toU32(c.colonIndex) - 1)) === SW_SPACE) {
       f.removeToken(toI32(toU32(c.colonIndex) - 1));
     }
@@ -301,9 +302,9 @@ const swRemoveType = (
     }
     if (lit >= 0) {
       const toks = f.slice(litStart, toI32(toU32(lit) + 1));
-      f.replaceTokens(valueStartIndex, toI32(toU32(closeParen) + 1), toks);
+      f.dropReplaceTokens(valueStartIndex, toI32(toU32(closeParen) + 1), toks);
     } else if (f.indexOfIn(SW_OP, ".", SW_OP_INFIX, j, endIndex) < 0) {
-      f.replaceTokens(valueStartIndex, j + 1, [new SwTok(SW_OP, ".", SW_OP_INFIX), new SwTok(SW_IDENT, "init", 0)]);
+      f.dropReplaceTokens(valueStartIndex, j + 1, [new SwTok(SW_OP, ".", SW_OP_INFIX), new SwTok(SW_IDENT, "init", 0)]);
     }
   } else {
     const nextIndex = f.indexAfter(SW_T_NON_SPACE_OR_COMMENT_OR_LINEBREAK, j);
@@ -312,7 +313,7 @@ const swRemoveType = (
       f.op(nextIndex, ".", SW_OP_INFIX) &&
       f.indexOfIn(SW_OP, ".", SW_OP_INFIX, toI32(toU32(nextIndex) + 1), endIndex) < 0
     ) {
-      f.removeTokens(valueStartIndex, j + 1);
+      f.dropTokens(valueStartIndex, j + 1);
     }
   }
 };
@@ -478,7 +479,7 @@ export const swRuleRedundantType = (f: SwFormatter): void => {
         continue;
       }
       if (f.tok(base, SW_IDENT, "Set") && swArrayLiteralElementTypeIs(f, tokenAfterEquals, arg)) {
-        f.removeTokens(openAngle, toI32(toU32(typeEndIndex) + 1));
+        f.dropTokens(openAngle, toI32(toU32(typeEndIndex) + 1));
       }
     }
   }

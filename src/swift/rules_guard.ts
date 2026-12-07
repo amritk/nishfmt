@@ -235,6 +235,10 @@ const swMergeGuardFollowingGuard = (f: SwFormatter, gi: i32): boolean => {
       return false;
     }
   }
+  // When the first guard's conditions end in a trailing comma (`guard a, else`), SwiftFormat
+  // writes its `,` after that one, `guard a,, b`, which is no longer Swift; nishfmt lets the
+  // trailing comma part the conditions instead, `guard a, b`.
+  const trailing = f.ks(fce, SW_DELIM, ",");
   if (swGuardConditionsAreWrapped(f, gi, fElse) || swGuardConditionsAreWrapped(f, ng, sElse)) {
     const c = swParseConditionalStatement(f, gi);
     const scs = f.indexAfter(SW_T_NON_SPACE_OR_LINEBREAK, ng);
@@ -242,13 +246,19 @@ const swMergeGuardFollowingGuard = (f: SwFormatter, gi: i32): boolean => {
     if (cs.length > 0 && scs >= 0) {
       const lo = cs[0];
       const indent = swSpaceEquivalentToTokens(f, f.startOfLine(lo), lo);
-      f.replaceTokens(toI32(toU32(fce) + 1), scs, [
-        new SwTok(SW_DELIM, ",", 0),
-        new SwTok(SW_LINEBREAK, "\n", f.linebreakLine(gi)),
-        new SwTok(SW_SPACE, indent, 0),
-      ]);
+      const wrap: SwTok[] = [];
+      if (!trailing) {
+        wrap.push(new SwTok(SW_DELIM, ",", 0));
+      }
+      wrap.push(new SwTok(SW_LINEBREAK, "\n", f.linebreakLine(gi)));
+      wrap.push(new SwTok(SW_SPACE, indent, 0));
+      f.replaceTokens(toI32(toU32(fce) + 1), scs, wrap);
       return true;
     }
+  }
+  if (trailing) {
+    f.removeTokens(toI32(toU32(fce) + 1), toI32(toU32(ng) + 1));
+    return true;
   }
   f.replaceTokens(toI32(toU32(fce) + 1), toI32(toU32(ng) + 1), [new SwTok(SW_DELIM, ",", 0)]);
   return true;

@@ -1,0 +1,17 @@
+# frozen_string_literal: true
+
+def check(exits, recorded_exits)
+  if exits != :any &&
+     exits != recorded_exits &&
+     # triple-equal checks range membership or integer equality
+     (exits.keys != recorded_exits.keys || !exits.all? do |k, v|
+       v === recorded_exits[k]
+     end)
+    flunk 'x'
+  end
+end
+
+def negate(y)
+  # why not
+  !y
+end

@@ -1,0 +1,6 @@
+if case /* c */ .foo = bar {}
+switch foo {
+case // c
+    .bar: break
+default: break
+}

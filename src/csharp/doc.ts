@@ -33,6 +33,13 @@ export const D_ALWAYSFITS: i32 = 17;
 export const HL_SQUASH: i32 = 1;
 export const HL_FOR_TRIVIA: i32 = 2;
 export const HL_NO_TRIM: i32 = 4;
+/**
+ * A line break that is not an end of line: U+0085, U+2028 or U+2029 (field
+ * c), which a raw string's value may hold; then the indentation, unless
+ * field d is 1, a literal line's. nishfmt's own: CSharpier splits a raw
+ * string on \r and \n only, and so changes the value of one holding these.
+ */
+export const HL_SEP: i32 = 8;
 
 // Text flags (in field d of strings, comments and regions).
 export const SF_SRC: i32 = 1; // the text is in the source, not the arena
@@ -197,6 +204,11 @@ export class CsDocs {
 
   add(k: i32, a: i32, b: i32, c: i32, d: i32): i32 {
     return this.add6(k, a, b, c, d, 0);
+  }
+
+  /** A hard line that breaks with the line separator `cp` (HL_SEP). */
+  hardlineSep(cp: i32, noTrim: boolean, literal: boolean): i32 {
+    return this.add(D_HARDLINE, 0, noTrim ? HL_SEP | HL_NO_TRIM : HL_SEP, cp, literal ? 1 : 0);
   }
 
   /** Adds a doc with all six fields. */
@@ -1556,6 +1568,27 @@ export class CsPrinter {
     }
     const squash = k === D_HARDLINE && (D.bOf(doc) & HL_SQUASH) !== 0;
     if (squash && this.out.n > 0 && this.endsWithNewLineAndWhitespace()) {
+      return;
+    }
+    if (k === D_HARDLINE && (D.bOf(doc) & HL_SEP) !== 0) {
+      if ((D.bOf(doc) & HL_NO_TRIM) === 0) {
+        this.trimTrailingWhitespace();
+      }
+      const cp = D.cOf(doc);
+      if (cp === 0x85) {
+        this.out.byte(0xc2);
+        this.out.byte(0x85);
+      } else {
+        this.out.byte(0xe2);
+        this.out.byte(0x80);
+        this.out.byte(cp === 0x2028 ? 0xa8 : 0xa9);
+      }
+      if (D.dOf(doc) === 1) {
+        this.currentWidth = 0;
+      } else {
+        this.appendIndent(ind);
+        this.currentWidth = this.indentLength(ind);
+      }
       return;
     }
     if (k === D_LITERALLINE) {

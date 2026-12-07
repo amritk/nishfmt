@@ -1,0 +1,7 @@
+# frozen_string_literal: true
+
+total = 1
+# plus one
+puts \
+  total += 2
+puts total

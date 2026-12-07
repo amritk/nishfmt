@@ -1,0 +1,16 @@
+struct S {
+    var a: Int {
+        // Kept read only for now.
+        1
+    }
+
+    var b: Int { // b's note
+        2
+        // after the getter
+    }
+
+    var d: Int {
+        // d's getter
+        4
+    }
+}

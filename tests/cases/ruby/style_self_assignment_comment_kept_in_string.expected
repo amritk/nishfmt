@@ -1,0 +1,12 @@
+# frozen_string_literal: true
+
+total = 1
+# plus two
+label = "a
+b" + (total += 2).to_s
+# times three
+puts <<~TEXT
+  a
+  #{total *= 3}
+TEXT
+puts label, total

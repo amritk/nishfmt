@@ -2692,11 +2692,24 @@ export class DtParser {
     } else if (akw === K_FACTORY) {
       const n2 = dtTok(afterType, 1);
       if (this.isId(n2) || this.isModifierWord(n2) || this.kw(n2) === K_NEW) {
-        // typeBeforeFactory, abstractClassMember; dart_style drops a `late`
-        // there, and its check of the output throws.
-        if (hasType || abs >= 0 || late >= 0) {
+        // typeBeforeFactory, abstractClassMember.
+        if (hasType || abs >= 0) {
           this.fail("modifier before factory");
           return -1;
+        }
+        if (late >= 0) {
+          // extraneousModifier, which is not syntactic: dart_style formats
+          // the file, but its tree has no place for the `late`, which it
+          // drops (and then its check of the output throws). nishfmt keeps
+          // it, written where `external` goes, which it may stand in for
+          // when it comes first and there is no `external`.
+          const kw0 = m.vfc();
+          if (external >= 0 || (kw0 >= 0 && kw0 < late)) {
+            this.fail("modifier before factory");
+            return -1;
+          }
+          m.ext = late;
+          m.late = -1;
         }
         this.p = afterType;
         return this.parseFactory(meta, start, m);

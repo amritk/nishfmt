@@ -701,11 +701,15 @@ class RbDirective {
   mode: string;
   cops: string;
   leading: boolean;
+  at: i32; // where the match starts, at its `#`
+  end: i32; // and where it ends, past the mode and the cops
 
-  constructor(mode: string, cops: string, leading: boolean) {
+  constructor(mode: string, cops: string, at: i32, end: i32) {
     this.mode = mode;
     this.cops = cops;
-    this.leading = leading;
+    this.leading = at === 0;
+    this.at = at;
+    this.end = end;
   }
 }
 
@@ -895,6 +899,15 @@ const rbMatchSigned = (t: string, p: i32): i32 => {
   }
 };
 
+/**
+ * Where the directive comment `text` holds starts (at its `#`) and where it
+ * ends (past its mode and cops), or [] for none.
+ */
+export const rbDirectiveRange = (text: string): i32[] => {
+  const d = rbParseDirective(text);
+  return d === null ? [] : [d.at, d.end];
+};
+
 const RB_DIRECTIVE_MODES: string = "disable-next,enable-next,todo-next,disable,enable,todo,push,pop,next";
 
 /** DIRECTIVE_COMMENT_REGEXP matched at the first `#` where it matches (null: none, or `##` prefix). */
@@ -956,6 +969,7 @@ const rbParseDirective = (text: string): RbDirective | null => {
     }
     p = modeEnd;
     let cops = "";
+    let end = p;
     let q = p;
     while (q >= 0 && q < k && rbIsWsByte(text.charCodeAt(q))) {
       q++;
@@ -964,14 +978,16 @@ const rbParseDirective = (text: string): RbDirective | null => {
       const e = rbMatchCops(text, q);
       if (e >= 0) {
         cops = text.substring(q, e);
+        end = e;
       } else {
         const e2 = rbMatchSigned(text, q);
         if (e2 >= 0) {
           cops = text.substring(q, e2);
+          end = e2;
         }
       }
     }
-    return new RbDirective(mode, cops, h === 0);
+    return new RbDirective(mode, cops, h, end);
   }
   return null;
 };

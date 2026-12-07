@@ -119,7 +119,7 @@ export const swRuleRedundantVariable = (f: SwFormatter): void => {
     }
     const valueEnd = p.valueEnd;
     const valueStart = p.valueStart;
-    f.removeTokens(rrLo, toI32(toU32(rrHi) + 1));
+    f.removeCode(rrLo, toI32(toU32(rrHi) + 1));
     let allSpace = true;
     for (let j = toI32(toU32(valueEnd) + 1); j < toI32(toU32(rrLo) - 1); j++) {
       if (!(f.k(j) === SW_SPACE || f.k(j) === SW_LINEBREAK)) {
@@ -130,7 +130,7 @@ export const swRuleRedundantVariable = (f: SwFormatter): void => {
     if (allSpace && toI32(toU32(valueEnd) + 1) < toI32(toU32(rrLo) - 1)) {
       f.removeTokens(toI32(toU32(valueEnd) + 1), toI32(toU32(rrLo) - 1));
     }
-    f.replaceTokens(i, valueStart, [new SwTok(SW_KEYWORD, "return", 0), new SwTok(SW_SPACE, " ", 0)]);
+    f.replaceCode(i, valueStart, [new SwTok(SW_KEYWORD, "return", 0), new SwTok(SW_SPACE, " ", 0)]);
   }
 };
 
@@ -278,7 +278,7 @@ export const swRuleRedundantInit = (f: SwFormatter): void => {
       continue;
     }
     if (f.tok(open, SW_START, "(")) {
-      f.removeTokens(toI32(toU32(initIndex) + 1), open);
+      f.dropTokens(toI32(toU32(initIndex) + 1), open);
     }
     let endOfTypeIndex = startOfTypeIndex;
     for (let q = dotIndex - 1; q >= startOfTypeIndex; q = toI32(toU32(q) - 1)) {
@@ -288,6 +288,7 @@ export const swRuleRedundantInit = (f: SwFormatter): void => {
         break;
       }
     }
-    f.removeTokens(toI32(toU32(endOfTypeIndex) + 1), toI32(toU32(initIndex) + 1));
+    // `.init`, with the comments between the type and `init`.
+    f.dropTokens(toI32(toU32(endOfTypeIndex) + 1), toI32(toU32(initIndex) + 1));
   }
 };

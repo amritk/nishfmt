@@ -1,0 +1,9 @@
+// header
+package a
+
+// between
+import b.Bar
+import b.Foo
+import b.Zed // keep me
+
+fun f(): Bar = Bar(Foo(), Zed)

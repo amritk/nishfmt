@@ -1,0 +1,14 @@
+# frozen_string_literal: true
+
+p 0
+
+p 0 # TODO: tidy this up
+x = 1 # NOTE: here
+p x
+p 2
+# a block comment
+class A
+  attr_reader :a, :b # first # second
+end
+y = (1 if x) # cond
+p y

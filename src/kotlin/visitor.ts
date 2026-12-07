@@ -1132,11 +1132,22 @@ export class KVisitor {
     this.sync(n);
     this.open(this.ZERO);
     const hasKw = this.child(n, T_CONSTRUCTOR_KEYWORD) >= 0;
-    if (hasKw) {
+    // ktfmt breaks before the modifiers only with the keyword, and writes
+    // `class Foo private ()` (which the parser reads as a constructor, not
+    // compiled code) as `class Fooprivate ()`, another name: nishfmt keeps
+    // the space where a modifier word follows the name (after a `>`, or
+    // before an annotation's `@`, no two tokens join).
+    const mods = this.child(n, N_MODIFIER_LIST);
+    let joins = false;
+    if (!hasKw && mods >= 0 && this.child(this.t.par(n), N_TYPE_PARAMETER_LIST) < 0) {
+      const first = this.t.fst(mods);
+      joins = first >= 0 && this.t.lf(first) === 1;
+    }
+    if (hasKw || joins) {
       this.brk(UNIFIED, " ", this.ZERO);
     }
     this.visitFunctionLikeExpression(
-      this.child(n, N_MODIFIER_LIST),
+      mods,
       hasKw ? "constructor" : null,
       -1,
       -1,

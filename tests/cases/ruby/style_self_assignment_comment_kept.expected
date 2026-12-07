@@ -1,0 +1,11 @@
+# frozen_string_literal: true
+
+total = 1
+# plus one
+total += 1
+@count = 1
+# default
+@count ||= 2
+# paren
+total *= 3 # three
+p total, @count

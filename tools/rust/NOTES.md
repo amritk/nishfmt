@@ -19,7 +19,7 @@ measured against rustfmt 1.9.0 at the default configuration and edition
 
 | Corpus | Identical (cmp.sh) | Skipped by the port |
 | --- | --- | --- |
-| `bench/work/corpus/rust` (sources as found) | 8321 / 8321 | 0 |
+| `bench/work/corpus/rust` (sources as found) | 8320 / 8321 | 0 |
 | `bench/work/corpus/rust2` (sources reformatted first, see below) | 8321 / 8321 | 0 |
 | rustfmt's own `tests/source` and `tests/target` inputs (dev driver) | 1850 / 1850 | 53 |
 | the same, given the rust2 treatment | 1839 / 1839 | 51 |
@@ -76,21 +76,26 @@ Behaviors of rustfmt 1.10.0 that look like bugs, which the port keeps
 
 - only an impl's associated type alias prints `default`, before its
   visibility and added after the rest is laid out (so its first line can
-  pass `max_width`); a free, trait or foreign type alias drops it
-  (`default_type_alias`); an opaque (`impl Trait`) type alias in an impl
-  drops its visibility;
+  pass `max_width`) (`default_type_alias`); a free, trait or foreign type
+  alias drops it, and an opaque (`impl Trait`) type alias in an impl drops
+  its visibility; nishfmt keeps both (see "Code rustfmt changes");
 - a fn pointer type looks for its parameter list from the start of the
-  whole type (so a `(` in a `for<#[attr] 'a>` binder is taken for it);
+  whole type (so a `(` in a `for<#[attr] 'a>` binder is taken for it, and
+  nishfmt looks from the parameters: `kept_fn_ptr_binder_paren`);
 - a fn pointer type's list item for an unnamed param starts at its type, so
   a block comment after the param's attributes makes them a pre-comment
-  too and they are printed twice (`fn(#[a] /* c */ i32)`; the output is
-  not a fixed point, so `tests/run.sh` cannot hold it as a case);
+  too and they are printed twice (`fn(#[a] /* c */ i32)`); nishfmt starts
+  the item at the attributes (`kept_fn_ptr_param_attrs_twice`);
 - a struct pattern field's missing-comment span runs up to the pattern, so
-  `ident:` is duplicated after a comment between attribute and field;
-- loop bodies drop their inner attributes;
+  `ident:` is duplicated after a comment between attribute and field
+  (nishfmt writes it once: `kept_struct_pattern_field_twice`);
+- loop bodies drop their inner attributes (nishfmt keeps them:
+  `binary_quirks`);
 - parentheses are added before `.method()` only, not before `.field`/`.await`;
-- nested parentheses are removed even when they carry attributes (dropped);
-- empty generic args are dropped inside macros too;
+- nested parentheses are removed even when they carry attributes, which go
+  with them (nishfmt keeps such parentheses: `binary_quirks`);
+- empty generic args are dropped inside macros too (nishfmt keeps them
+  there, as the macro reads its tokens: `binary_quirks`);
 - generic const items are kept as written;
 - `for  await` (not exactly one space) panics, so such files are skipped;
 - light_rewrite_comment keeps the whitespace char before a leading `*`
@@ -106,13 +111,201 @@ Behaviors of rustfmt 1.10.0 that look like bugs, which the port keeps
 - a foreign fn with a body (which rustc parses and rejects later) has its
   body's inner attributes in its `attrs`: they are printed before the fn,
   and with no outer attribute the item is pushed from the inner one, so the
-  fn's header goes out twice (`binary_quirks_foreign_fn_body`; the output
-  does not parse, so the case's `.expected` is skipped, not reformatted);
+  fn's header goes out twice; nishfmt writes the outer attributes only,
+  and the inner ones stay in the body (`binary_quirks_foreign_fn_body`);
 - a closure body that `rewrite_closure_with_block` wraps (a loop, say) is
   visited with `body.attrs` as the synthetic block's inner attributes, and
   in rustc a block-like expression's attrs hold its block's inner ones: the
   attribute is pushed, and the loop then asks for an inverted span, a panic
   (#6209; `closures.ts`, `skip_closure_loop_inner_attr*`).
+
+## Code rustfmt changes
+
+nishfmt formats a file; it does not change its code. Where rustfmt 1.10.0
+deletes, duplicates or alters code, nishfmt keeps the code and lays it out
+as rustfmt lays out the nearest form it handles: the same item with the
+kept part written in (`pub default type`, `use a::b::self`), or, where
+rustfmt's own rewrite would fail or gives no layout to copy (a header
+holding a comment, a binder whose params do not fit), the node as written,
+which is what rustfmt does with a rewrite that fails. Each case below fails
+on main 4bf1edc, which wrote rustfmt's output. The last column is what
+rustfmt 1.10.0 does with nishfmt's output: in every case it changes it
+again in the same way (and lays out what follows from it), so a file with
+one of these is not a fixed point of rustfmt; nothing else in those
+outputs changes.
+
+| What rustfmt does | Where nishfmt keeps it | Cases | rustfmt on nishfmt's output |
+| --- | --- | --- | --- |
+| drops a type alias's `final`, a `default` outside an impl, and an opaque type alias's visibility in an impl | `items.ts` `rsRewriteTypeAlias` | `final_defaultness`, `default_type_alias`, `binary_quirks` | drops them again |
+| drops an inherent impl's `final` | `items.ts` `formatImplRefAndType` | `final_defaultness` | drops it again |
+| drops a visibility or comment before a const block item's `const` | `visitor.ts` (`N_CONST_BLOCK_ITEM`) | `const_block_args_items` | drops it again |
+| drops the attributes of parentheses inside parentheses (with the inner parentheses) | `expr.ts` (`N_EX_PAREN`) | `binary_quirks` | drops them again |
+| drops an async or gen block's `use` capture clause | `expr.ts` (`N_EX_ASYNC`) | `kept_async_block_use`, `kept_gen_block_use` | drops it again |
+| drops a loop body's inner attributes, in a closure too | `expr.ts` `toControlFlow` | `binary_quirks`, `closure_panic_in_macro` | drops them again |
+| drops the `::` of a global path in `pub(in ..)`, `mut(in ..)` and `impl(in ..)` | `utils.ts` `rsRestrictionPathStr` | `kept_vis_global_path`, `field_modifiers`, `trait_front_matter` | drops it again |
+| drops a comment inside `pub(..)` | `utils.ts` `rsFormatVisibility` | `kept_vis_comment` | drops it again |
+| writes an ABI string's value between quotes, which for a value holding a `"`, a `\` or a CR is other code (`extern "a\"b"` becomes `extern "a"b"`) | `utils.ts` `rsFormatExtern` (`rsAbiPlain`) | `abi_string_kept_unplain` | writes it so again |
+| drops a fn's contract before a where clause, or with no return type and no body | `items.ts` `rewriteFnBase` | `fn_contracts` | drops it again |
+| drops a comment between a bound's qualifiers and its path (`impl const /* c */ S`) | `types.ts` `rewritePolyTraitRef` | `v1_10_inherent_impl_const` | drops it again |
+| drops empty generic args holding a comment, or in a macro's arguments | `types.ts` `rsRewriteGenericArgs` | `kept_empty_generics_comment`, `binary_quirks` | drops them again |
+| drops an unsafe binder or a fn pointer's `for<..>` whose params fail to rewrite | `types.ts` (`N_TY_UNSAFE_BINDER`, `rewriteFnPtr`) | `kept_unsafe_binder_dropped`, `kept_fn_ptr_binder_dropped` | drops it again |
+| takes a `(` in a fn pointer's binder for its parameter list, writing the attribute's arguments as the parameters | `types.ts` `rewriteFnPtr` | `kept_fn_ptr_binder_paren`, `binary_quirks` | changes the parameters again |
+| writes an unnamed fn pointer param's attributes twice before a block comment | `types.ts` `formatFunctionType` | `kept_fn_ptr_param_attrs_twice` | duplicates them again |
+| writes a struct pattern field's `ident:` twice after a comment (rustfmt#6984, closed upstream) | `patterns.ts` `rewritePatField` | `kept_struct_pattern_field_twice` | duplicates it again |
+| moves a foreign fn body's inner attributes before the fn, and writes its header twice | `items.ts` `rsRewriteForeignItem` | `binary_quirks_foreign_fn_body` | moves and duplicates them again |
+| drops a foreign static's value, which rustc rejects later (rustfmt#6267) | `items.ts` `rsRewriteForeignItem` | `kept_foreign_static_value` | drops it again |
+| writes a postfix match with no arms as a prefix one | `matches.ts` | `postfix_match` | writes it as a prefix one again |
+| drops the `;` after a macro 2.0 branch (rustc wants a `,` there, so the code is an error before and after; with one branch, rustfmt's output compiles) | `macros.ts` `rsRewriteMacroDef` (a single branch followed by one kept braced) | `macros2`, `kept_macro2_semis` | drops it again |
+| changes a frontmatter's text (`https://` to `https: //`) | `format.ts` (the frontmatter written as it is) | `kept_frontmatter_url` | changes it again |
+| normalizes `a::self` to `a` (rustfmt#7138; an error to rustc, E0429, either way) | `imports.ts` `normalizeTree` | `kept_use_self_path` | drops it again |
+| writes a trait's header again after a comment before its name (rustfmt#6160), or drops a comment after its generics | `items.ts` `rsFormatTrait` (kept as written) | `kept_trait_header_comment` | duplicates or drops again |
+| drops a comment among a struct field's visibility, name and `:` (rustfmt#6551) | `items.ts` `rsRewriteStructField` (the struct kept as written) | `kept_struct_field_comment` | drops it again |
+| drops a comment after the visibility of a fn, mod, use, type alias or trait alias | `visitor.ts` `pushRewrite`, `formatMod`; `items.ts` `visitFn` (the header kept as written) | `kept_item_header_comment` | drops it again |
+
+Bug or intended: none of these is documented as intended. Most are
+rustfmt bugs, five with an upstream issue (rustfmt#6160, #6267, #6551 and
+#7138 open, #6984 closed); the others have none that a search of the
+tracker found, and the 1.10.0 source marks only kindred losses (`items.rs`
+68: "deletes any comments in between super and let"). Three are
+normalizations of code rustc rejects anyway (a foreign
+static's value, `;` between macro 2.0 branches, `a::self`). The `;` is
+dropped by design (`rewrite_macro_def` writes a macro 2.0's branches with
+the separator `""`, and `MacroParser::parse_branch` takes an optional `;`
+after each), but on a belief about the grammar rustc does not share:
+rustc's macro 2.0 arms are separated by `,` (`expected ','` both for the
+`;` and for no separator), so nishfmt keeps it. An ABI string whose value
+does not read back between quotes is code rustfmt breaks, not a spelling.
+
+Two rewrites that change the tokens but not the meaning are deliberate,
+and nishfmt matches them, with an allowance in the code check each
+(below):
+
+- `format_extern` writes an ABI by its value, `extern "{}"` of
+  `abi.symbol_unescaped` (the field of `StrLit` that holds the value, where
+  `symbol` holds the text as written), as it compares `symbol_unescaped`
+  with `sym::C`: `extern r"C"`, `extern "\x43"` and `extern "C\u{2d}unwind"`
+  are `extern "C"` and `extern "C-unwind"`, the same ABI written the
+  standard way (`raw_derive_abi_escapes`).
+- `rewrite_macro_def` writes a macro 2.0 with one branch in the parameter
+  form (`multi_branch_style = def.macro_rules || branches.len() != 1`; for
+  one branch `MacroBranch::rewrite` writes no `=>` and puts the body in
+  braces), `macro m { (a) => { b } }` as `macro m(a) { b }`: rustc's
+  `parse_item_decl_macro` turns `macro m(a) { b }` into exactly that
+  one-branch body (`(a) => { b }`), so it is the same macro (`macros2`).
+
+The frontmatter change follows from rustfmt
+formatting the frontmatter as missed spans; rustfmt#6709 tracks styling
+frontmatter.
+
+`pushRewrite`, `visitFn` and `formatMod` compare a rewrite's comments
+with its span's (`rsRewriteLostComment`: rustfmt's
+`changed_comment_content`, after a cheap count of `//` and `/*` on each
+side) and keep a node that would lose one as written: rustfmt drops
+comments in many header positions, and this keeps them all without a rule
+per position. Where rustfmt's own
+`recover_comment_removed` already keeps a statement as written, nothing is
+lost: `super /* c */ let` (`super_let`) needs no change.
+
+### The code check
+
+`src/rust/samecode.ts` backs these up: after a run that changes a file,
+`formatRust` lexes the input and the output again and compares their code,
+the tokens in order (punctuation a char at a time, as rustc_lexer splits
+it) and the comments as a multiset of their non-whitespace text. A
+difference is a nishfmt bug: the file is a formatter fault, and its output
+is not used. The frontmatter is compared as bytes first (a change there is
+a formatter fault too). rustfmt's own normalizations that keep
+the meaning are the check's allowances, listed at the top of the module,
+the one place they are kept: the `use`, `extern crate` and `mod` items as a
+multiset (their attributes and visibility printed by the same rules as any
+item's), a `use` tree as its flattened paths; trailing commas; match arm
+separators, leading pipes and one-expression arm and closure blocks; the
+`;` after a jump at a block's end, an empty statement, a loop statement
+and a `macro_rules!` body's last rule; nested parentheses, parentheses
+around a receiver ending in `.` or `..` and around a bound that starts a
+bare trait object; `#[derive]` merging; `extern` as `extern "C"`, and an
+ABI string as the plain string of its value; a one-branch macro 2.0 as
+its braced form;
+`pub(in crate)` as `pub(crate)`; `<>`, `::<>` and the `::` of `::<` and
+`::(`; `~const` as `[const]`; `r#` on a name that is not reserved; a tuple
+index float `x.0.1` as `x.0 .1`; the indentation after a `\` line
+continuation in a string; and unicode whitespace between tokens.
+
+Most of an output's tokens are its input's, and `rsKeptCode` answers what
+that comparison answers with less work. It pairs the output's lexed tokens
+with the input's (`rsAlignToks`): the same tokens throughout are the same
+code. Otherwise the output's walk leaves out each group whose tokens, from
+two before it to one after it, are one run of pairs, since what a group
+prints depends on nothing else, and writes a marker for it; the input's
+walk leaves out the same groups when it reaches them with the same kind,
+and compares its print with the output's as it goes. Prints that differ
+are made again in full and compared, so a difference the shortcut cannot
+vouch for gets the full comparison's answer. The comments come from the
+lexer (`RsTokens.cs`), compared in order before as a multiset.
+
+Over `bench/work/corpus/rust` and `rust2`, the inputs and the references,
+the check finds nothing. Each
+allowance has a guard: an ordinary case that fails under a one-line
+mutation removing it, run on the dev driver:
+
+| Allowance | Guard case |
+| --- | --- |
+| `use`, `extern crate`, `mod` items as a multiset | `items_and_attrs` |
+| a `use` tree as its flattened paths | `style2024_version_sort` |
+| a path written twice in a tree counted once | `samecode_use_dedup` |
+| a trailing comma before a group's end | `style2024_items` |
+| before `>` | `style2024_types` |
+| before a closure's `\|` | `closure_params_oror` |
+| at a where clause's end | `where_predicate_attrs` |
+| match arm separators | `style2024_match` |
+| an arm's leading `\|` | `samecode_match_leading_pipe` |
+| an arm's one-expression block | `style2024_match` |
+| a closure's one-expression block | `style2024_closures` |
+| a closure's nested blocks | `samecode_closure_nested_block` |
+| an empty statement | `samecode_empty_statement` |
+| the `;` after a loop statement | `samecode_loop_semicolon` |
+| the `;` after a jump at a block's end | `style2024_match` |
+| the `;` after a `macro_rules!` body's last rule | `macro_rules_bodies` |
+| nested parentheses | `samecode_nested_parens` |
+| a unit's attributes and visibility by the rules above | `samecode_unit_attrs` |
+| a list's `(` told from a group's as rustc's parser does | `samecode_call_args` |
+| parentheses around a receiver ending in `..` | `binary_quirks` |
+| parentheses around a bound before `+` | `paren_bounds` |
+| `#[derive]` merging | `rustfmt_skip_names` |
+| `extern` as `extern "C"` | `samecode_extern_abi` |
+| an ABI string by its value | `raw_derive_abi_escapes`, `abi_string_kept_unplain` |
+| a one-branch macro 2.0 in its braced form | `macros2` |
+| `pub(in crate)` as `pub(crate)` | `samecode_pub_in` |
+| `<>` | `samecode_empty_generics` |
+| the `::` of `::<` | `generic_arg_constraints` |
+| the `::` of `::(` | `fn_sugar_path` |
+| `~const` as `[const]` | `tilde_const_bound` |
+| `r#` on a name that is not reserved | `raw_derive_abi_escapes` |
+| a tuple index float | `tuple_index_float` |
+| a string's line continuation re-indented | `samecode_string_continuation` |
+| unicode whitespace between tokens | `unicode_idents` |
+| a comment by its non-whitespace text | `style2024_commented_strings` |
+| a doc comment by its non-whitespace text | `samecode_doc_comment_indent` |
+
+The `samecode_*` cases pass on main 4bf1edc too: each guards the line the
+check draws, not a fix. `samecode_unit_attrs` and `samecode_call_args`
+fail on the binary before their fix (built from 5843dce), which reported
+a formatter fault on each.
+
+Whether a `(` opens a list (a call's arguments, a tuple struct's fields, a
+fn's parameters) or a parenthesized expression or tuple decides whether a
+trailing comma and nested parentheses are code, so `callLike` reads it as
+rustc's parser does: a list follows an operand's last token (a name, a
+literal, `)`, `]`, `?`, `.await`, a turbofish's `>`, `fn f<T>`'s and
+`struct S<T>`'s `>`), and a group or tuple starts after an operator or a
+keyword (`x > (`, `!(`, `return (`, `do yeet (`), an attribute (`#[a] (`),
+a visibility (`pub(crate) (`) or generics a type follows (`impl<T> (`).
+Guard case `samecode_tuple_after_operator` (it passes on 5843dce): its
+one-element tuples sit where an operand starts. Under a one-line mutation
+that makes `rsRewriteTuple` write no singleton's comma, 5843dce's check
+let `x > (b,)`, `x < y && z > (b,)`, `x as Vec<u8> > (b,)`, `!(b,)`,
+`#[a] (b,)` and `do yeet (b,)` lose their comma; this check reports each
+as a formatter fault.
 
 ## rustfmt 1.10.0
 
@@ -122,7 +315,7 @@ change that reaches the default config went (`tests/cases/rust/v1_10_*`):
 - rustc 1.99 reads `const` and `unsafe` only before `impl`
   (`check_impl_frontmatter`, then `const` then `unsafe`): `impl const S` is
   an impl of the bare trait object type `const S` (`parseTyCommon`, whose
-  rewrite drops a comment after `const`, as rustfmt does), a trait impl
+  rewrite drops a comment after `const`, which nishfmt keeps), a trait impl
   whose trait is not a plain path is an error (`impl const Tr for T`), and
   `const unsafe impl` and `const impl !Tr` are trait impls: `parser.ts`
   `parseImpl` and the item dispatch (`v1_10_inherent_impl_const`,
@@ -171,16 +364,16 @@ rewrite:
 | Syntax | rustc_parse / rustfmt | Port | Cases |
 | --- | --- | --- | --- |
 | `x.0. await`, `x.1e2` | `break_up_float`'s TrailingDot and Single; `mk_expr_tuple_field_access` rejects a suffix | `parser.ts` `parseDotSuffix` | `tuple_index_float`, `skip_tuple_index_suffix`, `skip_tuple_index_float_suffix` |
-| `Box<(?Sized) + Copy>` | `parse_ty_tuple_or_parens`: a parenthesized bare trait object of one bound goes on with its bounds, and the parens are not the bound's (rustfmt drops them) | `parseTyCommon` | `paren_bounds` |
+| `Box<(?Sized) + Copy>` | `parse_ty_tuple_or_parens`: a parenthesized bare trait object of one bound goes on with its bounds, and the parens are not the bound's (rustfmt drops them, which the code check allows) | `parseTyCommon` | `paren_bounds` |
 | `(Trait)` bounds, `[const]` | `parse_generic_bound` (a parenthesized lifetime, `use<..>` or nested parens is an error), `parse_bound_constness`, PolarityAndModifiers; `BoundConstness::as_str` prints `~const` as `[const]` | `parseBound`, `types.ts` `rewritePolyTraitRef` | `paren_bounds`, `tilde_const_bound`, `const_async_bound`, `skip_paren_lifetime_type`, `skip_paren_lifetime_bound`, `skip_nested_paren_bound`, `skip_const_maybe_bound`, `skip_paren_use_bound` |
 | `&dyn` | `is_explicit_dyn_type`: from 2018 `dyn` always starts a trait object, whose bounds may be empty (rustfmt prints `dyn `) | `parseTyCommon` | `paren_bounds` |
 | `Item<T>: Bound`, `Item::<T> = Item`, `S<'static + Trait>` | `parse_angle_arg` / `get_ident_from_generic_arg`; `parse_generic_arg`'s lifetime check | `parseGenericArg` | `generic_arg_constraints` |
 | `Fn::(i32) -> ()`, `method::(..): Send`, `foo::(x)` | `parse_path_segment`: `::(` in any but a module path; a return type after `(..)` is an error | `parsePathSegments`, `parseParenArgs` | `fn_sugar_path` |
-| `super let` | `parse_stmt_without_recovery`, `Local::rewrite` (which drops a comment between the keywords) | `parseFullStmt`, `items.ts` `rsRewriteLocal` | `super_let` |
+| `super let` | `parse_stmt_without_recovery`, `Local::rewrite` (which drops a comment between the keywords, and `recover_comment_removed` then keeps the statement as written) | `parseFullStmt`, `items.ts` `rsRewriteLocal` | `super_let` |
 | `unsafe c: u8`, `mut(super) i: i32` | `parse_field_def`, `parse_mut_restriction`, `parse_unsafe_field` (not `safe`, which the port took); `rewrite_struct_field_prefix` | `parseRecordBody`, `parseTupleBody`, `items.ts` `structFieldPrefix` | `field_modifiers`, `skip_safe_field` |
 | `pub unsafe static` | `parse_global_static_front_matter`, also as a statement (`safe static` is not one) | `parseItemKind`, `isItemStartForStmt` | `unsafe_static`, `skip_safe_static_stmt` |
-| `gen {}`, `async gen move {}` | `parse_gen_block`, `is_gen_block`; `ExprKind::Gen`'s rewrite, which drops a `use` capture clause; `is_simple_block` gets `expr.attrs`, so an attribute keeps the block multi-line (async and try blocks too) | `parseGenBlock`, `expr.ts` `rewritePrefixedBlockExpr` | `gen_blocks`, `async_block_attrs`, `try_block_attrs` |
-| `macro m($i:ident) {}`, `macro m { .. }` | `parse_item_decl_macro` (params and body become one branch); `rewrite_macro_def`'s header, single-branch form and separator-less branches; `MacroParser` needs every token tree in a branch | `macros.ts` `rsRewriteMacroDef` | `macros2`, `macro_rules_trailing_tokens` |
+| `gen {}`, `async gen move {}` | `parse_gen_block`, `is_gen_block`; `ExprKind::Gen`'s rewrite, which drops a `use` capture clause (nishfmt keeps it: `kept_gen_block_use`, `kept_async_block_use`); `is_simple_block` gets `expr.attrs`, so an attribute keeps the block multi-line (async and try blocks too) | `parseGenBlock`, `expr.ts` `rewritePrefixedBlockExpr` | `gen_blocks`, `async_block_attrs`, `try_block_attrs` |
+| `macro m($i:ident) {}`, `macro m { .. }` | `parse_item_decl_macro` (params and body become one branch); `rewrite_macro_def`'s header, single-branch form and separator-less branches (nishfmt keeps a `;` after a branch, and a single branch followed by one braced: `kept_macro2_semis`); `MacroParser` needs every token tree in a branch | `macros.ts` `rsRewriteMacroDef` | `macros2`, `macro_rules_trailing_tokens` |
 
 `fn foo<T: for<'a> [const] async Trait>() {}` panicked the binary: the
 `index out of range: 18446744073709551615 >= 64` was the parser's, not the
@@ -358,7 +551,10 @@ whole (`parser.ts` `isTraitFront`, `parseTraitFront`): an `impl` restriction
 `const`, `unsafe`, `auto`, `trait`, which also brings `const unsafe trait`.
 `format_trait` writes the restriction after the visibility, through
 `format_impl_restriction` (`in ` unless it was the shorthand; a global
-path loses its `::`, as for `mut` restrictions). Rejected as rustc does:
+path loses its `::`, as for `mut` restrictions and visibilities, which
+nishfmt keeps: `trait_front_matter`, `field_modifiers`,
+`kept_vis_global_path`). Rejected as
+rustc does:
 any other `impl(path)` (IncorrectImplRestriction), and a restriction or
 `unsafe` on a trait alias. Cases: `trait_front_matter`; guard cases
 `skip_impl_restriction_path` and `skip_impl_restriction_alias` (the base
@@ -382,13 +578,15 @@ identifier as `do yeet`, which wrote `do yeet {}`).
 `expr.match { .. }` (MatchKind::Postfix) is an `N_EX_MATCH` with
 `MATCH_POSTFIX`, parsed in `parseDotSuffix` with the receiver as its
 scrutinee. `rewrite_match` writes `cond.match {`, but with no arms it writes
-the prefix `match cond {}`; `rewrite_cond` takes only the prefix kind
+the prefix `match cond {}`, which moves the scrutinee; nishfmt writes
+`cond.match {}`. `rewrite_cond` takes only the prefix kind
 (`postfix_match`).
 
 `unsafe<'a> T` (`parse_unsafe_binder_ty`, after every other type form) is
 `N_TY_UNSAFE_BINDER`, written `unsafe<params> inner`, or `unsafe<> inner`;
-params that fail to rewrite drop the binder, as rustfmt 1.10 does
-(`unsafe_binder_type`). `builtin # wrap_binder(..)` is not parsed (the
+params that fail to rewrite drop the binder in rustfmt 1.10; nishfmt
+keeps the type as written (`unsafe_binder_type`,
+`kept_unsafe_binder_dropped`). `builtin # wrap_binder(..)` is not parsed (the
 file is skipped); rustfmt keeps every `builtin #` expression as written.
 
 ## Pin ergonomics and const blocks
@@ -406,7 +604,8 @@ A const block is a generic arg (`check_const_arg`: `const {` is a
 `ConstBlock` arg, written as the expression) and, where `AllowConstBlockItems`
 is Yes (a module's items), an item, `N_CONST_BLOCK_ITEM`. rustfmt pushes it
 over the item's span as `const ` plus the block, so a `pub` before it is
-lost. Rejected as rustc does: an inner attribute in the block, and `pub const
+lost; nishfmt writes it (`const_block_args_items`).
+Rejected as rustc does: an inner attribute in the block, and `pub const
 {}` where items do not allow it (a statement). Cases: `pin_ergonomics`,
 `const_block_args_items`; guard cases `skip_const_block_item_inner_attr` and
 `skip_const_block_item_stmt_vis` (the base binary took no const block item;
@@ -434,7 +633,9 @@ assoc and foreign items add nothing. A named macro is left as written
 `contract_requires { .. }` and `contract_ensures expr` after a fn's decl
 (`parse_contract`) leave no node rustfmt reads: their text is the gap
 between the return type and the body, which `rewrite_fn_base` keeps after a
-return type and drops without one or with a where clause. The keyword table
+return type (or before a body) and drops with no return type and no body,
+or with a where clause, where nishfmt writes it after the return type
+or the parameters (`fn_contracts`). The keyword table
 now reads identifiers up to 17 bytes. Cases: `fn_contracts`; guard case
 `skip_contract_inner_attr` (the base binary took no contract; it failed
 under a one-line mutation that let the inner attribute through).
@@ -445,7 +646,8 @@ under a one-line mutation that let the inner attribute through).
 (`parseFinalItem`). A fn (`FN_FINAL`), a const item and a trait impl
 (`IT_FINAL`) keep it through `format_defaultness`; `rewrite_type_alias`
 prints only `default`, so a type alias's `final` is dropped, and rustc drops
-an inherent impl's. Any other item is InappropriateFinal (a delegation would
+an inherent impl's: nishfmt keeps both (`final_defaultness`). Any other
+item is InappropriateFinal (a delegation would
 take it, but is skipped). Cases: `final_defaultness`; guard case
 `skip_final_struct` (the base binary took no `final`; it failed under a
 mutation that parsed any item after it).
@@ -617,6 +819,19 @@ old configuration (`FFEDITION=2021 FFSTYLE=2021 FFWIDTH=100`) the dev driver
 is within 2% of it; the rest is the configuration, chiefly the 422 files
 with let chains that now parse and are formatted.
 
+The code check (`samecode.ts`) and the lost-comment test in `pushRewrite`
+cost about 28% more CPU on `rust/raw` (user time at `-j 1`, the median of
+five interleaved runs, both builds without PGO: 5.93 s before, 7.58 s
+after; callgrind over every 40th file: 988M instructions to 1300M).
+Pairing the tokens (`rsKeptCode`, "The code check") took about a third of
+that off: over every 40th file 1091M instructions without the check,
+1432M with the full prints, 1330M paired; at `-j 1`, the median of 15
+interleaved pairs on a loaded machine, 9.14 s to 8.65 s, against 7.68 s
+without the check. The check runs only on files the run changes and reuses
+the input's tokens; what is left is lexing the output (about 85M of those
+instructions), the print tokens (57M), and the alignment and the groups the
+walks cannot leave out. The lost-comment test is about 11M.
+
 rustfmt given file arguments also formats each file's out-of-line modules,
 so the batch numbers include some repeated work; stdin per file is the
 reference's own definition but pays a process start per file.
@@ -701,7 +916,12 @@ None of these occur in the two corpora.
 
 ## Known differences
 
-None on the corpora. Approximations that could show elsewhere:
+One on the corpora, on purpose: cargo's
+`tests/testsuite/script/rustc_fixtures/content-contains-whitespace.rs`,
+whose frontmatter has `https://` that rustfmt writes as `https: //` and
+nishfmt keeps (see "Code rustfmt changes"; in `rust2` the input already
+has rustfmt's text, so it matches there). Approximations that could show
+elsewhere:
 
 - Unicode is taken from the crates rustc and rustfmt use, through tables
   generated from their sources (read as data, never compiled):
@@ -732,7 +952,9 @@ each `.expected` and compares (`unicode_idents` and
 it must report skipped and leave byte for byte as it is: one the reference
 rejects with no file of the same tokens that it formats the same way
 (`lexer_errors` and `recovered_parse_errors` hold the rejected files that do
-have one), or one it panics on or rejects its own output for.
+have one), or one it panics on or rejects its own output for, or one whose
+code rustfmt changes ("Code rustfmt changes" above). The `samecode_*` cases
+are the code check's guards.
 
 ## Iterating
 
@@ -740,6 +962,7 @@ have one), or one it panics on or rejects its own output for.
 NISH=.nish/bin/nish
 $NISH tools/dev/rust.ts --no-warn-performance --link /tmp/rustdev
 FFDEBUG=1 /tmp/rustdev file.rs     # reason on stderr when skipped
+FFNONET=1 /tmp/rustdev file.rs     # the output without the code check
 FFSTYLE=2021 FFEDITION=2021 FFWIDTH=100 /tmp/rustdev file.rs   # another config
 FFDUMP=1 /tmp/rustdev file.rs      # the AST
 FFPARSE=1 /tmp/rustdev file.rs     # parse only

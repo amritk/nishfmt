@@ -1,0 +1,18 @@
+package a
+
+import b.Typed
+import b.Used
+
+class Foo
+
+fun bar() = Used()
+
+val <T> List<T>.baz: Typed
+    get() = Typed()
+
+enum class E {
+    Entry,
+    Other,
+}
+
+fun g() = Local()

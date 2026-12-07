@@ -1,0 +1,23 @@
+// A `use`, `extern crate` or `mod` item's attributes and visibility, which
+// rustfmt normalizes as any other item's.
+#[cfg(a)]
+extern crate x;
+#[cfg(b)]
+extern crate y;
+
+pub(self) mod a;
+pub(crate) mod b;
+
+#[cfg(a)]
+use a::b;
+#[a(b)]
+use c::d;
+#[derive(A, B)]
+use e::f;
+#[cfg(all(a, b,))]
+pub(crate) use g::{h, i};
+pub(crate) use l::m;
+pub(super) use l::{m, n};
+pub(crate) use x::y;
+
+fn f() {}

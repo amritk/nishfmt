@@ -1,5 +1,5 @@
 // MatchKind::Postfix: rewrite_match writes `cond.match`, except with no arms,
-// where it writes the prefix `match cond {}`.
+// where it writes the prefix `match cond {}`; nishfmt keeps `cond.match {}`.
 #![feature(postfix_match)]
 fn  f( ) {
     let x = y.match { Some(z) => z, None => 0 };

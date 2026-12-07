@@ -260,7 +260,7 @@ const swSimplifyGenericConstraints = (f: SwFormatter, genericStart: i32, whereIn
     }
   }
   for (const c of order) {
-    f.removeTokens(c.lo, toI32(toU32(c.hi) + 1));
+    f.removeCode(c.lo, toI32(toU32(c.hi) + 1));
   }
   const w = swRefLo(f, wref);
   const wt: SwGenType[] = [];
@@ -274,18 +274,18 @@ const swSimplifyGenericConstraints = (f: SwFormatter, genericStart: i32, whereIn
   const ta = f.indexAfter(SW_T_NON_SPACE_OR_COMMENT_OR_LINEBREAK, whereIndex);
   if (allEmpty && ta >= 0) {
     if (f.tok(ta, SW_START, "{")) {
-      f.removeTokens(w, ta);
+      f.removeCode(w, ta);
     } else {
       const startIndex = w > 0 && f.k(w - 1) === SW_SPACE ? w - 1 : w;
       const lb = f.indexAfter(SW_T_LINEBREAK, w);
       if (lb >= 0) {
-        f.removeTokens(startIndex, lb);
+        f.removeCode(startIndex, lb);
       } else if (!f.tok(ta, SW_END, "}")) {
         let end = toI32(toU32(w) + 1);
         while (end < f.count() && f.k(end) !== SW_LINEBREAK) {
           end++;
         }
-        f.removeTokens(startIndex, end);
+        f.removeCode(startIndex, end);
       }
     }
   }

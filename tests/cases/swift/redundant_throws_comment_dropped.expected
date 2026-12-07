@@ -1,0 +1,17 @@
+import Testing
+
+@Test func foo() {
+    #expect(1 == 1)
+}
+
+@Test func bar() /* c */ {
+    #expect(1 == 1)
+}
+
+@Test func baz() /* c */ {
+    #expect(1 == 1)
+}
+
+@Test func qux() {
+    #expect(1 == 1)
+}
