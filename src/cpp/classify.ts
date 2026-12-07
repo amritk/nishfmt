@@ -17,6 +17,7 @@ import {
   KW_REINTERPRET_CAST,
   KW_STATIC_CAST,
   PP_DEFINE,
+  PP_NONE,
   PP_ELIF,
   PP_ERROR,
   PP_ENDIF,
@@ -2311,6 +2312,26 @@ export class Classifier {
     this.set(t, TT_INHERITANCE_COLON);
   }
 
+  /**
+   * Whether this line is in a macro's body (clang-format's InMacroBody): a
+   * directive line, but not one that starts with a directive other than
+   * `#define` (`#pragma`, `#if`).
+   */
+  inMacroBody(): boolean {
+    const d = this.d;
+    if (clAt(d.lPP, this.line) === 0) {
+      return false;
+    }
+    const f = this.first;
+    return !(f >= 0 && this.k(f) === P_HASH && clAt(d.ppKind, f) !== PP_NONE && clAt(d.ppKind, f) !== PP_DEFINE);
+  }
+
+  /** Whether this line is a `#pragma` directive (clang-format's InPragmaDirective). */
+  inPragma(): boolean {
+    const d = this.d;
+    return clAt(d.lType, this.line) === LT_PREPROCESSOR && clAt(d.ppKind, this.first) === PP_PRAGMA;
+  }
+
   isStartOfName(t: i32): boolean {
     const d = this.d;
     const p0 = clAt(d.prv, t);
@@ -2318,9 +2339,15 @@ export class Classifier {
       return false;
     }
     const n = this.next(t);
+    // (In a `#pragma` line, InPragmaDirective, a word before another word
+    // names nothing: `#pragma omp distribute simd`.)
     if (
-      (n < 0 && clAt(d.lPP, this.line) === 0) ||
-      (n >= 0 && (this.isPtrKind(n) || this.k(n) === K_STRING || this.ty(n) === TT_CLASS_HEAD_NAME))
+      (n < 0 && !this.inMacroBody()) ||
+      (n >= 0 &&
+        (this.isPtrKind(n) ||
+          this.k(n) === K_STRING ||
+          this.ty(n) === TT_CLASS_HEAD_NAME ||
+          (isIdentKind(this.k(n)) && this.inPragma())))
     ) {
       return false;
     }
