@@ -58,7 +58,17 @@ against clang-format's behaviour and source.
     NamespaceEndCommentsFixer runs before the sorter, a namespace that
     dropping one leaves a single line long still gets its end comment
     (`Formatter.endCommentsBeforeDedup`;
-    `tests/cases/cpp/using_repeated_dropped.cpp`);
+    `tests/cases/cpp/using_repeated_dropped.cpp`), ended with a newline
+    where code follows the `}` on its line, as computeEndCommentText's
+    AddNewline ends it, so the code starts the next line rather than
+    falling into the comment
+    (`tests/cases/cpp/using_repeated_dropped_code_after_brace.cpp`). The
+    comments before the `using` are those clang-format's flushComments
+    puts on its line: every comment on the source line before it, two
+    block comments as well as one
+    (`tests/cases/cpp/using_repeated_two_leading_block_comments.cpp`;
+    `tests/cases/cpp/leading_block_comments_join_code.cpp` for any
+    statement, where nishfmt gave the comments a line of their own);
   - a namespace end marker right after a `}` (or `};`) may go: after any
     `}`, one of clang-format's own shape (`// namespace a`, `// end of
     anonymous namespace`) or one that says nothing but the names
@@ -70,11 +80,15 @@ against clang-format's behaviour and source.
     Which `}` closes a namespace the comparison reads from the braces
     outside directives, each `#if` branch from the braces open at the
     `#if`, and on, after the `#endif`, from those open at the end of its
-    first branch, as clang-format's first pass reads them (`CppBraces`). A
-    comment after the replaced one on its line is a fault: clang-format
-    ends its end comment with a newline there and keeps that comment, which
-    nishfmt joins to the end comment
-    (`tests/cases/cpp/fault_namespace_end_comment_then_comment.cpp`).
+    first branch, as clang-format's first pass reads them (`CppBraces`).
+    Where a comment or code follows the replaced comment on its line
+    (`} /* prose */ // more`), clang-format ends its end comment with a
+    newline (AddNewline: EndCommentNextTok, the token past the replaced
+    comment, has no newline before it), so what followed starts the next
+    line, a line comment aligned under the end comment as its
+    continuation; nishfmt makes the same replacement in the text before it
+    formats (`Formatter.insertContinuedEndComments`;
+    `tests/cases/cpp/namespace_end_comment_then_comment.cpp`).
 
   When a `#` stands in code, which clang-format may move to the start of a
   line and so make a directive, the directives are not compared. A

@@ -565,13 +565,19 @@ export class Parser {
       any = true;
     }
     while (this.cur() === K_COMMENT && this.first < 0) {
-      // `/* x */ code` on one line belongs to the code.
+      // `/* x */ code` on one line belongs to the code, and so does
+      // `/* x */ /* y */ code`: clang-format's flushComments starts a new
+      // line only at a comment on a new line, and again before the next
+      // token only when that token is on a new line (NewlineBeforeNext).
       const p = this.pos;
       if (p >= 2147483647) {
         fault();
         return any;
       }
-      const n = p + 1;
+      let n = p + 1;
+      while (n < d.ntok && psAt(d.kind, n) === K_COMMENT && psAt(d.nl, n) === 0) {
+        n = add32(n, 1);
+      }
       if (
         psByte1(d, p) === 42 &&
         n < d.ntok &&

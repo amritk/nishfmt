@@ -995,13 +995,21 @@ export class Formatter {
    * can continue that comment (continuesLineCommentSection: written right of
    * the `}`). Where that may happen, inserts the end comments namespaceComment
    * would add into the text, once per file, and answers true to start over.
+   * It does the same where the fixer replaces a comment that something
+   * follows on its line (`} /* c1 *\/ // c2`): updateEndComment writes its end
+   * comment in the comment's place with a newline after it
+   * (computeEndCommentText's AddNewline, as EndCommentNextTok, the token
+   * past the comment, has no newline before it), so what followed starts the
+   * next line.
    */
   insertContinuedEndComments(): boolean {
     const d = this.d;
     if (this.endCommentsInserted) {
       return false;
     }
-    const at: i32[] = []; // source offset, line of the namespace, newline after
+    // Quadruples: the replaced range [a, b) (empty to insert), the line of
+    // the namespace, and whether a newline follows the end comment.
+    const at: i32[] = [];
     let trigger = false;
     let off = false; // inside a `// clang-format off` region
     let ct = 0;
@@ -1021,11 +1029,31 @@ export class Formatter {
         continue;
       }
       const o = fwAt(d.lOpen, l);
-      if (
-        !this.samePPContext(fwAt(d.lLast, o), rb) ||
-        fwAt(d.kind, fwAt(d.lLast, l)) === K_COMMENT ||
-        fwSub(fwSub(l, o), 1) <= 1
-      ) {
+      if (!this.samePPContext(fwAt(d.lLast, o), rb)) {
+        continue;
+      }
+      // An end comment the fixer replaces (updateEndComment), with more
+      // after it on its line: whatever the namespace's length.
+      const semi = fwAt(d.nxt, rb);
+      const prevTok = semi >= 0 && fwAt(d.kind, semi) === P_SEMI ? semi : rb;
+      const c = fwAt(d.nxt, prevTok);
+      if (c >= 0 && fwAt(d.kind, c) === K_COMMENT) {
+        const past = fwAdd(c, 1);
+        if (
+          past < d.ntok &&
+          fwAt(d.kind, past) !== K_EOF &&
+          fwAt(d.nl, past) === 0 &&
+          !this.validEndComment(c, this.namespaceName(o))
+        ) {
+          at.push(fwAt(d.start, c));
+          at.push(fwAt(d.end, c));
+          at.push(o);
+          at.push(1);
+          trigger = true;
+        }
+        continue;
+      }
+      if (fwAt(d.kind, fwAt(d.lLast, l)) === K_COMMENT || fwSub(fwSub(l, o), 1) <= 1) {
         continue;
       }
       let after = fwAt(d.nxt, rb);
@@ -1038,6 +1066,7 @@ export class Formatter {
       // The end comment goes after the `}` (past a `;`).
       const nrb = fwAt(d.nxt, rb);
       const end = nrb >= 0 ? nrb : rb;
+      at.push(fwAt(d.end, end));
       at.push(fwAt(d.end, end));
       at.push(o);
       // computeEndCommentText ends it with a newline when code follows on
@@ -1064,16 +1093,20 @@ export class Formatter {
     this.endCommentsInserted = true;
     const out: u8[] = [];
     let from = 0;
-    for (let i = 0; i < at.length && i < 2147483645; i += 3) {
-      const e = at[i];
-      // (Where `at[i + 2]` panicked, fwAt faults.)
-      const o = fwAt(at, i + 1);
-      fwPushBytes(out, d.src, from, e);
-      const text = fwAt(at, i + 2) === 1 ? ` ${this.endCommentText(o)}\n` : ` ${this.endCommentText(o)}`;
+    for (let i = 0; i < at.length && i < 2147483640; i += 4) {
+      const a = at[i];
+      // (Where `at[i + 3]` panicked, fwAt faults.)
+      const b = fwAt(at, i + 1);
+      const o = fwAt(at, i + 2);
+      const nlAfter = fwAt(at, i + 3) === 1 ? "\n" : "";
+      fwPushBytes(out, d.src, from, a);
+      // An insertion is spaced from the `}`; a replacement keeps the
+      // whitespace before the comment it replaces.
+      const text = `${a === b ? " " : ""}${this.endCommentText(o)}${nlAfter}`;
       for (let k = 0; k < toI32(text.length); k++) {
         out.push(toU8(text.charCodeAt(k)));
       }
-      from = e;
+      from = b;
     }
     fwPushBytes(out, d.src, from, d.n);
     d.reset(out, toI32(out.length));
@@ -4297,7 +4330,7 @@ export class Formatter {
     if (gone.length === 0 || !this.bracesBalance()) {
       return edits;
     }
-    const ins: i32[] = []; // pairs: offset, namespace line
+    const ins: i32[] = []; // triples: offset, namespace line, newline after
     for (let l = 0; l < d.nline; l++) {
       const rb = fwAt(d.lFirst, l);
       if (fwAt(d.kind, rb) !== P_RBRACE || !this.closesNamespace(l) || fwAt(d.inPP, rb) === 1) {
@@ -4323,8 +4356,13 @@ export class Formatter {
       }
       if (body > 1 && fwSub(body, lost) <= 1) {
         const nrb = fwAt(d.nxt, rb);
-        ins.push(fwAt(d.end, nrb >= 0 ? nrb : rb));
+        const end = nrb >= 0 ? nrb : rb;
+        ins.push(fwAt(d.end, end));
         ins.push(o);
+        // computeEndCommentText ends it with a newline when code follows on
+        // the line (`} int q;`), which it would otherwise comment out.
+        const next = fwAdd(end, 1);
+        ins.push(next < d.ntok && fwAt(d.kind, next) !== K_EOF && fwAt(d.nl, next) === 0 ? 1 : 0);
       }
     }
     if (ins.length === 0) {
@@ -4333,8 +4371,8 @@ export class Formatter {
     // Both lists ascend: merged, an insertion first where they meet. The
     // insertions' texts follow the others in `texts`.
     const base = toI32(texts.length);
-    for (let j = 1; j < ins.length && j < 2147483640; j += 2) {
-      const text = ` ${this.endCommentText(ins[j])}`;
+    for (let j = 1; j < ins.length && j < 2147483640; j += 3) {
+      const text = ` ${this.endCommentText(ins[j])}${fwAt(ins, j + 1) === 1 ? "\n" : ""}`;
       const b: u8[] = [];
       for (let k = 0; k < toI32(text.length); k++) {
         b.push(toU8(text.charCodeAt(k)));
@@ -4344,17 +4382,19 @@ export class Formatter {
     const all: i32[] = [];
     let i = 0;
     let j = 0;
+    let m = 0; // the insertions taken so far
     while (i < edits.length || j < ins.length) {
       if (i >= 2147483640 || j >= 2147483640) {
         fault();
         return edits;
       }
-      if (j + 1 < ins.length && (i >= edits.length || fwAt(ins, j) <= fwAt(edits, i))) {
+      if (j + 2 < ins.length && (i >= edits.length || fwAt(ins, j) <= fwAt(edits, i))) {
         const x = fwAt(ins, j);
         all.push(x);
         all.push(x);
-        all.push(fwSub(fwSub(-2, base), j >> 1));
-        j += 2;
+        all.push(fwSub(fwSub(-2, base), m));
+        m = fwAdd(m, 1);
+        j += 3;
       } else if (i + 2 < edits.length) {
         all.push(fwAt(edits, i));
         all.push(fwAt(edits, i + 1));
