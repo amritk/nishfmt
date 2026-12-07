@@ -1639,14 +1639,23 @@ export class Parser {
 
   parseIf(): void {
     this.push(); // if
-    if (this.cur() === KW_CONSTEXPR || this.cur() === P_EXCLAIM_SENTINEL) {
-      this.push();
-    } else if (this.cur() === K_IDENT && this.peek(1) === P_LPAREN) {
-      // `if MACRO (cond)`: clang-format reads past one word.
+    // clang-format's parseIfThenElse: `if !consteval` (`!` or `not`), and
+    // `if consteval`, whose body follows with no condition.
+    if (this.cur() === P_EXCLAIM) {
       this.push();
     }
-    if (this.cur() === P_LPAREN) {
-      this.parseParens();
+    if (this.cur() === KW_CONSTEVAL) {
+      this.push();
+    } else {
+      if (this.cur() === KW_CONSTEXPR) {
+        this.push();
+      } else if (this.cur() === K_IDENT && this.peek(1) === P_LPAREN) {
+        // `if MACRO (cond)`: clang-format reads past one word.
+        this.push();
+      }
+      if (this.cur() === P_LPAREN) {
+        this.parseParens();
+      }
     }
     this.handleAttributes();
     this.parseControlBody();
@@ -3838,9 +3847,6 @@ export class Parser {
     this.addLine();
   }
 }
-
-// Unused placeholder kind; keeps `if constexpr` handling readable above.
-const P_EXCLAIM_SENTINEL: i32 = -1000;
 
 /**
  * The words clang-format's tryToParseLambda reads between a lambda's `]`
