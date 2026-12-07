@@ -12,14 +12,16 @@
 //
 // - `use` declarations, `extern crate` and `mod name;` items are taken out of
 //   the order (reorder_imports, reorder_modules): each is a unit of a
-//   multiset, with its attributes and visibility. A `use` tree counts as the
-//   set of its flattened paths, so `a::{b}` is `a::b`, an empty `a::{}`
+//   multiset, with its attributes and visibility (printed by the rules
+//   below, as any item's are). A `use` tree counts as the set of its
+//   flattened paths, so `a::{b}` is `a::b`, an empty `a::{}`
 //   (which rustfmt removes) is nothing, a nested list is its paths, and a
 //   path written twice in one tree counts once (UseTree::normalize);
 // - a trailing comma before `)`, `]`, `}`, `>` or a closure's closing `|`,
 //   and at the end of a where clause, is not code, but for the one comma of
-//   a one-element tuple `(a,)`: a group that is not a call's or a tuple
-//   struct's arguments;
+//   a one-element tuple `(a,)`: a group `(..)` that is not a list (a call's
+//   or a macro's arguments, a tuple struct's fields, a fn's parameters),
+//   which the token before it tells as rustc's parser does (callLike);
 // - in a match block, the commas between arms and an arm's leading `|`
 //   (match_arm_leading_pipes = Never) are not code, and an arm body or a
 //   closure body `{ expr }` that is one expression is that expression
@@ -29,7 +31,7 @@
 //   `while` or `for` statement, and the `;` after a `macro_rules!` body's
 //   last rule are not code;
 // - nested parentheses `((e))` are `(e)` (remove_nested_parens), but for a
-//   call's;
+//   list's;
 // - parentheses around a receiver that ends in `.` or `..` (a float `1.`,
 //   a closure `|| a..`), before a `.`, are not code: rustfmt adds them
 //   (chains.rs should_add_parens), and without them the `.` that follows
@@ -77,11 +79,14 @@ import { fault } from "../core/fault";
 import { stableSort } from "../core/sort";
 import {
   KW_ASYNC,
+  KW_BIKESHED,
   KW_BREAK,
   KW_CONST,
   KW_CONTINUE,
   KW_CRATE,
+  KW_DO,
   KW_EXTERN,
+  KW_FALSE,
   KW_FN,
   KW_FOR,
   KW_GEN,
@@ -97,11 +102,15 @@ import {
   KW_RETURN,
   KW_SELF,
   KW_SELF_TY,
+  KW_STRUCT,
   KW_SUPER,
+  KW_TRUE,
+  KW_TRY,
   KW_UNSAFE,
   KW_USE,
   KW_WHERE,
   KW_WHILE,
+  KW_YEET,
   RsTokens,
   T_DOC_BLOCK_INNER,
   T_DOC_BLOCK_OUTER,
@@ -1263,21 +1272,136 @@ class RsCodeWalk {
     return h;
   }
 
-  /** Whether the group opened at `o` holds a call's or a tuple struct's arguments, by the token before it. */
+  /**
+   * Whether the group `(..)` opened at `o` holds a list rather than a
+   * parenthesized expression, type or pattern or a tuple: a call's
+   * arguments, a tuple struct's or variant's fields or pattern, a fn's
+   * parameters, `Fn(..)` sugar, a macro call's or an attribute's arguments.
+   * rustc reads a `(` as a call's where it follows a whole operand, in
+   * parse_expr_dot_or_call_with's postfix loop, and as a parenthesized
+   * expression or tuple where an operand starts (parse_expr_tuple_parens);
+   * in a type or a pattern, a list follows a path, and a tuple starts where
+   * a type or pattern does. So the token before `(` decides: an operand's
+   * last token (a name, a literal, `)`, `]`, `?`, a path's generic args) or
+   * an operator's or keyword's.
+   */
   callLike(o: i32): boolean {
     const p = sub32(o, 1);
     const kp = this.kAt(p);
-    if (kp === 41 || kp === 93 || kp === 33) {
-      return true;
+    if (kp === 41) {
+      // A call's or a group's end, but a visibility's `pub(..)`, which a
+      // tuple struct's field type may follow (parse_visibility).
+      return this.kwAt(sub32(this.mAt(p), 1)) !== KW_PUB;
+    }
+    if (kp === 93) {
+      // An index's or an array's end, but an attribute's `#[..]` or `#![..]`
+      // on the expression, field or param that follows.
+      const q = sub32(this.mAt(p), 1);
+      const kq = this.kAt(q);
+      return kq !== 35 && !(kq === 33 && this.kAt(sub32(q, 1)) === 35);
+    }
+    if (kp === 63) {
+      // The try operator, but a macro repetition's `$(..)?`.
+      const pc = sub32(p, 1);
+      return this.kAt(pc) !== 41 || this.kAt(sub32(this.mAt(pc), 1)) !== 36;
+    }
+    if (kp === 33) {
+      // A macro call's `!`, after its path; a negation's after an operator
+      // or a keyword (`!(b)`, `return !(b)`).
+      const q = sub32(p, 1);
+      return this.kAt(q) === EK_IDENT && this.operandName(q);
     }
     if (kp === 62) {
-      // `>` closing generics; not `->` or `=>`.
-      const kq = this.kAt(sub32(p, 1));
-      return kq !== 45 && kq !== 61;
+      return this.genericsCall(p);
     }
-    if (kp === EK_IDENT) {
-      const w = this.kwAt(p);
-      return w === 0 || w >= 60 || w === KW_SELF_TY || w === KW_SELF || w === KW_SUPER || w === KW_CRATE || w === KW_FN;
+    if (kp === EK_LIT) {
+      return true;
+    }
+    return kp === EK_IDENT && this.operandName(p);
+  }
+
+  /**
+   * Whether identifier `p` ends a path or an operand: a name, a field or
+   * method name after `.` (`x.await` too), `self`, `Self`, `super`,
+   * `crate`, `true`, `false`, and `fn` (a fn pointer type's parameters); a
+   * keyword that an operand follows does not (`return`, `in`, `do yeet`,
+   * `try bikeshed`).
+   */
+  operandName(p: i32): boolean {
+    const w = this.kwAt(p);
+    const q = sub32(p, 1);
+    if (this.kAt(q) === 46 && this.kAt(sub32(q, 1)) !== 46) {
+      return true;
+    }
+    if (w === KW_YEET) {
+      return this.kwAt(q) !== KW_DO;
+    }
+    if (w === KW_BIKESHED) {
+      return this.kwAt(q) !== KW_TRY;
+    }
+    return (
+      w === 0 ||
+      w >= 60 ||
+      w === KW_SELF_TY ||
+      w === KW_SELF ||
+      w === KW_SUPER ||
+      w === KW_CRATE ||
+      w === KW_FN ||
+      w === KW_TRUE ||
+      w === KW_FALSE
+    );
+  }
+
+  /**
+   * Whether the `>` at `p`, before a `(`, closes the generic args of a path
+   * that a list follows: a turbofish `::<..>` (an expression's or a
+   * pattern's path, PathStyle::Expr and Pat, which take generic args only
+   * after `::`), or the generics of `fn name<..>` or `struct name<..>`.
+   * Else it is an operator (`x > (y)`, `x >> (y)`), `->` or `=>`, or closes
+   * generics a type follows (`impl<T> (T,)`). The `<` it closes is found
+   * back at its level, past the groups; a `;`, `=>` or an opening
+   * delimiter there means there is none.
+   */
+  genericsCall(p: i32): boolean {
+    const kq = this.kAt(sub32(p, 1));
+    if (kq === 45 || kq === 61) {
+      return false;
+    }
+    let d = 1;
+    let i = sub32(p, 1);
+    while (i >= 0) {
+      const k = this.kAt(i);
+      if (k === 41 || k === 93 || k === 125) {
+        const q = this.mAt(i);
+        if (q < 0 || q >= i) {
+          return false;
+        }
+        i = sub32(q, 1);
+        continue;
+      }
+      if (k === 40 || k === 91 || k === 123 || k === 59 || k === 0) {
+        return false;
+      }
+      if (k === 62) {
+        const kb = this.kAt(sub32(i, 1));
+        if (kb === 61) {
+          return false;
+        }
+        if (kb !== 45 && d < 2147483647) {
+          d = add32(d, 1);
+        }
+      } else if (k === 60) {
+        d = sub32(d, 1);
+        if (d === 0) {
+          const kb = this.kAt(sub32(i, 1));
+          if (kb === 58 && this.kAt(sub32(i, 2)) === 58) {
+            return true;
+          }
+          const w = this.kwAt(sub32(i, 2));
+          return kb === EK_IDENT && (w === KW_FN || w === KW_STRUCT);
+        }
+      }
+      i = sub32(i, 1);
     }
     return false;
   }
@@ -1497,10 +1621,10 @@ class RsCodeWalk {
       j++;
     }
     if (j >= u || this.kwAt(j) !== KW_USE) {
-      this.p.addUnit(this.foldRange(rsFnvOffset(), i, u));
+      this.p.addUnit(this.foldRange(this.foldWalked(rsFnvOffset(), i, j), j, u));
       return;
     }
-    const prefix = this.foldRange(rsFnvByte(rsFnvOffset(), 7), i, add32(j, 1));
+    const prefix = rsFold(this.foldWalked(rsFnvByte(rsFnvOffset(), 7), i, j), this.hAt(j));
     const leaves: u64[] = [];
     // The tree, without its `;`.
     this.useLeaves(add32(j, 1), sub32(u, 1), prefix, leaves);
@@ -1512,6 +1636,34 @@ class RsCodeWalk {
       }
       this.p.addUnit(h);
     }
+  }
+
+  /**
+   * The hash of a unit's attributes and visibility, tokens [a, e), folded
+   * after `h`: their print as the walk makes it anywhere else, so that the
+   * allowances that read them (a trailing comma, `#[derive]` merging,
+   * `pub(in crate)`) hold in a unit too. Every group is walked (no group
+   * is left out within a unit, whose place in the order may change), and a
+   * unit in a block of theirs counts in the hash.
+   */
+  foldWalked(h0: u64, a: i32, e: i32): u64 {
+    const p = this.p;
+    const mode = this.mode;
+    const q = new RsCodePrint();
+    this.p = q;
+    this.mode = 0; // WM_ALL
+    this.walk(a, e, GK_BRACKET, -1);
+    this.p = p;
+    this.mode = mode;
+    let h = h0;
+    const s = q.seq;
+    for (let i = 0; i < s.length; i++) {
+      h = rsFold(h, s[i]);
+    }
+    if (q.nUnit > 0) {
+      h = rsFold(rsFold(h, q.unitSum), q.unitMix);
+    }
+    return h;
   }
 
   /** The paths of use tree [a, b) after prefix hash `ph`, into `leaves`. */
@@ -1656,12 +1808,13 @@ class RsCodeWalk {
 
   /**
    * Emits the delimited group opened at `o` of kind `gk`. What it emits
-   * depends on its tokens, `gk`, the two tokens before it (callLike) and
-   * the one after it, and nothing else. So rsKeptCode's walks may leave out
-   * a group of the output whose tokens from two before to one after are
-   * one run of pairs of the input's, if the input's walk leaves out its pair
-   * with the same `gk`: each writes one token for it (rsLeftOut), and both
-   * would write the same tokens and units in its place.
+   * depends on its tokens, `gk`, whether it is a list (callLike, which
+   * reads the tokens before it) and the token after it, and nothing else.
+   * So rsKeptCode's walks may leave out a group of the output whose tokens
+   * from two before to one after are one run of pairs of the input's, if
+   * the input's walk leaves out its pair with the same `gk`: each writes
+   * one token for it (rsLeftOut), made with whether its own group is a
+   * list, and both would write the same tokens and units in its place.
    */
   emitGroup(o: i32, gk: i32): void {
     const mode = this.mode;
@@ -1673,7 +1826,7 @@ class RsCodeWalk {
       if (i >= 0 && i < sgk.length && i < sat.length) {
         sgk[i] = add32(gk, 1);
         sat[i] = o;
-        this.emitHash(rsLeftOut(o, gk), o);
+        this.emitHash(rsLeftOut(o, this.leftKind(o, gk)), o);
         return;
       }
     } else if (mode === WM_IN) {
@@ -1681,11 +1834,20 @@ class RsCodeWalk {
       const sgk = sk.gk;
       const sat = sk.at;
       if (o >= 0 && o < sgk.length && o < sat.length && sgk[o] === add32(gk, 1)) {
-        this.emitHash(rsLeftOut(sat[o], gk), o);
+        this.emitHash(rsLeftOut(sat[o], this.leftKind(o, gk)), o);
         return;
       }
     }
     this.emitGroupHere(o, gk);
+  }
+
+  /**
+   * The kind a left-out group's token is made with (rsLeftOut): `gk`, and
+   * for `(..)` whether it is a list (callLike), which reads tokens before
+   * the two that pairOf pairs (genericsCall's `<`, an attribute's `#`).
+   */
+  leftKind(o: i32, gk: i32): i32 {
+    return gk === GK_PAREN && this.callLike(o) ? add32(gk, 16) : gk;
   }
 
   /** The input's print token paired with the output's group at `o` and the tokens around it, or -1 (emitGroup). */
@@ -1732,8 +1894,10 @@ class RsCodeWalk {
 
   emitGroupHere(o0: i32, gk: i32): void {
     let o = o0;
-    let c = this.mAt(o);
-    if (gk === GK_PAREN && !this.callLike(o)) {
+    const c0 = this.mAt(o);
+    let c = c0;
+    const group = gk === GK_PAREN && !this.callLike(o);
+    if (group) {
       while (this.kAt(add32(o, 1)) === 40 && this.mAt(add32(o, 1)) === sub32(c, 1)) {
         o = add32(o, 1);
         c = sub32(c, 1);
@@ -1743,12 +1907,9 @@ class RsCodeWalk {
       fault();
       return;
     }
-    const after = this.kAt(add32(c, 1));
-    if (
-      gk === GK_PAREN &&
-      !this.callLike(o) &&
-      ((after === 46 && this.dotReceiver(o, c)) || (after === 43 && this.boundGroup(o, c)))
-    ) {
+    // (What follows the outermost of nested parentheses.)
+    const after = this.kAt(add32(c0, 1));
+    if (group && ((after === 46 && this.dotReceiver(o, c)) || (after === 43 && this.boundGroup(o, c)))) {
       this.walk(add32(o, 1), c, gk, o);
       return;
     }

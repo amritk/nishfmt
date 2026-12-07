@@ -217,7 +217,8 @@ is not used. The frontmatter is compared as bytes first (a change there is
 a formatter fault too). rustfmt's own normalizations that keep
 the meaning are the check's allowances, listed at the top of the module,
 the one place they are kept: the `use`, `extern crate` and `mod` items as a
-multiset, a `use` tree as its flattened paths; trailing commas; match arm
+multiset (their attributes and visibility printed by the same rules as any
+item's), a `use` tree as its flattened paths; trailing commas; match arm
 separators, leading pipes and one-expression arm and closure blocks; the
 `;` after a jump at a block's end, an empty statement, a loop statement
 and a `macro_rules!` body's last rule; nested parentheses, parentheses
@@ -266,6 +267,8 @@ mutation removing it, run on the dev driver:
 | the `;` after a jump at a block's end | `style2024_match` |
 | the `;` after a `macro_rules!` body's last rule | `macro_rules_bodies` |
 | nested parentheses | `samecode_nested_parens` |
+| a unit's attributes and visibility by the rules above | `samecode_unit_attrs` |
+| a list's `(` told from a group's as rustc's parser does | `samecode_call_args` |
 | parentheses around a receiver ending in `..` | `binary_quirks` |
 | parentheses around a bound before `+` | `paren_bounds` |
 | `#[derive]` merging | `rustfmt_skip_names` |
@@ -285,7 +288,24 @@ mutation removing it, run on the dev driver:
 | a doc comment by its non-whitespace text | `samecode_doc_comment_indent` |
 
 The `samecode_*` cases pass on main 4bf1edc too: each guards the line the
-check draws, not a fix.
+check draws, not a fix. `samecode_unit_attrs` and `samecode_call_args`
+fail on the binary before their fix (built from 5843dce), which reported
+a formatter fault on each.
+
+Whether a `(` opens a list (a call's arguments, a tuple struct's fields, a
+fn's parameters) or a parenthesized expression or tuple decides whether a
+trailing comma and nested parentheses are code, so `callLike` reads it as
+rustc's parser does: a list follows an operand's last token (a name, a
+literal, `)`, `]`, `?`, `.await`, a turbofish's `>`, `fn f<T>`'s and
+`struct S<T>`'s `>`), and a group or tuple starts after an operator or a
+keyword (`x > (`, `!(`, `return (`, `do yeet (`), an attribute (`#[a] (`),
+a visibility (`pub(crate) (`) or generics a type follows (`impl<T> (`).
+Guard case `samecode_tuple_after_operator` (it passes on 5843dce): its
+one-element tuples sit where an operand starts. Under a one-line mutation
+that makes `rsRewriteTuple` write no singleton's comma, 5843dce's check
+let `x > (b,)`, `x < y && z > (b,)`, `x as Vec<u8> > (b,)`, `!(b,)`,
+`#[a] (b,)` and `do yeet (b,)` lose their comma; this check reports each
+as a formatter fault.
 
 ## rustfmt 1.10.0
 
