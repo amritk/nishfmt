@@ -21,9 +21,10 @@
 // - a comment is compared line by line, each line trimmed (CompareComment);
 //   a directive by its text, trimmed at the end; disabled text squashed
 //   (DisabledTextComparer.Squash: spaces kept only between words, a comma
-//   before `}` or `]` dropped, and, nishfmt's own, one with only line
-//   comments between it and the `}` or `]`), and not at all once a pass
-//   sorted a modifier list (ReorderedModifiers);
+//   before `}` or `]` dropped, and, nishfmt's own, one with only comments
+//   between it and the `}` or `]`), and not at all once a pass sorted a
+//   modifier list (ReorderedModifiers) or, nishfmt's own, a symbol set's pass
+//   a list of usings (formatCSharp then compares the first pass's output);
 // - a token by its text without `\r` (ValueText.Replace("\r", "")); a
 //   multi-line raw string, and the text of a multi-line interpolated raw
 //   string, by Roslyn's value, its indentation taken off; the end of an
@@ -494,12 +495,67 @@ const csxSquashPunct = (c: i32): boolean => {
 };
 
 /**
+ * Whether a block comment opens at src[i0] and closes before lim, with nothing
+ * but whitespace and comments between its end and a `}` or `]`.
+ */
+const csxBlockBeforeClose = (src: u8[], i0: i32, lim0: i32): boolean => {
+  const lim = lim0 < src.length ? lim0 : toI32(src.length);
+  let i = i0;
+  let first = true;
+  while (i >= 0 && i < lim && i < src.length) {
+    const c = toI32(src[i]);
+    if (c === 32 || c === 9 || c === 13 || c === 10) {
+      i++;
+      continue;
+    }
+    if (c === 125 || c === 93) {
+      return !first;
+    }
+    const i1 = i + 1;
+    if (c !== 47 || i1 >= lim || i1 >= src.length) {
+      return false;
+    }
+    const d = toI32(src[i1]);
+    if (d === 47 && !first) {
+      // a line comment, to its line's end
+      i = i1;
+      while (i < lim && i < src.length && toI32(src[i]) !== 13 && toI32(src[i]) !== 10) {
+        i++;
+      }
+    } else if (d === 42) {
+      // a block comment, past its `*/`
+      let j = i1 + 1;
+      let end = -1;
+      while (j >= 0 && j < lim && j < src.length && end < 0) {
+        const j1 = j + 1;
+        if (toI32(src[j]) === 42 && j1 < lim && j1 < src.length && toI32(src[j1]) === 47) {
+          end = j1 + 1;
+        }
+        j = j1;
+      }
+      if (end < 0) {
+        return false;
+      }
+      i = end;
+    } else {
+      return false;
+    }
+    first = false;
+  }
+  return false;
+};
+
+/**
  * DisabledTextComparer.Squash of src[a, b) into buf. And nishfmt's own
- * allowance: a comma followed by nothing but line comments before the `}` or
- * `]` is dropped too, as Squash drops one directly before it. CSharpier adds
- * a trailing comma before a last element's comment as well, and its
- * validation then fails, in an #if branch; that branch's own pass compared
- * the code, comma and all, token by token.
+ * allowance: a comma followed by nothing but comments before the `}` or `]`
+ * is dropped too, as Squash drops one directly before it. CSharpier adds a
+ * trailing comma before a last element's first trailing comment, line or
+ * block (SeparatedSyntaxList, MembersWithForcedLines), and its validation
+ * then fails, in an #if branch; that branch's own pass compared the code,
+ * comma and all, token by token. A block comment counts only after such a
+ * comma, and only when it closes and nothing but whitespace and comments
+ * follows it before the `}` or `]` (csxBlockBeforeClose), so that a `/*` in a
+ * string cannot hide the text after it.
  */
 const csxSquash = (src: u8[], a: i32, b: i32, buf: CsBuf): void => {
   buf.n = 0;
@@ -511,16 +567,27 @@ const csxSquash = (src: u8[], a: i32, b: i32, buf: CsBuf): void => {
   buf.reserve(lim - a);
   const bb = buf.buf;
   let n = 0;
-  // the comma followed by line comments only, and whether one is open
+  // the comma followed by comments only, and whether a line comment, or a
+  // block comment after that comma (from bs), is open
   let pc = -1;
   let inLine = false;
+  let inBlock = false;
+  let bs = 0;
   for (let i = a; i < lim && i < src.length; i++) {
     const c = toI32(src[i]);
     const last = n > 0 && n <= bb.length ? toI32(bb[n - 1]) : -1;
-    if (c === 13 || c === 10) {
+    let closes = false;
+    if (inBlock) {
+      // the `*/` past the opening `/*`
+      const p = i - 1;
+      closes = c === 47 && p > add32(bs, 1) && p >= 0 && p < src.length && toI32(src[p]) === 42;
+    } else if (c === 13 || c === 10) {
       inLine = false;
     } else if (!inLine && c === 47 && i + 1 < lim && i + 1 < src.length && toI32(src[i + 1]) === 47) {
       inLine = true;
+    } else if (!inLine && pc >= 0 && c === 47 && csxBlockBeforeClose(src, i, lim)) {
+      inBlock = true;
+      bs = i;
     } else if (!inLine && c !== 32 && c !== 9 && c !== 44 && c !== 125 && c !== 93) {
       pc = -1;
     }
@@ -547,6 +614,10 @@ const csxSquash = (src: u8[], a: i32, b: i32, buf: CsBuf): void => {
       }
       bb[n] = toU8(c);
       n++;
+    }
+    if (inBlock) {
+      inBlock = !closes;
+      continue;
     }
     if (inLine) {
       continue;

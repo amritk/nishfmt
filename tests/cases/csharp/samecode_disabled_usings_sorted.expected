@@ -1,0 +1,11 @@
+#if DEBUG
+namespace N
+{
+    using Alpha;
+    using Zed;
+
+    public static class C { }
+}
+#else
+namespace M { }
+#endif

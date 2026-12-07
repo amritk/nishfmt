@@ -278,7 +278,7 @@ export class CsPrint {
   tcDoc: i32 = 0;
   movedTrailingTrivia: boolean = false;
   reorderedModifiers: boolean = false;
-  reorderedUsings: boolean = false;
+  reorderedUsings: boolean = false; // a list of using directives was sorted into a new order
   /** The statement whose blank lines are printed above its attributes (cswStatementAttrs). */
   extraPrinted: i32 = -1;
   comma: i32;
@@ -2623,39 +2623,15 @@ export const cswUsingsWithSorting = (P: CsPrint, usings: i32, printExtraLines: b
       isFirst = false;
     }
   }
+  // CSharpier sets ReorderedUsingsWithDisabledText only when a reordered list
+  // holds an #endif or its namespace's leading trivia an #if, and then skips
+  // its validation; elsewhere a list sorted in an #if branch fails it, though
+  // the code is the same. nishfmt's check stops comparing disabled text after
+  // a symbol set's pass reordered any list (formatCSharp), so it records them all.
   if (reordered) {
-    let hasEndIf = false;
-    for (let i = 0; i < n && !hasEndIf; i++) {
-      const u = P.at(usings, i);
-      hasEndIf = cswSrcContains(P, P.t.fullStart(u), P.t.fullEnd(u), "#endif");
-    }
-    const up = P.par(u0);
-    if (hasEndIf || (P.k(up) === K_NamespaceDeclaration && cswLeadContains(P, up, "#if"))) {
-      P.reorderedUsings = true;
-    }
+    P.reorderedUsings = true;
   }
   return D.concat(docs);
-};
-
-const cswLeadContains = (P: CsPrint, n: i32, w: string): boolean => {
-  const la = cswLeadA(P, n);
-  const lb = cswLeadB(P, n);
-  if (lb <= la) {
-    return false;
-  }
-  return cswSrcContains(P, P.lx.trStartAt(la), P.lx.trEndAt(sub32(lb, 1)), w);
-};
-
-export const cswSrcContains = (P: CsPrint, a: i32, b: i32, w: string): boolean => {
-  const last = toI64(b) - toI64(w.length); // the last start w fits at
-  let i = a;
-  while (toI64(i) <= last) {
-    if (cswBytesAre(P.src, i, w)) {
-      return true;
-    }
-    i = add32(i, 1);
-  }
-  return false;
 };
 
 const cswDisabledStartsWithExternAlias = (P: CsPrint, i: i32): boolean => {

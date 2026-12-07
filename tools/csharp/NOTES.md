@@ -277,10 +277,36 @@ one-line mutation named (run on the dev driver):
   `samecode_disabled_modifiers_sorted.cs`.
 - S, the attributes CSharpier prints left to their statements' printers
   (else printed twice): `statement_attributes_kept.cs`.
-- T, nishfmt's own: in disabled text, a comma followed by nothing but line
+- T, nishfmt's own: in disabled text, a comma followed by nothing but
   comments before `}` or `]` dropped, as Squash drops one directly before
-  it: `samecode_disabled_comma_before_comment.cs`. The branch's own pass
-  compared that code, comma and all, token by token.
+  it: `samecode_disabled_comma_before_comment.cs` (line comments),
+  `samecode_disabled_comma_before_block_comment.cs` (block comments, which
+  fails on 5843dce and when `csxBlockBeforeClose` answers false). CSharpier
+  puts the comma before the last element's first trailing comment, of either
+  kind, and its validation then fails in an #if branch; the branch's own pass
+  compared that code, comma and all, token by token. A block comment counts
+  only after a comma, and only when it closes with nothing but whitespace and
+  comments between it and the `}` or `]`: `samecode_disabled_comment_opener_in_string.cs`
+  (a guard, passing on 5843dce) fails when any `/*` after a comma opens one,
+  as the `/*` of `"a, /*"` then hides the rest of the branch. A real change
+  there is still caught: with a `0` printed after the comma (`docs.push(P.tcDoc)`
+  followed by `strArena("0")`), the block comment case faults at the branch's
+  pass, and with that pass's check off as well, at the final check.
+- U, nishfmt's own: no disabled text compared once a symbol set's pass sorted
+  a list of usings (`CsPasses.sortedUsingsInBranch`, from `CsPrint.reorderedUsings`);
+  the first pass's output is then compared with the input, disabled text
+  and all, so only what the later passes changed goes unseen there, and each
+  of those passes compared its own. CSharpier skips its whole check when it
+  can tell (ReorderedUsingsWithDisabledText: a reordered using holds an
+  `#endif`, or its namespace's leading trivia an `#if`), and elsewhere fails
+  it, though the code is the same (exit 1 on
+  `samecode_disabled_usings_sorted_after_type.cs`, exit 0 on its output).
+  `samecode_disabled_usings_sorted.cs` and
+  `samecode_disabled_usings_sorted_after_type.cs` fail on 5843dce (both
+  faulted). With the last sorted using dropped (`cswUsingsWithSorting`), both
+  fault at the DEBUG pass; with the first pass's disabled text cut by two
+  bytes (`trTextEndAt(x) - 2`), the second faults at the first pass's check,
+  and without that check writes `// en`.
 
 Its cost, one worker (`-j 1 --check`) on the cs corpus, CPU seconds
 interleaved with main 4bf1edc, both built without PGO: 6.57 s to 8.26 s

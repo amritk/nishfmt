@@ -271,11 +271,17 @@ const csSameBytes = (a: u8[], an: i32, b: u8[], bs: i32, be: i32): boolean => {
 class CsPasses {
   // a modifier list was sorted (CSharpier's ReorderedModifiers, kept over the passes)
   reorderedModifiers: boolean = false;
+  // a symbol set's pass sorted a list of using directives, which the passes
+  // before it, and the final check, see in disabled text
+  sortedUsingsInBranch: boolean = false;
   constructor() {}
 }
 
-/** Prints a parsed file into out; answers an error message, or "" when it printed. */
-const csPrintTree = (lx: CsLexer, root: i32, tree: CsTree, out: Out, st: CsPasses): string => {
+/**
+ * Prints a parsed file into out, a symbol set's pass when `branch`; answers an
+ * error message, or "" when it printed.
+ */
+const csPrintTree = (lx: CsLexer, root: i32, tree: CsTree, out: Out, st: CsPasses, branch: boolean): string => {
   // PrinterOptions.GetLineEnding: the style's end_of_line = crlf gives "\r\n",
   // whatever the input's line breaks are
   const eolCr = true;
@@ -296,6 +302,9 @@ const csPrintTree = (lx: CsLexer, root: i32, tree: CsTree, out: Out, st: CsPasse
   pr.print(doc);
   if (P.reorderedModifiers) {
     st.reorderedModifiers = true;
+  }
+  if (branch && P.reorderedUsings) {
+    st.sortedUsingsInBranch = true;
   }
   return "";
 };
@@ -360,7 +369,7 @@ export const formatCSharp = (e: CSharpEngine, path: string, src: u8[], n: i32, o
   }
   const body = csOutFor(n);
   const st = new CsPasses();
-  const msg = csPrintTree(lx, first.root, tree, body, st);
+  const msg = csPrintTree(lx, first.root, tree, body, st, false);
   if (msg !== "") {
     if (e.debug) {
       console.error(`${path}: ${msg}`);
@@ -375,6 +384,7 @@ export const formatCSharp = (e: CSharpEngine, path: string, src: u8[], n: i32, o
     return false;
   }
   const net = !(e.debug && getenv("FFCS_NONET") !== null);
+  const modsInFirst = st.reorderedModifiers;
   let cur = body;
   const passes = e.debug && getenv("FFCS_NOSYMS") !== null ? 0 : toI32(sets.sets.length);
   const symSets = sets.sets;
@@ -398,7 +408,7 @@ export const formatCSharp = (e: CSharpEngine, path: string, src: u8[], n: i32, o
     if (at === null) {
       return false;
     }
-    const m2 = csPrintTree(again.lx, again.root, at, next, st);
+    const m2 = csPrintTree(again.lx, again.root, at, next, st, true);
     if (m2 !== "") {
       if (e.debug) {
         console.error(`${path}: with ${csSetKey(sets.keys, si)}: ${m2}`);
@@ -423,11 +433,28 @@ export const formatCSharp = (e: CSharpEngine, path: string, src: u8[], n: i32, o
   // CSharpier's validation, a backstop: nishfmt keeps the code where CSharpier
   // is known to change it, so a file whose code would change is a nishfmt bug,
   // reported as a formatter fault, and left alone. Like CSharpier's, it does
-  // not compare disabled text once a modifier list was sorted; the passes
-  // above compared that code.
+  // not compare disabled text once a modifier list was sorted, nor once a
+  // symbol set's pass sorted a list of usings (CSharpier skips its whole check
+  // where it can tell, ReorderedUsingsWithDisabledText, and fails it
+  // elsewhere); the passes above compared that code.
+  const skipDisabled = st.reorderedModifiers || st.sortedUsingsInBranch;
+  // Each pass compared the disabled text it copied but the first, which only
+  // this check sees: once the usings leave it out, the first pass's output is
+  // compared with the input, its disabled text included.
+  const bat =
+    net && st.sortedUsingsInBranch && !csSameBytes(body.buf, body.n, src, s, n)
+      ? csCodeDiffers(lx, first.nreal, tree, first.root, body.buf, body.n, none, modsInFirst)
+      : -1;
+  if (bat >= 0) {
+    if (e.debug) {
+      console.error(`${path}: the first pass's code differs from the input at byte ${bat}`);
+    }
+    fault();
+    return false;
+  }
   const at =
     net && !csSameBytes(cur.buf, cur.n, src, s, n)
-      ? csCodeDiffers(lx, first.nreal, tree, first.root, cur.buf, cur.n, none, st.reorderedModifiers)
+      ? csCodeDiffers(lx, first.nreal, tree, first.root, cur.buf, cur.n, none, skipDisabled)
       : -1;
   if (at >= 0) {
     if (e.debug) {
