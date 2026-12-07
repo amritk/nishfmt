@@ -11,9 +11,9 @@
 //
 // - imports: RemoveUnusedImports and ImportOrderer remove, sort and
 //   de-duplicate them, so they are a set, and the output's must be some of
-//   the input's; one that went must have been unused (no identifier in the
-//   code names it, outside a member select), from java.lang or from the
-//   file's own package;
+//   the input's; one that went must have been unused (no JCIdent of the
+//   code names it, as RemoveUnusedImports reads use: jscIsUse), from
+//   java.lang or from the file's own package;
 // - comments between the package declaration and the first type, but
 //   javadoc: a line comment moves with the import it follows, so they are a
 //   multiset of words; and the words of an import's own comments go with
@@ -55,7 +55,7 @@ import { Out } from "../core/out";
 import { stableSort } from "../core/sort";
 import { GInput, TF_COMMENT, TF_JAVADOC, TF_TOKEN } from "../gdoc/input";
 import { GscBag, gscByte, gscCommentText, gscNonWs, gscOffset, gscRange, gscStr, gscWords } from "../gdoc/samecode";
-import { JK_IDENT, JK_OP, JK_STRING, JK_TEXT_BLOCK, opLength } from "./lexer";
+import { JK_CHAR, JK_IDENT, JK_NUMBER, JK_OP, JK_STRING, JK_TEXT_BLOCK, opLength } from "./lexer";
 import { javaLines, stripIndentLines, stripTrailingJ, swLiteralValue } from "./strings";
 
 /** A fingerprint of a lexed file's code. */
@@ -854,66 +854,503 @@ const jscKeptWords = (a: JscPrint, bi: u64[]): boolean => {
 };
 
 /**
- * Whether an identifier of the lexed file `inp`, outside its package and
- * import declarations, hashes to `name`: RemoveUnusedImports keeps an import
- * whose simple name is an identifier of the code. A member's name after `.`
- * or `::` is not one, nor is a class's declared name.
+ * The class of the word at code token `i`: 1 for a primitive type or
+ * `void`, 2 for another keyword (one javac reserves, `this`, `super`, the
+ * literals, or a contextual word that starts a clause: `record`, `yield`,
+ * `when`, `permits`, a module directive's), 0 for another identifier.
  */
-const jscNameUsed = (inp: GInput, name: u64): boolean => {
-  const src = inp.src;
-  const tPos = inp.tPos;
-  const tEnd = inp.tEnd;
-  const tFlags = inp.tFlags;
-  const tKind = inp.tKind;
-  let skip = false;
-  let prev = -1; // the last code token's operator character, or -1
-  let prev2 = -1;
-  let declares = false; // whether the last code token was `class`, `interface`, `enum` or `record`
-  for (let t = 0; t < inp.nToks && t < tPos.length && t < tEnd.length && t < tFlags.length && t < tKind.length; t++) {
-    if ((tFlags[t] & TF_TOKEN) === 0) {
-      continue;
+const jscWordClass = (w: JscWalk, i: i32): i32 => {
+  if (i < 0 || i >= w.nc || w.kind(i) !== JK_IDENT) {
+    return 2;
+  }
+  const prim: string[] = ["boolean", "byte", "char", "short", "int", "long", "float", "double", "void"];
+  for (let k = 0; k < prim.length; k++) {
+    if (w.is(i, prim[k])) {
+      return 1;
     }
-    const a = tPos[t];
-    const e = tEnd[t];
-    if (e <= a || a < 0 || a >= src.length) {
-      continue;
+  }
+  const words: string[] = [
+    "abstract",
+    "assert",
+    "break",
+    "case",
+    "catch",
+    "class",
+    "const",
+    "continue",
+    "default",
+    "do",
+    "else",
+    "enum",
+    "extends",
+    "final",
+    "finally",
+    "for",
+    "goto",
+    "if",
+    "implements",
+    "import",
+    "instanceof",
+    "interface",
+    "native",
+    "new",
+    "package",
+    "private",
+    "protected",
+    "public",
+    "return",
+    "static",
+    "strictfp",
+    "super",
+    "switch",
+    "synchronized",
+    "this",
+    "throw",
+    "throws",
+    "transient",
+    "try",
+    "volatile",
+    "while",
+    "true",
+    "false",
+    "null",
+    "record",
+    "yield",
+    "when",
+    "permits",
+    "sealed",
+    "module",
+    "open",
+    "requires",
+    "transitive",
+    "exports",
+    "opens",
+    "to",
+    "uses",
+    "provides",
+    "with",
+  ];
+  for (let k = 0; k < words.length; k++) {
+    if (w.is(i, words[k])) {
+      return 2;
     }
-    const k = tKind[t];
-    const c = k === JK_OP ? toI32(src[a]) : -1;
-    let decl = false;
-    if (skip) {
-      skip = c !== 59;
-    } else if (k === JK_IDENT) {
-      if (jscBytesAre(src, a, e, "import") || jscBytesAre(src, a, e, "package")) {
-        skip = true;
-      } else if (
-        !declares &&
-        prev !== 46 &&
-        !(prev === 58 && prev2 === 58) &&
-        gscRange(gscOffset(), src, a, e) === name
-      ) {
+  }
+  return 0;
+};
+
+/** Whether code token `i` is the word `s`. */
+const jscIs = (w: JscWalk, i: i32, s: string): boolean => i >= 0 && i < w.nc && w.is(i, s);
+
+/** Whether code token `i` is an operator's character `c` that starts it (`(`, not the second `:` of `::`). */
+const jscOp1 = (w: JscWalk, i: i32, c: i32): boolean => w.isOp(i, c) && !w.cont(i);
+
+/** Whether code tokens `i` and `i + 1` are `->`. */
+const jscArrow = (w: JscWalk, i: i32): boolean => jscOp1(w, i, 45) && w.isOp(add32(i, 1), 62) && w.cont(add32(i, 1));
+
+/** Whether code token `i` is a word of the code's own (class 0). */
+const jscPlainWord = (w: JscWalk, i: i32): boolean => i >= 0 && i < w.nc && jscWordClass(w, i) === 0;
+
+/** Whether the identifier at code token `i` ends an annotation's name: `@A`, `@a.b.A`. */
+const jscAnnotationName = (w: JscWalk, i: i32): boolean => {
+  let q = i;
+  while (q >= 2 && jscOp1(w, sub32(q, 1), 46) && w.kind(sub32(q, 2)) === JK_IDENT) {
+    q = sub32(q, 2);
+  }
+  return jscOp1(w, sub32(q, 1), 64);
+};
+
+/** The `(` that code token `j` (a `(` or a `,`) is in, or -1. */
+const jscOpenParen = (w: JscWalk, j0: i32): i32 => {
+  let d = 0;
+  for (let j = j0; j >= 0 && j < w.nc; j--) {
+    if (w.isOp(j, 41) || w.isOp(j, 93) || w.isOp(j, 125)) {
+      d = add32(d, 1);
+    } else if (w.isOp(j, 40)) {
+      if (d === 0) {
+        return j;
+      }
+      d = sub32(d, 1);
+    } else if (w.isOp(j, 91) || w.isOp(j, 123)) {
+      if (d === 0) {
+        return -1;
+      }
+      d = sub32(d, 1);
+    }
+  }
+  return -1;
+};
+
+/** Whether code token `j` ends a type that a declared name follows: `int`, `T`, `T[]`, `T<A>`. */
+const jscDeclType = (w: JscWalk, j: i32): boolean => {
+  if (j < 0 || j >= w.nc) {
+    return false;
+  }
+  if (w.kind(j) === JK_IDENT) {
+    const k = jscWordClass(w, j);
+    return k === 1 || (k === 0 && !jscAnnotationName(w, j));
+  }
+  if (w.isOp(j, 93)) {
+    return w.isOp(sub32(j, 1), 91);
+  }
+  return w.isOp(j, 62) && jscTypeArgsEnd(w, j, false) === 1;
+};
+
+/**
+ * What the `>` at code token `p` closes, read back to its `<` over the
+ * tokens a type argument list has: 0 no type arguments; 1 a type's, `T<A> x`
+ * declaring the name after it; 2 a member's, `a.<T>m` (no use); 3 a type's
+ * with a comma, whose start a `(` or `,` precedes: `f(a < b, c > d)` reads
+ * the same, so the name after it may be a use, unless (`deep`) the `(` opens
+ * the parameters of a method or a record, a declared name after its type.
+ */
+const jscTypeArgsEnd = (w: JscWalk, p: i32, deep: boolean): i32 => {
+  let g = 0;
+  let commas = false;
+  let o = -1;
+  for (let j = p; j >= 0 && j < w.nc; j--) {
+    if (w.isOp(j, 62)) {
+      g = add32(g, 1);
+    } else if (w.isOp(j, 60)) {
+      g = sub32(g, 1);
+      if (g <= 0) {
+        o = j;
+        break;
+      }
+    } else if (w.isOp(j, 44)) {
+      if (g === 1) {
+        commas = true;
+      }
+    } else if (w.kind(j) === JK_IDENT) {
+      if (jscWordClass(w, j) !== 0 && !w.is(j, "extends") && !w.is(j, "super")) {
+        return 0;
+      }
+    } else if (!jscOp1(w, j, 46) && !w.isOp(j, 63) && !w.isOp(j, 91) && !w.isOp(j, 93)) {
+      return 0;
+    }
+  }
+  if (o < 1) {
+    return 0;
+  }
+  const b = sub32(o, 1);
+  if (jscOp1(w, b, 46) || (w.isOp(b, 58) && w.cont(b))) {
+    return 2;
+  }
+  if (!jscPlainWord(w, b) || jscAnnotationName(w, b)) {
+    return 0;
+  }
+  // The type's first name: `a.b.T<`.
+  let s = b;
+  while (s >= 2 && jscOp1(w, sub32(s, 1), 46) && jscPlainWord(w, sub32(s, 2))) {
+    s = sub32(s, 2);
+  }
+  if (commas && (w.isOp(sub32(s, 1), 40) || w.isOp(sub32(s, 1), 44))) {
+    const o2 = deep ? jscOpenParen(w, sub32(s, 1)) : -1;
+    const m = sub32(o2, 1);
+    if (o2 >= 1 && jscPlainWord(w, m) && (jscIs(w, sub32(m, 1), "record") || jscDeclType(w, sub32(m, 1)))) {
+      return 1; // `void m(Map<K, V> x)`
+    }
+    return 3;
+  }
+  return 1;
+};
+
+/** Whether the `,` at code token `p` follows a `case` label's constants (`case A, x ->`). */
+const jscCaseComma = (w: JscWalk, p: i32): boolean => {
+  for (let j = sub32(p, 1); j >= 0 && j < w.nc; j--) {
+    const k = w.kind(j);
+    if (k === JK_IDENT) {
+      if (w.is(j, "case")) {
         return true;
       }
-      decl =
-        jscBytesAre(src, a, e, "class") ||
-        jscBytesAre(src, a, e, "interface") ||
-        jscBytesAre(src, a, e, "enum") ||
-        jscBytesAre(src, a, e, "record");
+      if (jscWordClass(w, j) !== 0 && !w.is(j, "null")) {
+        return false;
+      }
+    } else if (
+      k !== JK_NUMBER &&
+      k !== JK_CHAR &&
+      k !== JK_STRING &&
+      !w.isOp(j, 44) &&
+      !jscOp1(w, j, 46) &&
+      !w.isOp(j, 45)
+    ) {
+      return false;
     }
-    declares = decl;
-    prev2 = prev;
-    prev = c;
+  }
+  return false;
+};
+
+/** Whether the name at code token `i` is a parameter of `(a, b) ->`. */
+const jscLambdaParams = (w: JscWalk, i: i32): boolean => {
+  let j = add32(i, 1);
+  for (;;) {
+    if (w.isOp(j, 41)) {
+      if (!jscArrow(w, add32(j, 1))) {
+        return false;
+      }
+      break;
+    }
+    if (!w.isOp(j, 44) || !jscPlainWord(w, add32(j, 1))) {
+      return false;
+    }
+    j = add32(j, 2);
+  }
+  j = sub32(i, 1);
+  for (;;) {
+    if (w.isOp(j, 40)) {
+      return true;
+    }
+    if (!w.isOp(j, 44) || !jscPlainWord(w, sub32(j, 1))) {
+      return false;
+    }
+    j = sub32(j, 2);
+  }
+};
+
+/**
+ * Whether the name at code token `i` (after `{` or `,`) is an enum constant:
+ * in an enum's body, before any `;` there, outside parentheses.
+ */
+const jscEnumConstant = (w: JscWalk, i: i32): boolean => {
+  const nx = add32(i, 1);
+  if (!(w.isOp(nx, 44) || w.isOp(nx, 59) || w.isOp(nx, 40) || w.isOp(nx, 123) || w.isOp(nx, 125))) {
+    return false;
+  }
+  // Back to the body's `{`, the constants before it at its level.
+  let d = 0;
+  let o = -1;
+  for (let j = sub32(i, 1); j >= 0 && j < w.nc; j--) {
+    if (w.isOp(j, 41) || w.isOp(j, 93) || w.isOp(j, 125)) {
+      d = add32(d, 1);
+    } else if (w.isOp(j, 40) || w.isOp(j, 91)) {
+      if (d === 0) {
+        return false;
+      }
+      d = sub32(d, 1);
+    } else if (w.isOp(j, 123)) {
+      if (d === 0) {
+        o = j;
+        break;
+      }
+      d = sub32(d, 1);
+    } else if (d === 0 && !jscPlainWord(w, j) && !w.isOp(j, 44) && !jscOp1(w, j, 64) && !jscOp1(w, j, 46)) {
+      return false;
+    }
+  }
+  // The header: `enum E implements A, B<C> {`.
+  for (let j = sub32(o, 1); j >= 0 && j < w.nc; j--) {
+    if (w.is(j, "enum")) {
+      return true;
+    }
+    if (
+      !jscPlainWord(w, j) &&
+      !w.is(j, "implements") &&
+      !w.is(j, "extends") &&
+      !w.is(j, "super") &&
+      !w.isOp(j, 44) &&
+      !jscOp1(w, j, 46) &&
+      !w.isOp(j, 60) &&
+      !w.isOp(j, 62) &&
+      !w.isOp(j, 63)
+    ) {
+      return false;
+    }
+  }
+  return false;
+};
+
+/** Whether the `}` at code token `e` closes a switch's block, `switch (...) {...}`. */
+const jscSwitchBlock = (w: JscWalk, e: i32): boolean => {
+  let d = 0;
+  let o = -1;
+  for (let j = e; j >= 0 && j < w.nc; j--) {
+    if (w.isOp(j, 125)) {
+      d = add32(d, 1);
+    } else if (w.isOp(j, 123)) {
+      d = sub32(d, 1);
+      if (d <= 0) {
+        o = j;
+        break;
+      }
+    }
+  }
+  d = 0;
+  for (let j = sub32(o, 1); j >= 0 && j < w.nc; j--) {
+    if (w.isOp(j, 41)) {
+      d = add32(d, 1);
+    } else if (w.isOp(j, 40)) {
+      d = sub32(d, 1);
+      if (d <= 0) {
+        return jscIs(w, sub32(j, 1), "switch");
+      }
+    } else if (d === 0) {
+      return false;
+    }
   }
   return false;
 };
 
 /**
- * Whether `b` (the output's print, `outInp` its lexed text) keeps the code
- * of `a` (the input's): 0 when it does, else what differs, for FFDEBUG: 1 the
- * code tokens, 2 the comments, 3 the comments among the imports, 4 an
- * import the input has not, 5 an import that went while in use.
+ * Whether the name at code token `i` (after `<` or `,`) declares a type
+ * parameter: one of the list after a class's, interface's or record's name,
+ * or before a method's or constructor's return type (after a modifier, `{`,
+ * `;`, or a `}` that closes no switch).
  */
-export const jscSame = (a: JscPrint, b: JscPrint, outInp: GInput): i32 => {
+const jscTypeParam = (w: JscWalk, i: i32): boolean => {
+  const nx = add32(i, 1);
+  if (!(jscIs(w, nx, "extends") || w.isOp(nx, 44) || w.isOp(nx, 62))) {
+    return false;
+  }
+  let g = 0;
+  let o = -1;
+  for (let j = sub32(i, 1); j >= 0 && j < w.nc; j--) {
+    if (w.isOp(j, 62)) {
+      g = add32(g, 1);
+    } else if (w.isOp(j, 60)) {
+      if (g === 0) {
+        o = j;
+        break;
+      }
+      g = sub32(g, 1);
+    } else if (w.kind(j) === JK_IDENT) {
+      if (jscWordClass(w, j) !== 0 && !w.is(j, "extends") && !w.is(j, "super")) {
+        return false;
+      }
+    } else if (
+      !w.isOp(j, 44) &&
+      !jscOp1(w, j, 46) &&
+      !w.isOp(j, 63) &&
+      !jscOp1(w, j, 38) &&
+      !w.isOp(j, 91) &&
+      !w.isOp(j, 93)
+    ) {
+      return false;
+    }
+  }
+  const b = sub32(o, 1);
+  if (o < 1) {
+    return false;
+  }
+  if (jscPlainWord(w, b)) {
+    const c = sub32(b, 1);
+    return !jscAnnotationName(w, b) && (jscIs(w, c, "class") || jscIs(w, c, "interface") || jscIs(w, c, "record"));
+  }
+  if (w.isOp(b, 123) || w.isOp(b, 59)) {
+    return true;
+  }
+  if (w.isOp(b, 125)) {
+    // After a member's `}`, but a switch expression's (`switch (x) {...} < y`).
+    return !jscSwitchBlock(w, b);
+  }
+  return w.modRank(b) >= 0;
+};
+
+/**
+ * Whether the name at code token `i` is an identifier of the code to
+ * RemoveUnusedImports: its UnusedImportScanner counts each JCIdent, a
+ * simple name javac reads as an expression or a type, and nothing else. A
+ * name after `.` or `::` is a member's; one a declaration declares is no
+ * JCIdent: a class's, a variable's or a method's (after its type), an enum
+ * constant, a type parameter, a lambda's parameter, a label (and the one
+ * `break` and `continue` name). Where the tokens alone cannot tell (`f(a < b,
+ * c > d)`, a constructor's name), the name counts as a use.
+ */
+const jscIsUse = (w: JscWalk, i: i32): boolean => {
+  const p = sub32(i, 1);
+  const nx = add32(i, 1);
+  if (w.isOp(p, 46)) {
+    return false; // `a.x`, and `T... x`
+  }
+  if (w.isOp(p, 58) && w.cont(p)) {
+    return false; // `a::x`
+  }
+  if (p >= 0 && w.kind(p) === JK_IDENT) {
+    const k = jscWordClass(w, p);
+    if (k === 1) {
+      return false; // `int x`, `void f`
+    }
+    if (k === 0) {
+      return jscAnnotationName(w, p); // `T x`, but `@A T`
+    }
+    return !(
+      w.is(p, "class") ||
+      w.is(p, "interface") ||
+      w.is(p, "enum") ||
+      w.is(p, "record") ||
+      w.is(p, "break") ||
+      w.is(p, "continue")
+    );
+  }
+  if (w.isOp(p, 93) && w.isOp(sub32(p, 1), 91)) {
+    return false; // `T[] x`
+  }
+  if (w.isOp(p, 62)) {
+    const r = jscTypeArgsEnd(w, p, true);
+    if (r === 1 || r === 2) {
+      return false; // `List<T> x`, `a.<T>x`
+    }
+  }
+  if (jscArrow(w, nx)) {
+    // `x ->`: a lambda's parameter, but a `case` label's constant.
+    if (
+      w.isOp(p, 40) ||
+      w.isOp(p, 123) ||
+      w.isOp(p, 63) ||
+      jscOp1(w, p, 61) ||
+      jscArrow(w, sub32(p, 1)) ||
+      jscIs(w, p, "return") ||
+      (w.isOp(p, 44) && !jscCaseComma(w, p))
+    ) {
+      return false;
+    }
+  }
+  if ((w.isOp(p, 40) || w.isOp(p, 44)) && jscLambdaParams(w, i)) {
+    return false;
+  }
+  if (jscOp1(w, nx, 58) && !w.isOp(add32(nx, 1), 58) && (w.isOp(p, 59) || w.isOp(p, 123) || w.isOp(p, 125))) {
+    return false; // `x: for (...)`
+  }
+  if ((w.isOp(p, 123) || w.isOp(p, 44)) && jscEnumConstant(w, i)) {
+    return false;
+  }
+  if ((w.isOp(p, 60) || w.isOp(p, 44)) && jscTypeParam(w, i)) {
+    return false;
+  }
+  return true;
+};
+
+/**
+ * Whether a name of the code `w` (the output's code tokens), outside its
+ * package and import declarations, hashes to `name` and is a JCIdent there
+ * (jscIsUse): RemoveUnusedImports keeps an import whose simple name one is.
+ */
+const jscNameUsed = (w: JscWalk, name: u64): boolean => {
+  let skip = false;
+  for (let i = 0; i < w.nc; i++) {
+    if (skip) {
+      skip = !w.isOp(i, 59);
+      continue;
+    }
+    if (w.kind(i) !== JK_IDENT) {
+      continue;
+    }
+    if (w.is(i, "import") || w.is(i, "package")) {
+      skip = true;
+      continue;
+    }
+    if (w.hashTok(gscOffset(), i) === name && jscIsUse(w, i)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+/**
+ * Whether `b` (the output's print) keeps the code of `a` (the input's): 0
+ * when it does, else what differs, for FFDEBUG: 1 the code tokens, 2 the
+ * comments, 3 the comments among the imports, 4 an import the input has
+ * not, 5 an import that went while in use.
+ */
+export const jscSame = (a: JscPrint, b: JscPrint): i32 => {
   if (a.seq !== b.seq || a.nTok !== b.nTok) {
     return 1;
   }
@@ -941,7 +1378,7 @@ export const jscSame = (a: JscPrint, b: JscPrint, outInp: GInput): i32 => {
     if (free[j] || bi.indexOf(ai[j]) >= 0) {
       continue;
     }
-    if (name === jscStarName() || jscNameUsed(outInp, name)) {
+    if (name === jscStarName() || jscNameUsed(b.walk, name)) {
       return 5;
     }
   }

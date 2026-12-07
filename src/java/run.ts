@@ -314,7 +314,7 @@ const jKeptCode = (e: JavaEngine, src0: u8[], n0: i32, out: Out): i32 => {
     return -1;
   }
   jscPrint(chk, e.after, e.scratch);
-  return jscSame(e.before, e.after, chk);
+  return jscSame(e.before, e.after);
 };
 
 /** Parses the lexed text into `e.root`; answers false on a syntax error. */

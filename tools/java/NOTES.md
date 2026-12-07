@@ -200,6 +200,28 @@ Kotlin shares. A mismatch is a formatter fault: the file is left as it was
 and nishfmt reports it. It catches `string_split_octal` with its fix
 reverted, and fires on no file of either corpus.
 
+An import that went must have been unused, as RemoveUnusedImports reads
+use: its UnusedImportScanner counts each JCIdent, a simple name javac
+parses as an expression or a type, and nothing else. A name the code
+declares is none: a field, a method, a parameter, a local, a lambda's
+parameter, an enum constant, a type parameter, a label (and the one `break`
+and `continue` name), a catch parameter, a pattern's binding, a record
+component; nor is a member's name after `.` or `::`. `jscIsUse` reads that
+off the output's tokens, and where they cannot tell (a constructor's name,
+`f(a < b, c > x)`, which reads like a parameter `Map<K, V> x`) it counts the
+name as a use, so the check faults rather than accept a removal gjf would
+not make. `unused_import_declared_names` and
+`unused_import_field_named_alike` pin the declarations (both faulted, 5,
+at 5843dce). The use side was probed with the remover mutated to remove
+every import (`|| used.has(simple)` gone in `src/java/imports.ts`): the
+check faults (5) on each of 68 one-use files, among them a call argument,
+`case X ->` and `case A, X ->`, `case B b when X`, `f(a < b, c > X)`,
+`@A X x` and `@A(1) X x`, a lambda's body, a cast, `new X()`, `List<X>`,
+`throws X`, `extends X`, `X::m`, `this.<X>m()`, `{X}`, `X:` after `?`, `yield
+X`, `@B(X = 1)` (an annotation's element name is a JCIdent), Mockito's
+`when(...)`, and `g(switch (x) {...} < X, y)`; and the unmutated binary
+writes gjf's output for 33 one-declaration files.
+
 The comments among the imports are a multiset of words, less the words of
 the comments that go with a removed import: those inside an import that
 went, and the trailing comment lines (`jscTrail`, as `scanImports` reads
@@ -220,7 +242,7 @@ last three):
 | Allowance | Mutation | Guards that fail |
 | --- | --- | --- |
 | imports as a set | compared in order | `net_import_order`, `net_import_implicit`, `import_repeated_comment_dropped` |
-| an import that went was unused | the removal check always fires | `net_import_unused`, `pass_order_unused_import` |
+| an import that went was unused | the removal check always fires | `net_import_unused`, `pass_order_unused_import`, `unused_import_declared_names`, `unused_import_field_named_alike` |
 | ... or from `java.lang` or the file's package | `free` not read | `net_import_implicit` |
 | comments among the imports, as words | the region test off | `net_import_order`, `import_repeated_comment_dropped` |
 | ... less those inside an unused import | `left.take(own[j])` gone for an import that went | `unused_import_comment_dropped` |
