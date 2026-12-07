@@ -123,8 +123,14 @@ and their corpus refs are byte-identical.
   the same comment text, and between each two tokens that hold a byte
   dart_style's check does not skip, the same comment text. The
   allowances, all in `DtCodeWalk` and `dtSameCode`: a trailing comma
-  before `)`, `]`, `}` or an enum's `;` (a one-element record keeps its
-  comma), the `;` after enum values with no members, whitespace in and
+  before `)`, `]`, `}` or an enum's `;` (a record with one positional
+  field and no named one keeps its comma, which the language requires;
+  which `(` opens one is read off the input's tree, `dtOneFieldRecords`,
+  the same test the visitor's `writeRecord` and `visitRecordType` make to
+  pick `CM_ALWAYS_TRAILING`, so an argument or parameter list after a
+  reserved word, a `}` or an `operator`'s name is never taken for one:
+  `samecode_record_or_arguments.dart`, which faulted when the token before
+  the `(` decided), the `;` after enum values with no members, whitespace in and
   between comments, how `>`s part, and how a line break in a string is
   written (`dtSameStringValue`, below). A run that fails it is a nishfmt
   bug: the file is reported as a formatter fault and left untouched. No
@@ -190,6 +196,11 @@ and their corpus refs are byte-identical.
     removes, an enum's `;`, and one-element records' commas; it faults with
     the enum `;` allowance in `DtCodeWalk` dropped, or with a named or
     function-parameter record comma compared.
+  - `samecode_record_or_arguments.dart` (also the fix's own case) holds the
+    one-field records' commas: it faults with `writeRecord`'s
+    `CM_ALWAYS_TRAILING` made `CM_TRAILING` (a record literal's and
+    pattern's comma dropped) and with `visitRecordType`'s made
+    `CM_TRAILING` (a record type's), both run on the dev driver.
   - `samecode_comment_whitespace.dart`: comments dart_style re-indents and
     trims; it faults with comment whitespace compared.
   - `samecode_angle_brackets_split.dart`: `>>` closing two type argument

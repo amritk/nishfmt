@@ -23,12 +23,13 @@
 //
 // - a trailing comma, which the tall style adds and removes: a `,` before
 //   `)`, `]` or `}`, or before the `;` that ends an enum's values (the last
-//   value's comma, which goes when members follow). A one-element record
-//   keeps its comma: in `(a,)` after anything but a name, a `)`, `]`, `>`
-//   or `!` (a call's arguments or a declaration's parameters), and before
-//   anything but `{`, `=>`, `async` or `sync` (a function expression's
-//   parameters), the comma is compared, unless the element is named
-//   (`(a: 1,)`).
+//   value's comma, which goes when members follow). A record with one
+//   positional field and no named one keeps its comma, which the language
+//   requires (`(a,)`, the type `(int,)`, the pattern `(x,)`): which `(`
+//   opens one is read off the input's tree (dtOneFieldRecords), and every
+//   other `(`, an argument or parameter list whatever comes before it, a
+//   parenthesized expression or pattern, or a record with a named field,
+//   may gain or lose its trailing comma.
 // - the `;` that ends an enum's values when no member follows, which the
 //   tall style removes.
 // - whitespace in a comment (dart_style re-indents a comment and trims the
@@ -54,25 +55,21 @@
 // 3.1.14-wip at 5a9534fad9ff, the commit Dart SDK 3.14.1 pins
 // (BSD-3-Clause, Copyright the Dart project authors).
 
-import { add32, sliceU8s, sub32 } from "../core/arr";
+import { add32, newBools, sliceU8s, sub32 } from "../core/arr";
+import {
+  DtAst,
+  N_RECORD_LITERAL,
+  N_RECORD_LITERAL_NAMED_FIELD,
+  N_RECORD_PATTERN,
+  N_RECORD_TYPE_ANNOTATION,
+  dtSig,
+} from "./ast";
 import { fault } from "../core/fault";
 import { Out } from "../core/out";
 import { DtTokens, dtScan } from "./scanner";
 import {
-  K_ASSERT,
-  K_ASYNC,
-  K_AWAIT,
   K_ENUM,
-  K_LAST_RESERVED,
-  K_NONE,
-  K_SUPER,
-  K_SYNC,
-  K_THIS,
-  K_YIELD,
-  T_ARROW,
-  T_BANG,
   T_BOF,
-  T_COLON,
   T_COMMA,
   T_EOF,
   T_GE,
@@ -476,20 +473,72 @@ const dtIsGt = (k: i32): boolean =>
   k === T_GT || k === T_SHR || k === T_USHR || k === T_GE || k === T_SHR_EQ || k === T_USHR_EQ;
 
 /**
- * Whether a `(` after the token of kind `k` and keyword `kw` may open a
- * record, whose one element keeps its trailing comma, rather than a call's
- * arguments or a declaration's parameters, whose trailing comma the tall
- * style may add or remove.
+ * For each `(` of `t`, in order, whether it opens a record with one
+ * positional field and no named one (`(a,)`, the type `(int,)`, the
+ * pattern `(x,)`), whose trailing comma the language requires and dart
+ * format keeps, read off `t`'s tree `a` from `unit`. Every other `(` opens
+ * an argument or parameter list, a parenthesized expression or pattern, or
+ * a record with a named field, whose trailing comma the tall style may add
+ * or remove.
  */
-const dtRecordContext = (k: i32, kw: i32): boolean => {
-  if (k === T_IDENT) {
-    if (kw === K_NONE || kw === K_ASSERT || kw === K_SUPER || kw === K_THIS) {
-      return false;
+export const dtOneFieldRecords = (a: DtAst, t: DtTokens, unit: i32): boolean[] => {
+  const count = t.count;
+  const kind = t.kind;
+  const at = newBools(count);
+  dtMarkOneFieldRecords(a, unit, at);
+  const recs: boolean[] = [];
+  for (let i = 0; i < count && i < kind.length && i < at.length; i++) {
+    if (kind[i] === T_LPAREN) {
+      recs.push(at[i]);
     }
-    // A built-in identifier names a method or a type; `await` and `yield` start an operand.
-    return kw <= K_LAST_RESERVED || kw === K_AWAIT || kw === K_YIELD;
   }
-  return !(k === T_RPAREN || k === T_RBRACKET || k === T_BANG || dtIsGt(k));
+  return recs;
+};
+
+/** Marks in `at` the `(` of each record in `node`'s tree with one positional field and no named one. */
+const dtMarkOneFieldRecords = (a: DtAst, node: i32, at: boolean[]): void => {
+  const k = a.kindOf(node);
+  let lp = -1;
+  if (k === N_RECORD_LITERAL) {
+    // const, lp, fields, rp
+    const fs = a.f(node, 2);
+    if (a.len(fs) === 1 && a.kindOf(a.at(fs, 0)) !== N_RECORD_LITERAL_NAMED_FIELD) {
+      lp = a.f(node, 1);
+    }
+  } else if (k === N_RECORD_TYPE_ANNOTATION) {
+    // lp, positional, named, rp, question
+    if (a.len(a.f(node, 1)) === 1 && a.f(node, 2) < 0) {
+      lp = a.f(node, 0);
+    }
+  } else if (k === N_RECORD_PATTERN) {
+    // lp, fields, rp; a positional PatternField has no name.
+    const fs = a.f(node, 1);
+    if (a.len(fs) === 1 && a.f(a.at(fs, 0), 0) < 0) {
+      lp = a.f(node, 0);
+    }
+  }
+  if (lp >= 0) {
+    if (lp < at.length) {
+      at[lp] = true;
+    } else {
+      fault();
+    }
+  }
+  const sig = dtSig(k);
+  for (let i = 0; i < toI32(sig.length); i++) {
+    const c = sig.charCodeAt(i);
+    if (c === 78) {
+      const v = a.f(node, i);
+      if (v >= 0) {
+        dtMarkOneFieldRecords(a, v, at);
+      }
+    } else if (c === 76) {
+      const v = a.f(node, i);
+      for (let j = 0; v > 0 && j < a.len(v); j++) {
+        dtMarkOneFieldRecords(a, a.at(v, j), at);
+      }
+    }
+  }
 };
 
 // What each open bracket is, on DtCodeWalk's stack.
@@ -497,7 +546,7 @@ const DT_OPEN_PAREN: i32 = 0;
 const DT_OPEN_BRACKET: i32 = 1;
 const DT_OPEN_BRACE: i32 = 2;
 const DT_OPEN_ENUM: i32 = 3; // an enum declaration's body
-const DT_OPEN_RECORD: i32 = 4; // a `(` that may open a record
+const DT_OPEN_RECORD: i32 = 4; // a `(` that opens a record with one positional field
 
 /**
  * One file's side of dtSameCode: a walk over its scanned tokens that stops
@@ -507,10 +556,14 @@ const DT_OPEN_RECORD: i32 = 4; // a `(` that may open a record
  */
 class DtCodeWalk {
   t: DtTokens;
-  // The open brackets: what each is, and for a `(` the commas in it so far.
+  // For each `(`, in order, whether it opens a record with one positional
+  // field (dtOneFieldRecords), and the `(`s walked past so far. Both sides
+  // read the input's: each `(` is a token the comparison keeps, so until
+  // the walks part, which fails it, the output's nth `(` is the input's.
+  recs: boolean[];
+  parens: i32 = 0;
+  // What each open bracket is.
   open: i32[] = [];
-  commas: i32[] = [];
-  openAt: i32[] = [];
   // The next token to look at.
   i: i32 = 0;
   // After `enum`, until its body opens at the same depth.
@@ -521,8 +574,9 @@ class DtCodeWalk {
   cDone: i32 = 0;
   // A token kept and walked past that next answers first, or -1.
   pend: i32 = -1;
-  constructor(t: DtTokens) {
+  constructor(t: DtTokens, recs: boolean[]) {
     this.t = t;
+    this.recs = recs;
   }
 
   /**
@@ -576,8 +630,6 @@ class DtCodeWalk {
   step(i: i32, k: i32): boolean {
     const t = this.t;
     const open = this.open;
-    const commas = this.commas;
-    const openAt = this.openAt;
     const depth = toI32(open.length);
     let keep = true;
     if (k === T_COMMA || k === T_SEMI) {
@@ -586,26 +638,9 @@ class DtCodeWalk {
       const nextKind = i1 < count ? t.kindAt(i1) : T_EOF;
       const top = depth > 0 && depth - 1 < open.length ? open[depth - 1] : -1;
       if (k === T_COMMA) {
-        // Whether the group's first element is named, `(name: e`.
-        let named = false;
-        if (top === DT_OPEN_PAREN || top === DT_OPEN_RECORD) {
-          const d = depth - 1;
-          if (d >= 0 && d < commas.length && d < openAt.length) {
-            commas[d] = add32(commas[d], 1);
-            const o = openAt[d];
-            named = t.kindAt(add32(o, 1)) === T_IDENT && t.kindAt(add32(o, 2)) === T_COLON;
-          }
-        }
         if (nextKind === T_RPAREN) {
-          // A record's one element keeps its comma: `(a,)`, but for a
-          // function expression's parameters, `(a,) {`, `=>`, `async`, `sync`.
-          const d = depth - 1;
-          const one = top === DT_OPEN_RECORD && d >= 0 && d < commas.length && commas[d] === 1 && !named;
-          const i2 = add32(i, 2);
-          const after = i2 < count ? t.kindAt(i2) : T_EOF;
-          const afterKw = i2 < count ? t.kwAt(i2) : K_NONE;
-          const fn = after === T_LBRACE || after === T_ARROW || afterKw === K_ASYNC || afterKw === K_SYNC;
-          keep = one && !fn;
+          // A record's one positional field keeps its comma, `(a,)`.
+          keep = top === DT_OPEN_RECORD;
         } else if (nextKind === T_RBRACKET || nextKind === T_RBRACE || (nextKind === T_SEMI && top === DT_OPEN_ENUM)) {
           keep = false;
         }
@@ -623,15 +658,12 @@ class DtCodeWalk {
       }
     } else if (k === T_LPAREN) {
       // The brackets.
-      const pk = i > 0 ? t.kindAt(i - 1) : T_BOF;
-      const pkw = i > 0 ? t.kwAt(i - 1) : K_NONE;
-      open.push(dtRecordContext(pk, pkw) ? DT_OPEN_RECORD : DT_OPEN_PAREN);
-      commas.push(0);
-      openAt.push(i);
+      const recs = this.recs;
+      const p = this.parens;
+      open.push(p >= 0 && p < recs.length && recs[p] ? DT_OPEN_RECORD : DT_OPEN_PAREN);
+      this.parens = add32(p, 1);
     } else if (k === T_LBRACKET) {
       open.push(DT_OPEN_BRACKET);
-      commas.push(0);
-      openAt.push(i);
     } else if (k === T_LBRACE || k === T_INTERP_EXPR) {
       if (k === T_LBRACE && this.enumAt === depth) {
         open.push(DT_OPEN_ENUM);
@@ -639,17 +671,9 @@ class DtCodeWalk {
       } else {
         open.push(DT_OPEN_BRACE);
       }
-      commas.push(0);
-      openAt.push(i);
     } else if (k === T_RPAREN || k === T_RBRACKET || k === T_RBRACE) {
       if (open.length > 0) {
         open.pop();
-      }
-      if (commas.length > 0) {
-        commas.pop();
-      }
-      if (openAt.length > 0) {
-        openAt.pop();
       }
     }
     return keep;
@@ -975,11 +999,12 @@ const dtSkipSame = (wa: DtCodeWalk, wb: DtCodeWalk): void => {
  * Whether the scanned `a` and `b` hold the same code (see the top of this
  * file): the same tokens in the same order once the allowances are made, a
  * run of `>`s counting as one, and before each token dart_style's check
- * cannot skip, the same comment text since the last.
+ * cannot skip, the same comment text since the last. `recs` is `a`'s
+ * dtOneFieldRecords.
  */
-export const dtSameCode = (a: DtTokens, b: DtTokens): boolean => {
-  const wa = new DtCodeWalk(a);
-  const wb = new DtCodeWalk(b);
+export const dtSameCode = (a: DtTokens, b: DtTokens, recs: boolean[]): boolean => {
+  const wa = new DtCodeWalk(a, recs);
+  const wb = new DtCodeWalk(b, recs);
   while (true) {
     if (wa.cDone === wa.cSeen && wb.cDone === wb.cSeen && wa.pend < 0 && wb.pend < 0) {
       dtSkipSame(wa, wb);
