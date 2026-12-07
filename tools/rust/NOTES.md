@@ -307,6 +307,42 @@ let `x > (b,)`, `x < y && z > (b,)`, `x as Vec<u8> > (b,)`, `!(b,)`,
 `#[a] (b,)` and `do yeet (b,)` lose their comma; this check reports each
 as a formatter fault.
 
+A `(` after `}` depends on where the statement started. rustc parses an
+expression statement under `Restrictions::STMT_EXPR`. A block-like
+expression there (`classify::expr_is_complete`: a block, an `unsafe`,
+`const` or `try` block, `loop`, `while`, `for`, `if` with its `else`
+chain, `match`, labeled or not) ends at its `}`. `parse_expr_dot_or_call_with`
+then takes a `.` or `?` after it but no call or index. So the `(` that
+follows opens a new statement: `{ a } (b);` is two statements. An item
+with a braced body also ends at its `}`, and so does a braced macro call
+statement (`parse_stmt_mac`, unless `.` or `?` follows). A match arm's
+body is parsed under `STMT_EXPR` too (`parse_arm`), so a block-like body
+ends the arm, but a braced macro call there does not end it. Anywhere
+else, a `}` ends an operand and the `(` calls it: `let _ = { g }(b,);`,
+`S {}(b,);` (a struct literal is not block-like), `async {}(b,);`, a
+closure's block body (parsed without `STMT_EXPR`).
+
+`walk` finds each statement's start: the start of the group, after a `;`
+or an inner attribute, or after the `}` that ended the statement before.
+`stmtEnd` marks the `}` that ends that statement, and `callLike` reads
+every other `}` as an operand's end. A condition (`if`, `while`,
+`match`, a `for` loop's iterator) is parsed under `NO_STRUCT_LITERAL`, so
+`condBrace` finds the body as rustc does. A `{` after an operand opens
+the body, and a `{` where an operand starts opens a block of the condition
+(`if { c } {`, `if match c { .. } {`). Two exceptions: after `..` or
+`break`, a `{` is the body (`is_at_start_of_range_notation_rhs`,
+`parse_expr_break`). A `let` pattern ends at its `=`, and a closure's
+parameters end at their `|`. Before this change every `(` after `}` was read as a
+group or tuple. `samecode_call_after_brace` fails on main c42c871: it
+reported each line's comma-dropping call (`{ g }(b,)` to `{ g }(b)`,
+which rustfmt writes) as a formatter fault. Guard case
+`samecode_stmt_after_brace` passes on c42c871: one line for each
+statement kind, `<stmt> ((b));` to `<stmt>\n(b);`. Under a one-line
+mutation that makes `callLike` read every `}` as a call, each of its
+statement lines is a formatter fault. Its match arm lines pin only the
+layout: rustfmt keeps a pattern's `((b))`, so neither reading changes
+them.
+
 ## rustfmt 1.10.0
 
 The source diff from Rust 1.97.0 (rustfmt 1.9.0) to 1.99.1, and where each
@@ -894,6 +930,25 @@ byte.
 - **macro_rewrite_failure** propagates the way rustfmt's `with_context` and
   `FmtVisitor::drop` do (statements, impls, traits, macros, nested visitors);
   fn signatures and other `get_context()` rewrites do not propagate.
+- **A macro definition's branch that cannot be formatted** (a `[..]` or
+  `{..}` matcher, or a body format_snippet refuses) fails the branch list,
+  and the definition is kept as written (`rewrite_macro_def`'s `return
+  snippet`). `rewrite_macro_def` has a second fallback, which writes the
+  failed branch's body alone (`context.snippet(branch.body)`) and so loses
+  its matcher and its delimiters (`[$a:expr] => { $a };` as `$a;`, a
+  one-branch `macro o { {$a:expr} => { $a } }` as `macro o$a`). That
+  fallback runs only when `context.macro_rewrite_failure` is set. The
+  context is the fresh one `visit_item` makes with `get_context`
+  (`Cell::new(false)`), and nothing in `rewrite_macro_def` or
+  `MacroBranch::rewrite` sets the flag: `format_macro_args` writes the
+  matcher as written (format_macro_matchers is off), and `format_snippet`
+  and `format_code_block` run their own sessions. So at 1.99.1 the
+  fallback never runs, and nishfmt does not port it. `macro_def_branch_kept`
+  holds failed branches after failed macro calls in the file. It passes
+  on main c42c871, which ported the fallback. Under a mutation of c42c871
+  that gives the definition the visitor's macro failure, the fallback
+  writes `$a;` and `macro o$a`, and the code check reports a formatter
+  fault.
 - Newline style Auto looks at rustc's normalized source, so output is always
   LF, even for CRLF input.
 - `lazy_static!` is formatted as rustfmt formats it; a parse failure falls

@@ -21,7 +21,8 @@
 //   and at the end of a where clause, is not code, but for the one comma of
 //   a one-element tuple `(a,)`: a group `(..)` that is not a list (a call's
 //   or a macro's arguments, a tuple struct's fields, a fn's parameters),
-//   which the token before it tells as rustc's parser does (callLike);
+//   which the token before it tells as rustc's parser does (callLike), and
+//   for a `(` after `}`, whether that `}` ended a statement (stmtEnd);
 // - in a match block, the commas between arms and an arm's leading `|`
 //   (match_arm_leading_pipes = Never) are not code, and an arm body or a
 //   closure body `{ expr }` that is one expression is that expression
@@ -78,18 +79,26 @@ import { add32, bytesText, sub32 } from "../core/arr";
 import { fault } from "../core/fault";
 import { stableSort } from "../core/sort";
 import {
+  KW_AS,
   KW_ASYNC,
+  KW_AUTO,
+  KW_AWAIT,
   KW_BIKESHED,
   KW_BREAK,
   KW_CONST,
   KW_CONTINUE,
   KW_CRATE,
+  KW_DEFAULT,
   KW_DO,
+  KW_ELSE,
+  KW_ENUM,
   KW_EXTERN,
   KW_FALSE,
   KW_FN,
   KW_FOR,
   KW_GEN,
+  KW_IF,
+  KW_IMPL,
   KW_IN,
   KW_LET,
   KW_LOOP,
@@ -100,12 +109,16 @@ import {
   KW_MOVE,
   KW_PUB,
   KW_RETURN,
+  KW_SAFE,
   KW_SELF,
   KW_SELF_TY,
   KW_STRUCT,
   KW_SUPER,
+  KW_TRAIT,
   KW_TRUE,
   KW_TRY,
+  KW_UNDERSCORE,
+  KW_UNION,
   KW_UNSAFE,
   KW_USE,
   KW_WHERE,
@@ -1102,10 +1115,14 @@ class RsCodeWalk {
   // WM_ALL, or what rsKeptCode's walks leave out (emitGroup), with `skip`.
   mode: i32 = 0; // WM_ALL
   skip: RsCodeSkip;
+  // For each token, 1 where it is the `}` that ends a statement or a match
+  // arm's body (stmtEnd), which a `(` after it does not call.
+  ends: i32[];
   constructor(x: RsCodeToks, p: RsCodePrint, skip: RsCodeSkip) {
     this.x = x;
     this.p = p;
     this.skip = skip;
+    this.ends = rsZeroI32s(x.n);
     this.abiC = rsLitHashStr(T_STR, '"C"');
     this.bracketOpen = rsFnvByte(rsFnvByte(rsFnvOffset(), 1), 91);
     this.bracketClose = rsFnvByte(rsFnvByte(rsFnvOffset(), 1), 93);
@@ -1282,12 +1299,20 @@ class RsCodeWalk {
    * expression or tuple where an operand starts (parse_expr_tuple_parens);
    * in a type or a pattern, a list follows a path, and a tuple starts where
    * a type or pattern does. So the token before `(` decides: an operand's
-   * last token (a name, a literal, `)`, `]`, `?`, a path's generic args) or
-   * an operator's or keyword's.
+   * last token (a name, a literal, `)`, `]`, `}`, `?`, a path's generic
+   * args) or an operator's or keyword's; and a `}` that ends a statement
+   * (stmtEnd) ends no operand.
    */
   callLike(o: i32): boolean {
     const p = sub32(o, 1);
     const kp = this.kAt(p);
+    if (kp === 125) {
+      // A block's or a struct literal's end, but a statement's (stmtEnd):
+      // a block-like expression statement, an item or a braced macro call
+      // ends at its `}`, and a match arm's block-like body does.
+      const ends = this.ends;
+      return !(p >= 0 && p < ends.length && ends[p] !== 0);
+    }
     if (kp === 41) {
       // A call's or a group's end, but a visibility's `pub(..)`, which a
       // tuple struct's field type may follow (parse_visibility).
@@ -1404,6 +1429,577 @@ class RsCodeWalk {
       i = sub32(i, 1);
     }
     return false;
+  }
+
+  /** The token that closes the group opened at `o`, before `b`, or -1. */
+  closeAt(o: i32, b: i32): i32 {
+    if (o < 0 || o >= b) {
+      return -1;
+    }
+    const q = this.mAt(o);
+    return q > o && q < b ? q : -1;
+  }
+
+  /** Marks `}` at `e` as the end of a statement (callLike), when it is one. */
+  markEnd(e: i32): void {
+    const ends = this.ends;
+    if (e >= 0 && e < ends.length && this.kAt(e) === 125) {
+      ends[e] = 1;
+    }
+  }
+
+  /** The first token from `i` past outer attributes and doc comments. */
+  pastOuterAttrs(i0: i32, b: i32): i32 {
+    let i = i0;
+    while (i < b) {
+      const k = this.kAt(i);
+      if (k === EK_DOC_OUTER) {
+        i++;
+      } else if (k === 35 && this.kAt(add32(i, 1)) === 91) {
+        const q = this.closeAt(add32(i, 1), b);
+        if (q < 0) {
+          return b;
+        }
+        i = add32(q, 1);
+      } else {
+        break;
+      }
+    }
+    return i;
+  }
+
+  /**
+   * The `}` that ends the statement starting at `s` (before `b`), or -1 for
+   * a statement that does not end at a `}` of its own. rustc's
+   * parse_stmt_without_recovery parses an item, a macro call or an
+   * expression statement; an item with a body ends at its `}`, a braced
+   * macro call statement too (parse_stmt_mac, unless `.` or `?` follows),
+   * and an expression statement under Restrictions::STMT_EXPR ends where a
+   * block-like expression does (expr_is_complete in
+   * parse_expr_dot_or_call_with: a `(` or `[` after it is not a call or an
+   * index). With `arm`, a match arm's body, which parse_arm parses under
+   * STMT_EXPR too, and where a braced macro call does not end the body.
+   */
+  stmtEnd(s0: i32, b: i32, arm: boolean): i32 {
+    const s = this.pastOuterAttrs(s0, b);
+    if (s >= b) {
+      return -1;
+    }
+    const e = this.blockLikeEnd(s, b);
+    if (e >= 0 || arm) {
+      return e;
+    }
+    return this.itemEnd(s, b);
+  }
+
+  /**
+   * The `}` that ends the block-like expression starting at `s`
+   * (classify::expr_is_complete: a block, `unsafe` or `const` block, `try`
+   * block, `loop`, `while`, `for`, `if` with its `else` chain, or `match`,
+   * labeled or not), or -1 for any other expression. An `async` or `gen`
+   * block is not one.
+   */
+  blockLikeEnd(s0: i32, b: i32): i32 {
+    let s = s0;
+    if (this.kAt(s) === EK_LIFETIME && this.kAt(add32(s, 1)) === 58 && this.kAt(add32(s, 2)) !== 58) {
+      s = add32(s, 2);
+    }
+    if (s >= b) {
+      return -1;
+    }
+    const k = this.kAt(s);
+    if (k === 123) {
+      return this.closeAt(s, b);
+    }
+    const w = this.kwAt(s);
+    const n = add32(s, 1);
+    if (w === KW_UNSAFE || w === KW_CONST || w === KW_LOOP) {
+      return this.kAt(n) === 123 ? this.closeAt(n, b) : -1;
+    }
+    if (w === KW_TRY) {
+      // `try { }`, or `try bikeshed Ty { }`.
+      const o = this.kAt(n) === 123 ? n : this.kwAt(n) === KW_BIKESHED ? this.depth0Brace(add32(n, 1), b) : -1;
+      return o >= 0 ? this.closeAt(o, b) : -1;
+    }
+    if (w === KW_WHILE || w === KW_MATCH) {
+      const o = this.condBrace(n, b);
+      return o >= 0 ? this.closeAt(o, b) : -1;
+    }
+    if (w === KW_FOR) {
+      // (`for<'a> |x| ..` is a closure.)
+      if (this.kAt(n) === 60) {
+        return -1;
+      }
+      const j = this.inAt(n, b);
+      const o = j >= 0 ? this.condBrace(add32(j, 1), b) : -1;
+      return o >= 0 ? this.closeAt(o, b) : -1;
+    }
+    if (w === KW_IF) {
+      let i = s;
+      while (i < b) {
+        const o = this.condBrace(add32(i, 1), b);
+        const c = o >= 0 ? this.closeAt(o, b) : -1;
+        if (c < 0) {
+          return -1;
+        }
+        if (this.kwAt(add32(c, 1)) !== KW_ELSE) {
+          return c;
+        }
+        const e = add32(c, 2);
+        if (this.kwAt(e) === KW_IF) {
+          i = e;
+          continue;
+        }
+        return this.kAt(e) === 123 ? this.closeAt(e, b) : -1;
+      }
+    }
+    return -1;
+  }
+
+  /**
+   * The `}` that ends the item starting at `s` (past its attributes) whose
+   * body is braced, or a braced macro call statement's, or -1: an item
+   * that ends in `;`, or no item.
+   */
+  itemEnd(s: i32, b: i32): i32 {
+    let i = s;
+    if (this.kwAt(i) === KW_PUB) {
+      i = add32(i, 1);
+      if (this.kAt(i) === 40) {
+        const q = this.closeAt(i, b);
+        if (q < 0) {
+          return -1;
+        }
+        i = add32(q, 1);
+      }
+    }
+    // The qualifiers, each before another qualifier or an item's keyword.
+    while (i < b) {
+      const w = this.kwAt(i);
+      const n = add32(i, 1);
+      const wn = this.kwAt(n);
+      const kindNext =
+        wn === KW_FN ||
+        wn === KW_IMPL ||
+        wn === KW_TRAIT ||
+        wn === KW_EXTERN ||
+        wn === KW_UNSAFE ||
+        wn === KW_CONST ||
+        wn === KW_ASYNC ||
+        wn === KW_SAFE ||
+        wn === KW_AUTO ||
+        wn === KW_MOD;
+      if (w === KW_EXTERN) {
+        let j = n;
+        if (this.kAt(j) === EK_LIT) {
+          j = add32(j, 1);
+        }
+        if (this.kAt(j) === 123) {
+          return this.closeAt(j, b);
+        }
+        i = j;
+        continue;
+      }
+      if ((w === KW_CONST || w === KW_UNSAFE || w === KW_ASYNC || w === KW_GEN) && kindNext) {
+        i = n;
+        continue;
+      }
+      if ((w === KW_DEFAULT || w === KW_SAFE || w === KW_AUTO) && kindNext) {
+        i = n;
+        continue;
+      }
+      break;
+    }
+    if (i >= b) {
+      return -1;
+    }
+    const w = this.kwAt(i);
+    const n = add32(i, 1);
+    if (
+      w === KW_FN ||
+      w === KW_STRUCT ||
+      w === KW_ENUM ||
+      w === KW_IMPL ||
+      w === KW_TRAIT ||
+      w === KW_MOD ||
+      w === KW_MACRO ||
+      (w === KW_UNION && this.kAt(n) === EK_IDENT)
+    ) {
+      const o = this.depth0Brace(n, b);
+      return o >= 0 ? this.closeAt(o, b) : -1;
+    }
+    if (w === KW_MACRO_RULES && this.kAt(n) === 33) {
+      const o = add32(i, 3);
+      return this.kAt(add32(i, 2)) === EK_IDENT && this.kAt(o) === 123 ? this.closeAt(o, b) : -1;
+    }
+    // A braced macro call: a path, `!`, `{ }`, and no `.` or `?` after it.
+    let j = i;
+    if (this.kAt(j) === 58 && this.kAt(add32(j, 1)) === 58) {
+      j = add32(j, 2);
+    }
+    while (j < b && this.kAt(j) === EK_IDENT && this.operandName(j)) {
+      const n2 = add32(j, 1);
+      if (this.kAt(n2) === 58 && this.kAt(add32(n2, 1)) === 58) {
+        j = add32(n2, 2);
+        continue;
+      }
+      if (this.kAt(n2) !== 33 || this.kAt(add32(n2, 1)) !== 123) {
+        return -1;
+      }
+      const c = this.closeAt(add32(n2, 1), b);
+      const ka = this.kAt(add32(c, 1));
+      return c >= 0 && ka !== 46 && ka !== 63 ? c : -1;
+    }
+    return -1;
+  }
+
+  /** The first `in` at this level from `i` (a for loop's), or -1. */
+  inAt(i0: i32, b: i32): i32 {
+    let i = i0;
+    while (i < b) {
+      const k = this.kAt(i);
+      if (k === 40 || k === 91 || k === 123) {
+        const q = this.closeAt(i, b);
+        if (q < 0) {
+          return -1;
+        }
+        i = add32(q, 1);
+        continue;
+      }
+      if (k === 59) {
+        return -1;
+      }
+      if (this.kwAt(i) === KW_IN) {
+        return i;
+      }
+      i++;
+    }
+    return -1;
+  }
+
+  /** Whether `>` at `i` closes generics (not `->`, `=>`, `>=`). */
+  angleClose(i: i32): boolean {
+    const kb = this.kAt(sub32(i, 1));
+    return this.kAt(i) === 62 && kb !== 45 && kb !== 61;
+  }
+
+  /**
+   * The first `{` at this level from `i` outside generics `<..>`: an item's
+   * body, past its generics, types and where clause (where a const arg's
+   * block is inside `<..>`), or -1 at a `;`.
+   */
+  depth0Brace(i0: i32, b: i32): i32 {
+    let i = i0;
+    let d = 0;
+    while (i < b) {
+      const k = this.kAt(i);
+      if (k === 123 && d === 0) {
+        return i;
+      }
+      if (k === 40 || k === 91 || k === 123) {
+        const q = this.closeAt(i, b);
+        if (q < 0) {
+          return -1;
+        }
+        i = add32(q, 1);
+        continue;
+      }
+      if (k === 59) {
+        return -1;
+      }
+      if (k === 60 && d < 2147483647) {
+        d = add32(d, 1);
+      } else if (d > 0 && this.angleClose(i)) {
+        d = sub32(d, 1);
+      }
+      i++;
+    }
+    return -1;
+  }
+
+  /** The `>` that closes generic args `<..>` opened at `o`, or -1. */
+  angleEnd(o: i32, b: i32): i32 {
+    let d = 0;
+    let i = o;
+    while (i < b) {
+      const k = this.kAt(i);
+      if (k === 40 || k === 91 || k === 123) {
+        const q = this.closeAt(i, b);
+        if (q < 0) {
+          return -1;
+        }
+        i = add32(q, 1);
+        continue;
+      }
+      if (k === 59) {
+        return -1;
+      }
+      if (k === 60 && d < 2147483647) {
+        d = add32(d, 1);
+      } else if (this.angleClose(i)) {
+        d = sub32(d, 1);
+        if (d <= 0) {
+          return i;
+        }
+      }
+      i++;
+    }
+    return -1;
+  }
+
+  /** The token after the type that starts at `i` (after `as`). */
+  typeEnd(i0: i32, b: i32): i32 {
+    let i = i0;
+    while (i < b) {
+      const k = this.kAt(i);
+      if (k === EK_IDENT || k === EK_LIFETIME || k === 38 || k === 42) {
+        i++;
+      } else if (k === 58 && this.kAt(add32(i, 1)) === 58) {
+        i = add32(i, 2);
+      } else if (k === 40 || k === 91) {
+        const q = this.closeAt(i, b);
+        if (q < 0) {
+          return b;
+        }
+        i = add32(q, 1);
+      } else if (k === 60) {
+        const q = this.angleEnd(i, b);
+        if (q < 0) {
+          return b;
+        }
+        i = add32(q, 1);
+      } else if (k === 45 && this.kAt(add32(i, 1)) === 62) {
+        i = add32(i, 2);
+      } else {
+        break;
+      }
+    }
+    return i;
+  }
+
+  /** The `=` at this level from `i` that ends a `let` pattern, or -1. */
+  letEq(i0: i32, b: i32): i32 {
+    let i = i0;
+    while (i < b) {
+      const k = this.kAt(i);
+      if (k === 40 || k === 91 || k === 123) {
+        const q = this.closeAt(i, b);
+        if (q < 0) {
+          return -1;
+        }
+        i = add32(q, 1);
+        continue;
+      }
+      if (k === 59) {
+        return -1;
+      }
+      if (k === 61) {
+        const kb = this.kAt(sub32(i, 1));
+        const ka = this.kAt(add32(i, 1));
+        if (kb !== 46 && kb !== 61 && kb !== 33 && kb !== 60 && kb !== 62 && ka !== 61 && ka !== 62) {
+          return i;
+        }
+      }
+      i++;
+    }
+    return -1;
+  }
+
+  /**
+   * The `{` that opens the body after the condition starting at `i` (an
+   * `if`'s, `while`'s or `match`'s, or a `for` loop's iterator), or -1.
+   * rustc parses a condition under Restrictions::NO_STRUCT_LITERAL, so a
+   * `{` after an operand opens the body, and one where an operand starts
+   * opens a block of the condition (`if { c } {`, `if unsafe { c } {`), but
+   * after a range's `..`, which takes no braced end
+   * (is_at_start_of_range_notation_rhs), or `break` (parse_expr_break). A
+   * block-like expression in the condition ends at its own `}`, a `let`
+   * pattern at its `=`, and a closure's parameters at their `|`.
+   */
+  condBrace(i0: i32, b: i32): i32 {
+    let i = i0;
+    let operand = true;
+    while (i < b) {
+      const k = this.kAt(i);
+      const n = add32(i, 1);
+      if (k === 123) {
+        if (!operand) {
+          return i;
+        }
+        const q = this.closeAt(i, b);
+        if (q < 0) {
+          return -1;
+        }
+        i = add32(q, 1);
+        operand = false;
+        continue;
+      }
+      if (k === 40 || k === 91) {
+        const q = this.closeAt(i, b);
+        if (q < 0) {
+          return -1;
+        }
+        i = add32(q, 1);
+        operand = false;
+        continue;
+      }
+      if (k === 59) {
+        return -1;
+      }
+      if (k === 35 && this.kAt(n) === 91) {
+        // An attribute on an expression.
+        const q = this.closeAt(n, b);
+        if (q < 0) {
+          return -1;
+        }
+        i = add32(q, 1);
+        continue;
+      }
+      if (k === EK_IDENT) {
+        const w = this.kwAt(i);
+        if (operand && (w === KW_IF || w === KW_MATCH || w === KW_WHILE || w === KW_FOR || w === KW_LOOP)) {
+          const e = this.blockLikeEnd(i, b);
+          if (e < 0) {
+            return -1;
+          }
+          i = add32(e, 1);
+          operand = false;
+          continue;
+        }
+        if (w === KW_LET) {
+          const j = this.letEq(n, b);
+          if (j < 0) {
+            return -1;
+          }
+          i = add32(j, 1);
+          operand = true;
+          continue;
+        }
+        if (w === KW_BREAK) {
+          let j = n;
+          if (this.kAt(j) === EK_LIFETIME) {
+            j = add32(j, 1);
+          }
+          if (this.kAt(j) === 123) {
+            return j;
+          }
+          i = j;
+          operand = true;
+          continue;
+        }
+        if (w === KW_AS) {
+          i = this.typeEnd(n, b);
+          operand = false;
+          continue;
+        }
+        operand = !(
+          w === 0 ||
+          w >= 60 ||
+          w === KW_SELF ||
+          w === KW_SELF_TY ||
+          w === KW_SUPER ||
+          w === KW_CRATE ||
+          w === KW_TRUE ||
+          w === KW_FALSE ||
+          w === KW_AWAIT ||
+          w === KW_UNDERSCORE ||
+          w === KW_CONTINUE
+        );
+        i = n;
+        continue;
+      }
+      if (k === EK_LIT) {
+        operand = false;
+        i = n;
+        continue;
+      }
+      if (k === EK_LIFETIME) {
+        // A label (`'a: loop {}`), or `continue 'a` / `break 'a`.
+        if (this.kAt(n) === 58 && this.kAt(add32(n, 1)) !== 58) {
+          i = add32(n, 1);
+          operand = true;
+        } else {
+          i = n;
+          operand = false;
+        }
+        continue;
+      }
+      if (k === 46 && this.kAt(n) === 46) {
+        let j = add32(n, 1);
+        if (this.kAt(j) === 61 || this.kAt(j) === 46) {
+          j = add32(j, 1);
+        }
+        if (this.kAt(j) === 123) {
+          return j;
+        }
+        i = j;
+        operand = true;
+        continue;
+      }
+      if (k === 63) {
+        operand = false;
+        i = n;
+        continue;
+      }
+      if (k === 124) {
+        if (!operand) {
+          // `|` or `||`, an operator.
+          i = this.kAt(n) === 124 ? add32(n, 1) : n;
+          operand = true;
+          continue;
+        }
+        // A closure: its parameters, then its body.
+        let j = n;
+        while (j < b && this.kAt(j) !== 124) {
+          const kj = this.kAt(j);
+          if (kj === 40 || kj === 91 || kj === 123) {
+            const q = this.closeAt(j, b);
+            if (q < 0) {
+              return -1;
+            }
+            j = add32(q, 1);
+            continue;
+          }
+          j++;
+        }
+        if (j >= b) {
+          return -1;
+        }
+        i = add32(j, 1);
+        if (this.kAt(i) === 45 && this.kAt(add32(i, 1)) === 62) {
+          // `-> T { }`: the body is a block.
+          const o = this.depth0Brace(add32(i, 2), b);
+          const q = o >= 0 ? this.closeAt(o, b) : -1;
+          if (q < 0) {
+            return -1;
+          }
+          i = add32(q, 1);
+          operand = false;
+          continue;
+        }
+        operand = true;
+        continue;
+      }
+      if (k === 58 && this.kAt(n) === 58 && this.kAt(add32(n, 1)) === 60) {
+        // A turbofish.
+        const q = this.angleEnd(add32(n, 1), b);
+        if (q < 0) {
+          return -1;
+        }
+        i = add32(q, 1);
+        operand = false;
+        continue;
+      }
+      if (k === 58 && this.kAt(n) === 58) {
+        i = add32(n, 1);
+        operand = true;
+        continue;
+      }
+      // Any other punctuation is an operator, or `.` before a field.
+      operand = true;
+      i = n;
+    }
+    return -1;
   }
 
   /**
@@ -1980,6 +2576,8 @@ class RsCodeWalk {
     let nextSep = 0;
     let prev = -1;
     let stmtFirst = -1;
+    // The `}` the current statement ends at (stmtEnd), or -1.
+    let lastEnd = -1;
     let inWhere = false;
     let matchOpen = -1;
     let rulesOpen = -1;
@@ -1988,6 +2586,17 @@ class RsCodeWalk {
       const k = this.kAt(i);
       const kp = prev >= 0 ? this.kAt(prev) : 0;
       const atStart = prev < 0 || kp === 59 || kp === 125 || kp === EK_DOC_INNER || this.innerAttrEnd(prev);
+      if (
+        stmts &&
+        (prev < 0 || kp === 59 || kp === EK_DOC_INNER || this.innerAttrEnd(prev) || (prev === lastEnd && prev >= 0))
+      ) {
+        // Where a statement starts, as rustc's parse_block_tail reads them.
+        lastEnd = this.stmtEnd(i, b, false);
+        this.markEnd(lastEnd);
+      } else if (gk === GK_MATCH && kp === 62 && this.kAt(sub32(prev, 1)) === 61) {
+        // A match arm's body, after `=>`.
+        this.markEnd(this.stmtEnd(i, b, true));
+      }
       if (stmts && atStart && k !== 59) {
         const u = this.unitEnd(i, b);
         if (u > i) {
