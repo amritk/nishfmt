@@ -14,6 +14,7 @@ import { DtParser } from "./parser";
 import { DtPiece, dtFixedState, dtKids, dtPin, dtSetStyle, dtV313 } from "./pieces";
 import { DtTokens, dtPredictionsHeld, dtScan, dtScanPlain, dtScanSized } from "./scanner";
 import { DtBuilder, DtCache, dtEmit, dtSolve } from "./solver";
+import { T_USHR, T_USHR_EQ } from "./tokens";
 import { DtVisitor } from "./visitor";
 import { DTS_STATE } from "./short";
 import { DtsVisitor } from "./shortvisit";
@@ -79,6 +80,19 @@ export const formatDart = (e: DartEngine, path: string, src: u8[], n: i32, out: 
   } else if (cfg.verMajor >= 0) {
     ver = dtVer(cfg.verMajor, cfg.verMinor);
   }
+  // Before 2.14 the scanner has no `>>>` (the triple-shift feature, which
+  // the analyzer's scanner takes from the version, `// @dart=` comment
+  // included): scan again so `#>>>(2)` is `#>>` and then `> (2)`.
+  const tripleShift = ver >= 2014;
+  if (!tripleShift && dtHasTripleShift(toks)) {
+    toks = dtScan(src, n, e.text, false);
+    if (toks.failed) {
+      if (e.debug) {
+        console.error(`${path}: scan: ${toks.why}`);
+      }
+      return false;
+    }
+  }
   // Patterns (and so pattern `case`s) arrived in language 3.0.
   const patterns = ver >= 3000;
   const primaryCtors = ver >= 3013;
@@ -96,7 +110,7 @@ export const formatDart = (e: DartEngine, path: string, src: u8[], n: i32, out: 
     if (e.debug) {
       console.error(`${path}: ${toks.npred} predicted >> splits did not hold`);
     }
-    toks = dtScanPlain(src, n, e.text);
+    toks = dtScanPlain(src, n, e.text, tripleShift);
     p = new DtParser(toks);
     p.patterns = patterns;
     p.primaryCtors = primaryCtors;
@@ -147,7 +161,7 @@ export const formatDart = (e: DartEngine, path: string, src: u8[], n: i32, out: 
       return false;
     }
     out.str(text);
-    return dtKeptCode(e, path, src, n, toks, p.a, unit, out);
+    return dtKeptCode(e, path, src, n, toks, p.a, unit, out, tripleShift);
   }
   // The tall style's language-versioned switches (FormattingStyle).
   dtSetStyle(ver === 3007, ver >= 3013);
@@ -175,7 +189,7 @@ export const formatDart = (e: DartEngine, path: string, src: u8[], n: i32, out: 
   b.finish();
   const t5 = monotonicNanos();
   dtProfAdd(DT_PROF, t0, t1, t2, t3, t4, t5);
-  return dtKeptCode(e, path, src, n, toks, p.a, unit, out);
+  return dtKeptCode(e, path, src, n, toks, p.a, unit, out, tripleShift);
 };
 
 /**
@@ -195,6 +209,7 @@ const dtKeptCode = (
   a: DtAst,
   unit: i32,
   out: Out,
+  tripleShift: boolean,
 ): boolean => {
   if (dtSameBytes(src, n, out.buf, out.n)) {
     return true;
@@ -210,7 +225,7 @@ const dtKeptCode = (
     fault();
     return false;
   }
-  const after = dtScanSized(out.buf, out.n, "", toks.count, toks.nc);
+  const after = dtScanSized(out.buf, out.n, "", toks.count, toks.nc, tripleShift);
   if (after.failed || !dtSameCode(toks, after, dtOneFieldRecords(a, toks, unit))) {
     if (e.debug) {
       console.error(`${path}: the output's code differs from the input's`);
@@ -219,6 +234,18 @@ const dtKeptCode = (
     return false;
   }
   return true;
+};
+
+/** Whether `t` holds a `>>>` or `>>>=` token. */
+const dtHasTripleShift = (t: DtTokens): boolean => {
+  const kind = t.kind;
+  for (let i = 0; i < t.count && i < kind.length; i++) {
+    const k = kind[i];
+    if (k === T_USHR || k === T_USHR_EQ) {
+      return true;
+    }
+  }
+  return false;
 };
 
 /** Whether `a[0, an)` and `b[0, bn)` hold the same bytes. */

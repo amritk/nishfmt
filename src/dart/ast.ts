@@ -415,6 +415,74 @@ export class DtAst {
   begOf(node: i32): i32 {
     return dtAstAt(this.beg, node, 0);
   }
+
+  /**
+   * The analyzer's `beginToken` for `node`, which dart_style reads as its
+   * first token (`firstNonCommentToken`). It is `begOf` everywhere but in a
+   * cascade section, where the analyzer of Dart 3.14.1 answers from its V1
+   * projections: a method call, property access, index or assignment begins
+   * where its target (left-hand side) does, and a section's own first
+   * selector at its `..`; but a `!` (`PostfixExpressionImpl`) and a function
+   * call (`FunctionExpressionInvocationImpl`) delegate to their V2 origin,
+   * whose cascade selectors begin after the `..`: at the name
+   * (`CascadePropertyExtractionImpl`, `CascadeMethodInvocationImpl`) or the
+   * `[` (`CascadeIndexExpressionImpl`).
+   */
+  v1BegOf(node: i32): i32 {
+    let n = node;
+    for (let d = 0; d < 10000; d++) {
+      const k = this.kindOf(n);
+      if (k === N_POSTFIX_EXPRESSION || k === N_FUNCTION_EXPRESSION_INVOCATION) {
+        return this.v2BegOf(n);
+      }
+      if (
+        k !== N_METHOD_INVOCATION &&
+        k !== N_PROPERTY_ACCESS &&
+        k !== N_INDEX_EXPRESSION &&
+        k !== N_ASSIGNMENT_EXPRESSION
+      ) {
+        return this.begOf(n);
+      }
+      const t = this.f(n, 0);
+      if (t < 0) {
+        return this.begOf(n);
+      }
+      n = t;
+    }
+    fault();
+    return this.begOf(node);
+  }
+
+  /** The V2 `beginToken` of `node`, a selector chain under a `!` or a call. */
+  v2BegOf(node: i32): i32 {
+    let n = node;
+    for (let d = 0; d < 10000; d++) {
+      const k = this.kindOf(n);
+      if (
+        k !== N_POSTFIX_EXPRESSION &&
+        k !== N_FUNCTION_EXPRESSION_INVOCATION &&
+        k !== N_METHOD_INVOCATION &&
+        k !== N_PROPERTY_ACCESS &&
+        k !== N_INDEX_EXPRESSION
+      ) {
+        return this.begOf(n);
+      }
+      const t = this.f(n, 0);
+      if (t < 0) {
+        // A cascade's first selector: past the `..` to the name or the `[`.
+        if (k === N_INDEX_EXPRESSION) {
+          return this.f(n, 3);
+        }
+        if (k === N_METHOD_INVOCATION || k === N_PROPERTY_ACCESS) {
+          return this.begOf(this.f(n, 2));
+        }
+        return this.begOf(n);
+      }
+      n = t;
+    }
+    fault();
+    return this.begOf(node);
+  }
   endOf(node: i32): i32 {
     return dtAstAt(this.end, node, 0);
   }

@@ -71,6 +71,13 @@ and their corpus refs are byte-identical.
   an error outside a primary constructor that keeps the parse, and nishfmt
   formats them at every version. Syntax that an older version lacks is
   parsed, and then the file is left alone (`features.ts`, Version gates).
+  Before 2.14 the scanner has no `>>>` or `>>>=` (fasta's
+  `tokenizeGreaterThan` without triple-shift scans `>>` and then `>` or
+  `>=`), so `#>>>(2)` is the symbol `#>>` compared with `(2)`, which dart
+  format writes `#>> > (2)`; `formatDart` scans again with `tripleShift`
+  off when the version is older and the first scan found one
+  (`triple_shift_before_2_14.dart`). An infix `>>` right before a `>`
+  there, which fasta reports as triple-shift use, does not parse.
 - `dart format` fails on any diagnostic of type SYNTACTIC_ERROR: those of
   fasta's parser and those the analyzer's `AstBuilder` reports as it builds
   the tree. Where the analyzer reports one but keeps every token where the
@@ -186,6 +193,20 @@ and their corpus refs are byte-identical.
   never has it (`dtSameButBom`, used by `src/main.ts`).
 - `// dart format off` / `on` and `// dart format width=N` are supported (the
   tall style only, as in dart_style).
+- A node's first token, where dart_style hoists the comments before it
+  (`visitNode`, and the short style's first and last cascade sections), is
+  the analyzer's `beginToken`, which in a cascade section is not always its
+  `..`: the 3.14.1 analyzer answers a `!` (`PostfixExpressionImpl`) and a
+  call on an expression (`FunctionExpressionInvocationImpl`) from their V2
+  origin, whose first cascade selector begins at its name or `[`
+  (`CascadePropertyExtractionImpl`, `CascadeMethodInvocationImpl`,
+  `CascadeIndexExpressionImpl`), while a method call, property access,
+  index or assignment over one begins where its target does
+  (`DtAst.v1BegOf`). So a comment before `..a!.f()` is not hoisted out of
+  the section but lands in its chain's target, and the chain splits; the
+  short style keeps `target // comment` on the target's line only when
+  the first section begins at its `..` (`cascade_comment_bang.dart`,
+  `cascade_comment_bang_short.dart`).
 - Known quirks copied on purpose: `ConstructorPiece.forEachChild` visits the
   redirect twice and never the parameters; `TextPiece` hard newline and total
   characters ignore its comment children; the short style's merged empty
@@ -260,7 +281,7 @@ change, so a gate that fired at the release would fail its case:
 | --- | --- | --- |
 | nonfunction-type-aliases | 2.13 | `typedef T = <not a function type>;` |
 | generic-metadata | 2.14 | `@A<T>()` |
-| triple-shift | 2.14 | `>>>`, `>>>=`, `operator >>>` |
+| triple-shift | 2.14 | `>>>`, `>>>=`, `operator >>>` (below 2.14 the scan has none, and an adjacent `>>` `>` does not parse) |
 | constructor-tearoffs | 2.15 | `f<T>` and `List<T>` as expressions, `C.new`, a constructor named `C.new` |
 | enhanced-enums | 2.17 | enum type parameters, `with`, `implements`, members, a `;` after the values, arguments on a value |
 | super-parameters | 2.17 | `super.x` parameters |

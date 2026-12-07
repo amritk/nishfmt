@@ -562,6 +562,10 @@ export class DtScanner {
   // to split `>>` by them (see DtTokens.pred).
   lt: i32 = 0;
   predict: boolean = true;
+  // Whether `>>>` and `>>>=` are tokens: fasta's tokenizeGreaterThan scans
+  // them only with triple-shift on (language 2.14), else `>>` and then `>`
+  // or `>=`.
+  tripleShift: boolean = true;
   // The 1-based line at the scanning position, and where it starts.
   line: i32 = 1;
   lineStart: i32 = 0;
@@ -1251,7 +1255,7 @@ export class DtScanner {
           const e = this.peek(p, 2);
           if (e === 61) {
             this.op(T_SHR_EQ, 3);
-          } else if (e === 62) {
+          } else if (e === 62 && this.tripleShift) {
             if (this.peek(p, 3) === 61) {
               this.op(T_USHR_EQ, 4);
             } else {
@@ -1556,10 +1560,15 @@ export class DtScanner {
   }
 }
 
-/** Scans `src[0, n)`; `text` is those bytes as a string, or "" to make it from them. */
-export const dtScan = (src: u8[], n: i32, text: string): DtTokens => {
+/**
+ * Scans `src[0, n)`; `text` is those bytes as a string, or "" to make it from
+ * them. Without `tripleShift` (a language version before 2.14), `>>>` is `>>`
+ * and then `>`.
+ */
+export const dtScan = (src: u8[], n: i32, text: string, tripleShift: boolean = true): DtTokens => {
   const t = new DtTokens(src, n, text);
   const s = new DtScanner(t);
+  s.tripleShift = tripleShift;
   s.scan();
   return t;
 };
@@ -1568,18 +1577,27 @@ export const dtScan = (src: u8[], n: i32, text: string): DtTokens => {
  * dtScan, with room made for about `tokens` tokens and `comments` comments:
  * the counts of a scan of much the same code.
  */
-export const dtScanSized = (src: u8[], n: i32, text: string, tokens: i32, comments: i32): DtTokens => {
+export const dtScanSized = (
+  src: u8[],
+  n: i32,
+  text: string,
+  tokens: i32,
+  comments: i32,
+  tripleShift: boolean = true,
+): DtTokens => {
   const t = new DtTokens(src, n, text, tokens, comments);
   const s = new DtScanner(t);
+  s.tripleShift = tripleShift;
   s.scan();
   return t;
 };
 
 /** Scans without splitting any `>>` up front (see DtTokens.pred). */
-export const dtScanPlain = (src: u8[], n: i32, text: string): DtTokens => {
+export const dtScanPlain = (src: u8[], n: i32, text: string, tripleShift: boolean = true): DtTokens => {
   const t = new DtTokens(src, n, text);
   const s = new DtScanner(t);
   s.predict = false;
+  s.tripleShift = tripleShift;
   s.scan();
   return t;
 };
