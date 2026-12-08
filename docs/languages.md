@@ -95,7 +95,10 @@ left out of the comparison; nishfmt leaves all but one untouched, and
 formats that one (`mod gen;`, an error rustc goes on from) as rustfmt
 formats it under another name. `rust2`, the same
 files first formatted with five other rustfmt configs, also matches on all
-8321.
+8321. Where rustfmt's second run changes its first (a macro call it falls
+back to writing as it is, which on that run is the first run's lines), one
+nishfmt run gives the output rustfmt settles on, which a `rustfmt --check`
+passes ([NOTES](../tools/rust/NOTES.md#rustfmts-second-run)).
 
 ## Swift
 

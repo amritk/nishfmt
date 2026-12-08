@@ -35,6 +35,23 @@ export class RsFile {
   nLines: i32 = -1;
   // The source `src[0, n)` as text: a snippet is a substring of it.
   text: string;
+  // Each rewrite of a macro call in expression position that gave text, the
+  // call's node beside it; and each time such a call fell back to its text
+  // (format.ts settles the layout with them).
+  macNodes: i32[] = [];
+  macTexts: string[] = [];
+  useNodes: i32[] = [];
+  useTexts: string[] = [];
+  useWritten: string[] = [];
+  useLo: i32[] = [];
+  // When rustfmt's next run is being followed (format.ts): the output of the
+  // one before it and its macro rewrites, from which a fallback reads the
+  // call's text; `macUnknown` is set when that text cannot be told.
+  hasPrev: boolean = false;
+  prevOut: string = "";
+  prevNodes: i32[] = [];
+  prevTexts: string[] = [];
+  macUnknown: boolean = false;
   constructor(src: u8[], n: i32, text: string, t: RsTokens, ast: RsAst, cfg: RsConfig) {
     this.src = src;
     this.n = n;
@@ -87,6 +104,93 @@ export class RsFile {
     return lo + 1;
   }
 }
+
+/**
+ * The text macro call `e`, written `asWritten` at `lo` in the source `text`,
+ * has in `out`, the output of a run whose rewrites of macro calls are
+ * `texts`, each beside its call in `nodes`: the rewrite of `e`, or
+ * `asWritten` itself (a statement no rewrite fit goes out as it is), that
+ * starts where the call does in `out`. rustfmt keeps the code in its order
+ * and adds and drops no macro call, so the call starts at the occurrence of
+ * its name and `!` that it is in the source. Null when that cannot be told:
+ * the name is spelled another way in `out`, or occurs there another number
+ * of times, or no text of the call starts there.
+ */
+export const rsMacTextIn = (
+  out: string,
+  nodes: i32[],
+  texts: string[],
+  e: i32,
+  asWritten: string,
+  text: string,
+  lo: i32,
+): string | null => {
+  const bang = asWritten.indexOf("!");
+  if (bang <= 0) {
+    return null;
+  }
+  const name = asWritten.substring(0, add32(bang, 1));
+  // The call's occurrence of its name in the source, and the same one in `out`.
+  let j = 0;
+  let total = 0;
+  let at = text.indexOf(name);
+  while (at >= 0) {
+    if (at < lo) {
+      j = add32(j, 1);
+    }
+    total = add32(total, 1);
+    at = text.indexOf(name, add32(at, 1));
+  }
+  let k = 0;
+  let p = -1;
+  at = out.indexOf(name);
+  while (at >= 0) {
+    if (k === j) {
+      p = at;
+    }
+    k = add32(k, 1);
+    at = out.indexOf(name, add32(at, 1));
+  }
+  if (k !== total || p < 0) {
+    return null;
+  }
+  let found: string | null = rsStartsAt(out, p, asWritten) ? asWritten : null;
+  for (let i = 0; i < nodes.length && i < texts.length; i++) {
+    if (nodes[i] !== e) {
+      continue;
+    }
+    const s = texts[i];
+    if (found !== null && found === s) {
+      continue;
+    }
+    if (!rsStartsAt(out, p, s)) {
+      continue;
+    }
+    if (found !== null) {
+      return null;
+    }
+    found = s;
+  }
+  return found;
+};
+
+/** Whether `s` holds `t` from `p`. */
+const rsStartsAt = (s: string, p: i32, t: string): boolean => {
+  const n = toI32(t.length);
+  if (p < 0 || n > sub32(toI32(s.length), p)) {
+    return false;
+  }
+  return s.substring(p, add32(p, n)) === t;
+};
+
+/** The text macro call `e`, written `asWritten` at `lo`, has in the previous run's output; null, with `macUnknown` set, when it cannot be told. */
+export const rsPrevMacText = (f: RsFile, e: i32, asWritten: string, lo: i32): string | null => {
+  const s = rsMacTextIn(f.prevOut, f.prevNodes, f.prevTexts, e, asWritten, f.text, lo);
+  if (s === null) {
+    f.macUnknown = true;
+  }
+  return s;
+};
 
 /** A visitor's skipped_range: inclusive 1-based line pairs. */
 export class RsRanges {

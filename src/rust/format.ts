@@ -7,7 +7,7 @@
 import { RsAst } from "./ast";
 import { rsAttrsContainSkip, rsSkipContextUpdate } from "./attr";
 import { rsCharClasses, rsIndentNextLine, rsKindIsComment, rsKindIsString, rsLineClasses, rsSliceStr } from "./comment";
-import { RsCtx, RsFile, RsRanges } from "./context";
+import { RsCtx, RsFile, RsRanges, rsMacTextIn } from "./context";
 import { RsTokens, rsLex, rsZeroU8s } from "./lexer";
 import { RsParser } from "./parser";
 import { RsConfig, rsIndentStr } from "./shape";
@@ -33,6 +33,14 @@ export class RsFormatted {
   // The source's tokens, for the code check (run.ts): the parser reads them
   // and changes none.
   tokens: RsTokens | null = null;
+  // The run's macro rewrites and fallbacks (RsFile's fields of those names).
+  macNodes: i32[] = [];
+  macTexts: string[] = [];
+  useNodes: i32[] = [];
+  useTexts: string[] = [];
+  useWritten: string[] = [];
+  useLo: i32[] = [];
+  macUnknown: boolean = false;
   constructor() {
     this.skipped = new RsRanges();
   }
@@ -70,7 +78,137 @@ export const rsFormatSource = (
     return r;
   }
   p.finishInnerAttrs();
+  const first = rsFormatParsed(r, src, n, text, t, ast, root, cfg, isMacroDef, isFile, null);
+  if (!isFile) {
+    return first;
+  }
+  // rustfmt's fixed point, in this run. Where a macro call in expression
+  // position cannot be rewritten in a shape, format_expr falls back to the
+  // call's text as written (wrap_str in expr.rs). rustfmt's next run reads
+  // the call as this run wrote it: a call written on one long line fails
+  // the fallback, the layout goes on to another shape, and the next run's
+  // fallback takes the lines this run wrapped it on, which can fit the
+  // shape this one gave up, so `cargo fmt --check` fails right after
+  // `cargo fmt`. So where a fallback read a text other than the call's text
+  // in the output, the layout is decided again from the same parse, each
+  // fallback reading the call's text in the output before, until no
+  // fallback would read anything new: what rustfmt settles on. A file with
+  // no such fallback takes the one decision. One whose calls' texts cannot
+  // be told keeps rustfmt's one run.
+  let cur = first;
+  let decisions = 1;
+  for (;;) {
+    const st = rsMacState(cur, text, decisions === 1);
+    if (st === RS_MAC_SETTLED) {
+      return cur;
+    }
+    if (st === RS_MAC_UNKNOWN) {
+      return first;
+    }
+    if (decisions >= RS_MAX_DECISIONS) {
+      // Still changing: rustfmt never settles on this file either.
+      const r2 = new RsFormatted();
+      r2.unsupported = true;
+      r2.why = "does not settle";
+      return r2;
+    }
+    const next = rsFormatParsed(new RsFormatted(), src, n, text, t, ast, root, cfg, isMacroDef, isFile, cur);
+    next.tokens = t;
+    if (next.macUnknown || next.unsupported || next.broken || next.echoed) {
+      return first;
+    }
+    if (next.text === cur.text) {
+      return cur;
+    }
+    cur = next;
+    decisions = add32(decisions, 1);
+  }
+};
+
+const RS_MAC_SETTLED: i32 = 0;
+const RS_MAC_AGAIN: i32 = 1;
+const RS_MAC_UNKNOWN: i32 = 2;
+
+/**
+ * Whether rustfmt run on `r`'s output (of the source `text`) would read every
+ * macro fallback's text as `r`'s run did (RS_MAC_SETTLED), would read another
+ * (RS_MAC_AGAIN), or cannot be told (RS_MAC_UNKNOWN). `first` says that `r` is
+ * the first decision, which "cannot be told" keeps as "settled" does.
+ */
+const rsMacState = (r: RsFormatted, text: string, first: boolean): i32 => {
+  const uses = r.useNodes;
+  const used = r.useTexts;
+  const written = r.useWritten;
+  const los = r.useLo;
+  const nodes = r.macNodes;
+  const texts = r.macTexts;
+  // A call's fallback reads one text in a run, however many shapes try it.
+  const seen: i32[] = [];
+  for (let i = 0; i < uses.length && i < used.length && i < written.length && i < los.length; i++) {
+    const e = uses[i];
+    const u = used[i];
+    const w = written[i];
+    const lo = los[i];
+    if (seen.indexOf(e) >= 0) {
+      continue;
+    }
+    seen.push(e);
+    // The call's text in the output is its text as written or one of its
+    // rewrites: when each of those is the text its fallback read, the next
+    // run reads that text again. (On the first decision a call whose text
+    // cannot be told keeps it too, so it need not be looked for.)
+    if (first && w === u && rsAllTextsAre(nodes, texts, e, u)) {
+      continue;
+    }
+    const m = rsMacTextIn(r.text, nodes, texts, e, w, text, lo);
+    if (m === null) {
+      return RS_MAC_UNKNOWN;
+    }
+    if (m !== u) {
+      return RS_MAC_AGAIN;
+    }
+  }
+  return RS_MAC_SETTLED;
+};
+
+/** Whether every text in `texts` beside node `e` in `nodes` is `u`. */
+const rsAllTextsAre = (nodes: i32[], texts: string[], e: i32, u: string): boolean => {
+  for (let i = 0; i < nodes.length && i < texts.length; i++) {
+    if (nodes[i] === e && texts[i] !== u) {
+      return false;
+    }
+  }
+  return true;
+};
+
+/** The most times a file's layout is decided before it is left as one rustfmt run never settles. */
+const RS_MAX_DECISIONS: i32 = 8;
+
+/**
+ * Formats the parsed source into `r`: one rustfmt run over it. `prev`, when
+ * given, is the run before, whose output a failed macro rewrite falls back
+ * to (rsFormatSource).
+ */
+const rsFormatParsed = (
+  r: RsFormatted,
+  src: u8[],
+  n: i32,
+  text: string,
+  t: RsTokens,
+  ast: RsAst,
+  root: i32,
+  cfg: RsConfig,
+  isMacroDef: boolean,
+  isFile: boolean,
+  prev: RsFormatted | null,
+): RsFormatted => {
   const f = new RsFile(src, n, text, t, ast, cfg);
+  if (prev !== null) {
+    f.hasPrev = true;
+    f.prevOut = prev.text;
+    f.prevNodes = prev.macNodes;
+    f.prevTexts = prev.macTexts;
+  }
   // #![rustfmt::skip] on the crate: the source is echoed back.
   if (rsAttrsContainSkip(new RsCtx(f), root)) {
     r.text = text;
@@ -107,6 +245,13 @@ export const rsFormatSource = (
   r.macroFailure = v.macroRewriteFailure;
   r.lostComment = f.lostComment;
   r.skipped = v.skipped;
+  r.macNodes = f.macNodes;
+  r.macTexts = f.macTexts;
+  r.useNodes = f.useNodes;
+  r.useTexts = f.useTexts;
+  r.useWritten = f.useWritten;
+  r.useLo = f.useLo;
+  r.macUnknown = f.macUnknown;
   return r;
 };
 
