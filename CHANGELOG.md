@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/amritk/nishfmt/compare/v0.5.0...v0.5.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **cpp:** format namespace end comments and leading comments as clang-format does ([#97](https://github.com/amritk/nishfmt/issues/97)) ([0403068](https://github.com/amritk/nishfmt/commit/04030687ec9df979fa69ac9e6a007b3a76f12dcf))
+
 ## [0.5.0](https://github.com/amritk/nishfmt/compare/v0.4.0...v0.5.0) (2026-12-07)
 
 
