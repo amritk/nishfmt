@@ -94,7 +94,12 @@ export const rsFormatSource = (
   // fallback reading the call's text in the output before, until no
   // fallback would read anything new: what rustfmt settles on. A file with
   // no such fallback takes the one decision. One whose calls' texts cannot
-  // be told keeps rustfmt's one run.
+  // be told keeps rustfmt's one run. Only those fallbacks read the output
+  // before: every other read of the source (comments, a statement written
+  // as it is, a macro_rules body) reads the file as found, which rustfmt's
+  // next run reads as this one wrote it. The decisions share the parse, and
+  // so their node ids: a macro call's arguments are parsed into the AST once
+  // and cached on the call (parseMacroArgs), which the records rely on.
   let cur = first;
   let decisions = 1;
   for (;;) {

@@ -110,11 +110,12 @@ export class RsFile {
  * has in `out`, the output of a run whose rewrites of macro calls are
  * `texts`, each beside its call in `nodes`: the rewrite of `e`, or
  * `asWritten` itself (a statement no rewrite fit goes out as it is), that
- * starts where the call does in `out`. rustfmt keeps the code in its order
- * and adds and drops no macro call, so the call starts at the occurrence of
- * its name and `!` that it is in the source. Null when that cannot be told:
- * the name is spelled another way in `out`, or occurs there another number
- * of times, or no text of the call starts there.
+ * sits where the call does in `out`. rustfmt keeps the code in its order and
+ * adds and drops no macro call, so the call is the occurrence of its name's
+ * last segment and `!` (whitespace between them allowed, which rustfmt
+ * drops: `vec !` is `vec!`) that it is in the source. Null when that cannot
+ * be told: the name occurs another number of times in `out`, or no text of
+ * the call sits there.
  */
 export const rsMacTextIn = (
   out: string,
@@ -125,36 +126,37 @@ export const rsMacTextIn = (
   text: string,
   lo: i32,
 ): string | null => {
-  const bang = asWritten.indexOf("!");
-  if (bang <= 0) {
+  const stem = rsMacStem(asWritten);
+  const off = rsMacNameAt(asWritten, stem, 0);
+  if (toI32(stem.length) === 0 || off < 0) {
     return null;
   }
-  const name = asWritten.substring(0, add32(bang, 1));
+  const at0 = add32(lo, off);
   // The call's occurrence of its name in the source, and the same one in `out`.
   let j = 0;
   let total = 0;
-  let at = text.indexOf(name);
+  let at = rsMacNameAt(text, stem, 0);
   while (at >= 0) {
-    if (at < lo) {
+    if (at < at0) {
       j = add32(j, 1);
     }
     total = add32(total, 1);
-    at = text.indexOf(name, add32(at, 1));
+    at = rsMacNameAt(text, stem, add32(at, 1));
   }
   let k = 0;
   let p = -1;
-  at = out.indexOf(name);
+  at = rsMacNameAt(out, stem, 0);
   while (at >= 0) {
     if (k === j) {
       p = at;
     }
     k = add32(k, 1);
-    at = out.indexOf(name, add32(at, 1));
+    at = rsMacNameAt(out, stem, add32(at, 1));
   }
   if (k !== total || p < 0) {
     return null;
   }
-  let found: string | null = rsStartsAt(out, p, asWritten) ? asWritten : null;
+  let found: string | null = rsMacSitsAt(out, p, asWritten, stem) ? asWritten : null;
   for (let i = 0; i < nodes.length && i < texts.length; i++) {
     if (nodes[i] !== e) {
       continue;
@@ -163,7 +165,7 @@ export const rsMacTextIn = (
     if (found !== null && found === s) {
       continue;
     }
-    if (!rsStartsAt(out, p, s)) {
+    if (!rsMacSitsAt(out, p, s, stem)) {
       continue;
     }
     if (found !== null) {
@@ -173,6 +175,49 @@ export const rsMacTextIn = (
   }
   return found;
 };
+
+/** The last segment of the name of the macro call `call` (`vec` in `std::vec![..]`); "" when there is none. */
+const rsMacStem = (call: string): string => {
+  const bang = toI32(call.indexOf("!"));
+  let end = bang;
+  while (end > 0 && end <= call.length && rsIsMacBlank(call.charCodeAt(end - 1))) {
+    end--;
+  }
+  let from = end;
+  while (from > 0 && from <= call.length && rsIsIdentByte(call.charCodeAt(from - 1))) {
+    from--;
+  }
+  return from < end ? call.substring(from, end) : "";
+};
+
+/** The first offset from `from` where `s` holds `stem`, blanks and a `!`: -1 when there is none. */
+const rsMacNameAt = (s: string, stem: string, from: i32): i32 => {
+  const n = toI32(s.length);
+  const sn = toI32(stem.length);
+  let at = toI32(s.indexOf(stem, from));
+  while (at >= 0 && at <= sub32(n, sn)) {
+    let i = add32(at, sn);
+    while (i >= 0 && i < s.length && rsIsMacBlank(s.charCodeAt(i))) {
+      i++;
+    }
+    if (i >= 0 && i < s.length && s.charCodeAt(i) === 33) {
+      return at;
+    }
+    at = toI32(s.indexOf(stem, add32(at, 1)));
+  }
+  return -1;
+};
+
+/** Whether call text `t`, whose name ends in `stem`, sits in `s` with that name at `p`. */
+const rsMacSitsAt = (s: string, p: i32, t: string, stem: string): boolean => {
+  const o = rsMacNameAt(t, stem, 0);
+  return o >= 0 && o <= p && rsStartsAt(s, sub32(p, o), t);
+};
+
+const rsIsMacBlank = (c: i32): boolean => c === 32 || c === 9 || c === 10 || c === 13;
+
+const rsIsIdentByte = (c: i32): boolean =>
+  (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c >= 128;
 
 /** Whether `s` holds `t` from `p`. */
 const rsStartsAt = (s: string, p: i32, t: string): boolean => {

@@ -864,10 +864,20 @@ read anything new. The call's text in an output is found where the call is:
 rustfmt keeps the code in order and adds and drops no macro call, so the
 call is the occurrence of its name and `!` that it is in the source
 (`rsMacTextIn`), and the text is the rewrite of it, or its text as written,
-that starts there. Where that cannot be told (the name is spelled another
-way in the output, or occurs there another number of times), the file keeps
-rustfmt's first run; one still changing after eight decisions is skipped
-("does not settle").
+that sits there. The name is its last segment and the `!`, with any
+whitespace between, which rustfmt drops (`vec ![1]` is `vec![1]`). Where
+that cannot be told (the name occurs another number of times in the output,
+or no text of the call sits there), the file keeps rustfmt's first run; one
+still changing after eight decisions is skipped ("does not settle").
+
+Only those fallbacks read the output before. Every other read of the source
+(comments, a statement written as it is, a `macro_rules!` body) still reads
+the file as found, where rustfmt's next run reads its own output: a file
+that also changes on rustfmt's second run for another reason (the 36 in
+rust-lang/rust) keeps that change. The decisions share one parse, and the
+records match calls by node id across them, which holds because a call's
+arguments are parsed into the AST once and cached on the call
+(`parseMacroArgs`).
 
 On the corpus 7 of 8,349 files take a second decision and none a third;
 each gives the first's output again (rustfmt is idempotent on every corpus
@@ -883,9 +893,11 @@ Cases: `settle_macro_snippet` (the report: a method call whose one
 argument ends in a `vec!` too long for its line), `settle_macro_snippet_nested`
 (a `let`, with a call rustfmt keeps as written inside the `vec!`),
 `settle_macro_snippet_as_written` (a statement written as it is beside one
-that settles: fails with the as-written text left out of `rsMacTextIn`) and
+that settles: fails with the as-written text left out of `rsMacTextIn`),
 `settle_macro_snippet_twice` (the same call twice: fails when the first
-occurrence of the name is taken for each).
+occurrence of the name is taken for each) and `settle_macro_snippet_spaced`
+(`vec ![..]` in the call and elsewhere: fails when the name is counted as
+`vec!` alone).
 
 ## Speed
 
