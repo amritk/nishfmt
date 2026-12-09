@@ -12,11 +12,12 @@
 // port does not implement that the configuration turns on, a parameter it
 // does not implement set to anything but its default (EnforcedStyle of
 // Style/StringLiterals and StringLiteralsInInterpolation is followed, see
-// rbcFollowedParam), a disabled cop whose enabled state another cop reads, plugins, ERB, remote files, Regexp
-// patterns, and YAML outside what cfgval.ts reads. Settings outside the
-// project (~/.rubocop.yml, XDG_CONFIG_HOME, RUBOCOP_OPTS,
-// RUBOCOP_TARGET_RUBY_VERSION, a `.rubocop` options file) are not read, so a
-// developer's own settings never change what nishfmt writes.
+// rbcFollowedParam), a disabled cop whose enabled state another cop reads,
+// plugins, ERB, remote files, Regexp patterns, and YAML outside what
+// cfgval.ts reads. Settings outside the project (~/.rubocop.yml,
+// XDG_CONFIG_HOME, RUBOCOP_OPTS, RUBOCOP_TARGET_RUBY_VERSION, a `.rubocop`
+// options file) are not read, so a developer's own settings never change
+// what nishfmt writes.
 //
 // Ported from RuboCop 1.92.3 (MIT License, Copyright (c) 2012-24 Bozhidar
 // Batsov).
