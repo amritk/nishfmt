@@ -1,7 +1,7 @@
 // Formatting chained expressions: field accesses, method calls, `.await`
 // and `?`, collected into one chain and laid out together.
 //
-// Ported from rustfmt 1.10.0 (MIT OR Apache-2.0, Copyright The Rust Project
+// Ported from rustfmt 1.11.0 (MIT OR Apache-2.0, Copyright The Rust Project
 // Developers): chains.rs.
 
 import {
@@ -351,8 +351,8 @@ const chainFromAst = (ctx: RsCtx, e0: i32): Chain => {
     if (k === N_EX_METHOD || k === N_EX_FIELD || k === N_EX_AWAIT) {
       e = atI32(ast.a, e);
       exprs.push(e);
-      // rustfmt 1.10 adds parentheses (should_add_parens) only before a method call.
-      postfix.push(k === N_EX_METHOD);
+      // A method call's, a field's or an `.await`'s receiver (should_add_parens).
+      postfix.push(true);
     } else if (k === N_EX_TRY) {
       e = atI32(ast.a, e);
       exprs.push(e);

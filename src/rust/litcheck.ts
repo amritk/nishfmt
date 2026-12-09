@@ -1,4 +1,4 @@
-// Ported from rustc-literal-escaper 0.0.8, the crate rustc_parse 1.99.1 uses
+// Ported from rustc-literal-escaper 0.0.8, the crate rustc_parse 1.100.1 uses
 // to check literals (MIT OR Apache-2.0, Copyright The Rust Project
 // Developers): `check_for_errors` and the unescaping it runs, reduced to
 // whether a string literal's contents raise an error. Its two warnings

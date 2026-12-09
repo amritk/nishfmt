@@ -1,7 +1,7 @@
 // Formatting a whole source (a file, or a snippet such as a macro body) and
 // the snippet helpers built on it: format_snippet and format_code_block.
 //
-// Ported from rustfmt 1.10.0 (MIT OR Apache-2.0, Copyright The Rust Project
+// Ported from rustfmt 1.11.0 (MIT OR Apache-2.0, Copyright The Rust Project
 // Developers): formatting.rs, lib.rs.
 
 import { RsAst } from "./ast";
@@ -230,7 +230,7 @@ const rsFormatParsed = (
   v.isMacroDef = isMacroDef;
   v.lastPos = 0;
   v.skipEmptyLines(n);
-  // A frontmatter (a Cargo manifest) is not Rust: rustfmt 1.10 formats it as
+  // A frontmatter (a Cargo manifest) is not Rust: rustfmt formats it as
   // missed spans, which reads `https://x` as code and a comment and writes
   // `https: //x`. nishfmt writes it as it is.
   if (isFile && t.front > v.lastPos) {

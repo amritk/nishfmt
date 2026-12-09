@@ -3,7 +3,7 @@
 // (format_macro_matchers is off, so a branch's matcher is kept as written;
 // format_macro_bodies is on).
 //
-// Ported from rustfmt 1.10.0 (MIT OR Apache-2.0, Copyright The Rust Project
+// Ported from rustfmt 1.11.0 (MIT OR Apache-2.0, Copyright The Rust Project
 // Developers): macros.rs, header.rs, parse/macros/mod.rs,
 // parse/macros/lazy_static.rs.
 
@@ -225,10 +225,11 @@ const parseOneArg = (ctx: RsCtx, p: RsParser): i32 => {
       return n;
     }
   }
-  // nonterminal_may_begin_with: a doc comment begins no expression, type or
-  // pattern, so only the item parse is tried.
+  // nonterminal_may_begin_with, or a doc comment (rustfmt 1.11): an outer doc
+  // comment is an attribute of the expression after it. A doc comment begins
+  // no type or pattern, so those parses fail on it.
   // Expr.
-  if (p.canBeginExpr() && p.kw() !== KW_LET) {
+  if ((p.canBeginExpr() && p.kw() !== KW_LET) || p.isDocOuter()) {
     const s = p.save();
     const e = p.parseExpr();
     if (!p.failed && e >= 0) {

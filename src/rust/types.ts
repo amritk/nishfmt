@@ -1,7 +1,7 @@
 // Formatting types, paths, generic arguments and parameters, bounds and
 // where predicates.
 //
-// Ported from rustfmt 1.10.0 (MIT OR Apache-2.0, Copyright The Rust Project
+// Ported from rustfmt 1.11.0 (MIT OR Apache-2.0, Copyright The Rust Project
 // Developers): types.rs.
 
 import { add32, atI32, sub32 } from "../core/arr";
@@ -176,7 +176,7 @@ const rewriteSegment = (ctx: RsCtx, pc: i32, seg: i32, st: SegState, spanHi: i32
     if (gs === null) {
       return null;
     }
-    // rustfmt 1.10 drops empty generic args, inside macros too (where
+    // rustfmt drops empty generic args, inside macros too (where
     // nishfmt keeps them, as it keeps those with a comment).
     if (atI32(ast.kind, args) === N_GARGS && (atI32(ast.ln, args) > 0 || gs.length !== 0)) {
       const sepSnippet = rsTrim(ctx.snippet(atI32(ctx.f.t.hi, atI32(ast.d, seg)), atI32(ast.lo, args)));
@@ -326,7 +326,7 @@ const formatFunctionType = (
       false,
     );
     // An unnamed param's list item starts at its type, so a block comment
-    // after its attributes makes them a pre-comment too, and rustfmt 1.10
+    // after its attributes makes them a pre-comment too, and rustfmt 1.11
     // writes them twice; nishfmt starts such an item at its attributes, as a
     // named param's.
     let twice = false;
@@ -511,7 +511,7 @@ const rewritePolyTraitRef = (ctx: RsCtx, b: i32, shape0: RsShape): string | null
   if (ps === null) {
     return null;
   }
-  // rustfmt 1.10 drops a comment between the qualifiers and the path
+  // rustfmt drops a comment between the qualifiers and the path
   // (`const /* c */ S`); nishfmt keeps it before the path, as a missed span.
   const pathLo = atI32(ast.lo, atI32(ast.a, b));
   const qualLo = atI32(ast.lo, b);
@@ -877,7 +877,7 @@ export const rsRewriteTy = (ctx: RsCtx, ty: i32, shape: RsShape): string | null 
   }
   if (k === N_TY_UNSAFE_BINDER) {
     // `unsafe<>` always (`unsafe<> T` and `T` differ); bound params that
-    // fail to rewrite leave the binder out altogether in rustfmt 1.10, so
+    // fail to rewrite leave the binder out altogether in rustfmt, so
     // nishfmt leaves such a file alone.
     const gp = atI32(ast.a, ty);
     let result = "";
@@ -1028,10 +1028,9 @@ const rewriteFnPtr = (ctx: RsCtx, ty: i32, shape: RsShape): string | null => {
   // A `self` param has no type node: it is never the C variadic.
   const lastTy = n > 0 ? atI32(ast.b, ast.kid(decl, n - 1)) : -1;
   const variadic = lastTy >= 0 && atI32(ast.kind, lastTy) === N_TY_CVARARGS;
-  // rustfmt 1.10 looks for the parameter list from the start of the whole
-  // type: a `(` before it (in the binder's attributes, say) is taken for it,
-  // and the list's text replaced. nishfmt looks from the list's own `(`
-  // then.
+  // rustfmt looks for the parameter list from the end of the binder
+  // (decl_span), so a `(` in the binder's attributes is not taken for it:
+  // nishfmt looks from the list's own `(` when one comes before it.
   const tyHi = atI32(ast.hi, ty);
   let listFrom = atI32(ast.lo, ty);
   if (ctx.optSpanAfter(listFrom, tyHi, "(") !== add32(atI32(ast.lo, decl), 1)) {

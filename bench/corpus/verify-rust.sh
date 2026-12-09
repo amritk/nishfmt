@@ -18,14 +18,14 @@
 #
 # The lists go in $WORK/rust/verify/. Through stdin, rustfmt formats only the
 # file it is given, not the out-of-line modules a path would lead it to. Needs
-# rustfmt 1.10.0 ($RUSTFMT, default `rustfmt +1.99.1`).
+# rustfmt 1.11.0 ($RUSTFMT, default `rustfmt +1.100.1`).
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 CORPUS=${CORPUS:-$here/../work/corpus} WORK=${WORK:-$here/../work/out}
 CORPUS=$(cd "$CORPUS" && pwd) && WORK=$(cd "$WORK" && pwd) || exit 2
 d=$CORPUS/rust w=$WORK/rust v=$WORK/rust/verify
 [ -d "$w/out" ] || { echo "verify-rust.sh: no $w/out; run cmp.sh first" >&2; exit 2; }
-export RUSTFMT=${RUSTFMT:-rustfmt +1.99.1}
+export RUSTFMT=${RUSTFMT:-rustfmt +1.100.1}
 mkdir -p "$v"
 (cd "$w/out" && find . -type f -name '*.rs' -print0 | xargs -0 -P"$(nproc)" -I{} sh -c '
   o=$(mktemp)

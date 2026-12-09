@@ -27,7 +27,7 @@ CORPUS=$(cd "$CORPUS" && pwd) && mkdir -p "$WORK/$corpus" && WORK=$(cd "$WORK" &
 src=$CORPUS/$corpus/raw w=$WORK/$corpus
 [ -d "$src" ] && [ -x "$bin" ] || { echo "time.sh: no $src or $bin" >&2; exit 2; }
 GJF=${GJF:-} KTFMT=${KTFMT:-} SWIFTFORMAT=${SWIFTFORMAT:-swiftformat} DART=${DART:-dart} CSHARPIER=${CSHARPIER:-csharpier}
-RUSTFMT=${RUSTFMT:-rustfmt +1.99.1}
+RUSTFMT=${RUSTFMT:-rustfmt +1.100.1}
 lang=$corpus
 case $corpus in dart*) lang=dart ;; rust*) lang=rust ;; cs*) lang=cs ;; esac
 # C#: the style's .editorconfig and an empty .git sit above the copy, as mk.sh

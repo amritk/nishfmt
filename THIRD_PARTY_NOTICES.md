@@ -20,7 +20,7 @@ nishfmt is MIT licensed ([LICENSE](LICENSE)). Its formatters for Java, Kotlin, R
 | Ruby | Psych 5.1.2 (ScalarScanner: how YAML scalars become Ruby values) | MIT | Copyright 2009 Aaron Patterson, et al. | `src/ruby/cfgval.ts` |
 | Swift | SwiftFormat 0.64.7 | MIT | Copyright (c) 2016 Nick Lockwood | `src/swift/` |
 | Swift | the Unicode Character Database 15.0 and 15.1 | Unicode-3.0 | Copyright © Unicode, Inc. | `src/swift/unicode_data.ts` (generated tables) |
-| Rust | rustfmt 1.10.0 | MIT OR Apache-2.0 | Copyright The Rust Project Developers | `src/rust/` |
+| Rust | rustfmt 1.11.0 | MIT OR Apache-2.0 | Copyright The Rust Project Developers | `src/rust/` |
 | Rust | rustc_lexer and rustc_parse | MIT OR Apache-2.0 | Copyright The Rust Project Developers | `src/rust/` (lexer and parser) |
 | Rust | rustc-literal-escaper 0.0.8 | MIT OR Apache-2.0 | Copyright The Rust Project Developers | `src/rust/litcheck.ts` |
 | Rust | unicode-ident 1.0.24 | (MIT OR Apache-2.0) AND Unicode-3.0 | Copyright David Tolnay; Unicode data Copyright © Unicode, Inc. | `src/rust/uident_table.ts` (generated tables) |

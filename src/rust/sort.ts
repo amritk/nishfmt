@@ -1,7 +1,7 @@
 // The version sort of the Rust Style Guide, which orders imports at style
 // edition 2024.
 //
-// Ported from rustfmt 1.10.0 (MIT OR Apache-2.0, Copyright The Rust Project
+// Ported from rustfmt 1.11.0 (MIT OR Apache-2.0, Copyright The Rust Project
 // Developers): sort.rs.
 
 import { rsIsAsciiDigit } from "./str";

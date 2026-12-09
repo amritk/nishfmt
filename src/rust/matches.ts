@@ -1,6 +1,6 @@
 // Formatting match expressions.
 //
-// Ported from rustfmt 1.10.0 (MIT OR Apache-2.0, Copyright The Rust Project
+// Ported from rustfmt 1.11.0 (MIT OR Apache-2.0, Copyright The Rust Project
 // Developers): matches.rs.
 
 import {
@@ -110,7 +110,7 @@ export const rsRewriteMatch = (ctx: RsCtx, e: i32, shape: RsShape): string | nul
   if (na === 0) {
     const sn = ctx.snippet(openBrace, sub32(hi, 1));
     if (rsTrim(sn).length === 0) {
-      // rustfmt 1.10 writes a postfix match with no arms in the prefix form,
+      // rustfmt writes a postfix match with no arms in the prefix form,
       // which moves the scrutinee; nishfmt keeps it postfix.
       if ((atI32(ast.fl, e) & MATCH_POSTFIX) !== 0) {
         return `${condStr}.match {}`;

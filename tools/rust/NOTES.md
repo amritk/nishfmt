@@ -1,9 +1,9 @@
 # Rust port notes
 
-rustfmt 1.10.0 (the rustfmt of Rust 1.99.1, `rustfmt 1.10.0-stable (58cf8f9c35
-2026-10-13)`) with `edition = "2024"`, `style_edition = "2024"` and
+rustfmt 1.11.0 (the rustfmt of Rust 1.100.1, `rustfmt 1.11.0-stable (20ddd01716
+2026-11-25)`) with `edition = "2024"`, `style_edition = "2024"` and
 `max_width = 120`, everything else at its default, as
-`rustfmt +1.99.1 --edition 2024 --config style_edition=2024,max_width=120 < file`
+`rustfmt +1.100.1 --edition 2024 --config style_edition=2024,max_width=120 < file`
 formats one file. (`--edition 2024` alone implies style edition 2024.)
 
 `RsConfig` (`shape.ts`) carries `edition`, `styleEdition` and the widths
@@ -60,48 +60,41 @@ them when this was measured; they are ported now, see the sections below.)
 
 ## The reference source
 
-The binary is built from `src/tools/rustfmt` at the Rust release tag (1.99.1
-for rustfmt 1.10.0), not from a tag of the rustfmt repository; port from that
+The binary is built from `src/tools/rustfmt` at the Rust release tag (1.100.1
+for rustfmt 1.11.0), not from a tag of the rustfmt repository; port from that
 tree. A sparse, blobless clone fetches it with the parser:
 
 ```bash
-v=1.99.1; mkdir -p $TMPDIR/rustsrc/$v && cd $TMPDIR/rustsrc/$v && git init -q &&
+v=1.100.1; mkdir -p $TMPDIR/rustsrc/$v && cd $TMPDIR/rustsrc/$v && git init -q &&
   git remote add origin https://github.com/rust-lang/rust &&
   git sparse-checkout set --no-cone /src/tools/rustfmt/ /compiler/rustc_parse/ /compiler/rustc_lexer/ &&
   git fetch -q --depth 1 --filter=blob:none origin refs/tags/$v && git checkout -q FETCH_HEAD
 ```
 
-Behaviors of rustfmt 1.10.0 that look like bugs, which the port keeps
-(`binary_quirks`; later rustfmt sources change several of them):
+Behaviors of rustfmt 1.11.0 that look like bugs, which the port keeps
+(`binary_quirks`; later rustfmt sources may change them):
 
-- only an impl's associated type alias prints `default`, before its
-  visibility and added after the rest is laid out (so its first line can
-  pass `max_width`) (`default_type_alias`); a free, trait or foreign type
-  alias drops it, and an opaque (`impl Trait`) type alias in an impl drops
-  its visibility; nishfmt keeps both (see "Code rustfmt changes");
-- a fn pointer type looks for its parameter list from the start of the
-  whole type (so a `(` in a `for<#[attr] 'a>` binder is taken for it, and
-  nishfmt looks from the parameters: `kept_fn_ptr_binder_paren`);
+- an opaque (`impl Trait`) type alias in an impl drops its visibility;
+  nishfmt keeps it (see "Code rustfmt changes");
 - a fn pointer type's list item for an unnamed param starts at its type, so
   a block comment after the param's attributes makes them a pre-comment
   too and they are printed twice (`fn(#[a] /* c */ i32)`); nishfmt starts
   the item at the attributes (`kept_fn_ptr_param_attrs_twice`);
-- a struct pattern field's missing-comment span runs up to the pattern, so
-  `ident:` is duplicated after a comment between attribute and field
-  (nishfmt writes it once: `kept_struct_pattern_field_twice`);
-- loop bodies drop their inner attributes (nishfmt keeps them:
-  `binary_quirks`);
-- parentheses are added before `.method()` only, not before `.field`/`.await`;
+- a struct pattern field with no attribute takes its missing-comment span
+  from the pattern back to its name, so a comment after the name's `:` is
+  written with `ident:` a second time (the field is kept as written);
 - nested parentheses are removed even when they carry attributes, which go
   with them (nishfmt keeps such parentheses: `binary_quirks`);
 - empty generic args are dropped inside macros too (nishfmt keeps them
   there, as the macro reads its tokens: `binary_quirks`);
-- generic const items are kept as written;
-- `for  await` (not exactly one space) panics, so such files are skipped;
-- light_rewrite_comment keeps the whitespace char before a leading `*`
-  (none when the `*` is at column 0) instead of inserting a space;
-- CharClasses takes any `r#` for a raw-string prefix, and the closing quote
-  of a raw string without `#`s is normal code;
+- a const item's generics are formatted over the span from its name to its
+  type, so a comment after them is written before a second colon (nishfmt
+  keeps such a const as written: `kept_const_generics_comment`), and a
+  const whose generics fail to lay out (a bound past `max_width`) is
+  written without them (nishfmt keeps it as written:
+  `kept_const_generics_too_long`);
+- CharClasses takes the closing quote of a raw string without `#`s for
+  normal code;
 - an enum whose variant list fails is pushed as header, then the body's
   snippet on a new line at the (still raised) variant indent; generics that
   fail there panic (the file is skipped). The header keeps the item's own
@@ -112,16 +105,11 @@ Behaviors of rustfmt 1.10.0 that look like bugs, which the port keeps
   body's inner attributes in its `attrs`: they are printed before the fn,
   and with no outer attribute the item is pushed from the inner one, so the
   fn's header goes out twice; nishfmt writes the outer attributes only,
-  and the inner ones stay in the body (`binary_quirks_foreign_fn_body`);
-- a closure body that `rewrite_closure_with_block` wraps (a loop, say) is
-  visited with `body.attrs` as the synthetic block's inner attributes, and
-  in rustc a block-like expression's attrs hold its block's inner ones: the
-  attribute is pushed, and the loop then asks for an inverted span, a panic
-  (#6209; `closures.ts`, `skip_closure_loop_inner_attr*`).
+  and the inner ones stay in the body (`binary_quirks_foreign_fn_body`).
 
 ## Code rustfmt changes
 
-nishfmt formats a file; it does not change its code. Where rustfmt 1.10.0
+nishfmt formats a file; it does not change its code. Where rustfmt 1.11.0
 deletes, duplicates or alters code, nishfmt keeps the code and lays it out
 as rustfmt lays out the nearest form it handles: the same item with the
 kept part written in (`pub default type`, `use a::b::self`), or, where
@@ -129,19 +117,18 @@ rustfmt's own rewrite would fail or gives no layout to copy (a header
 holding a comment, a binder whose params do not fit), the node as written,
 which is what rustfmt does with a rewrite that fails. Each case below fails
 on main 4bf1edc, which wrote rustfmt's output. The last column is what
-rustfmt 1.10.0 does with nishfmt's output: in every case it changes it
+rustfmt 1.11.0 does with nishfmt's output: in every case it changes it
 again in the same way (and lays out what follows from it), so a file with
 one of these is not a fixed point of rustfmt; nothing else in those
 outputs changes.
 
 | What rustfmt does | Where nishfmt keeps it | Cases | rustfmt on nishfmt's output |
 | --- | --- | --- | --- |
-| drops a type alias's `final`, a `default` outside an impl, and an opaque type alias's visibility in an impl | `items.ts` `rsRewriteTypeAlias` | `final_defaultness`, `default_type_alias`, `binary_quirks` | drops them again |
+| drops an opaque type alias's visibility in an impl | `items.ts` `rsRewriteTypeAlias` | `binary_quirks` | drops it again |
 | drops an inherent impl's `final` | `items.ts` `formatImplRefAndType` | `final_defaultness` | drops it again |
 | drops a visibility or comment before a const block item's `const` | `visitor.ts` (`N_CONST_BLOCK_ITEM`) | `const_block_args_items` | drops it again |
 | drops the attributes of parentheses inside parentheses (with the inner parentheses) | `expr.ts` (`N_EX_PAREN`) | `binary_quirks` | drops them again |
 | drops an async or gen block's `use` capture clause | `expr.ts` (`N_EX_ASYNC`) | `kept_async_block_use`, `kept_gen_block_use` | drops it again |
-| drops a loop body's inner attributes, in a closure too | `expr.ts` `toControlFlow` | `binary_quirks`, `closure_panic_in_macro` | drops them again |
 | drops the `::` of a global path in `pub(in ..)`, `mut(in ..)` and `impl(in ..)` | `utils.ts` `rsRestrictionPathStr` | `kept_vis_global_path`, `field_modifiers`, `trait_front_matter` | drops it again |
 | drops a comment inside `pub(..)` | `utils.ts` `rsFormatVisibility` | `kept_vis_comment` | drops it again |
 | writes an ABI string's value between quotes, which for a value holding a `"`, a `\` or a CR is other code (`extern "a\"b"` becomes `extern "a"b"`) | `utils.ts` `rsFormatExtern` (`rsAbiPlain`) | `abi_string_kept_unplain` | writes it so again |
@@ -149,9 +136,9 @@ outputs changes.
 | drops a comment between a bound's qualifiers and its path (`impl const /* c */ S`) | `types.ts` `rewritePolyTraitRef` | `v1_10_inherent_impl_const` | drops it again |
 | drops empty generic args holding a comment, or in a macro's arguments | `types.ts` `rsRewriteGenericArgs` | `kept_empty_generics_comment`, `binary_quirks` | drops them again |
 | drops an unsafe binder or a fn pointer's `for<..>` whose params fail to rewrite | `types.ts` (`N_TY_UNSAFE_BINDER`, `rewriteFnPtr`) | `kept_unsafe_binder_dropped`, `kept_fn_ptr_binder_dropped` | drops it again |
-| takes a `(` in a fn pointer's binder for its parameter list, writing the attribute's arguments as the parameters | `types.ts` `rewriteFnPtr` | `kept_fn_ptr_binder_paren`, `binary_quirks` | changes the parameters again |
 | writes an unnamed fn pointer param's attributes twice before a block comment | `types.ts` `formatFunctionType` | `kept_fn_ptr_param_attrs_twice` | duplicates them again |
-| writes a struct pattern field's `ident:` twice after a comment (rustfmt#6984, closed upstream) | `patterns.ts` `rewritePatField` | `kept_struct_pattern_field_twice` | duplicates it again |
+| writes a comment after a const item's generics before a second colon (`const Z<T> : /* c */: u32`), which does not parse | `items.ts` `rewriteStatic` (the const kept as written) | `kept_const_generics_comment` | writes it so again |
+| writes a const item without the generics it fails to lay out (a bound past `max_width`) | `items.ts` `rewriteStatic` (the const kept as written) | `kept_const_generics_too_long` | drops them again |
 | moves a foreign fn body's inner attributes before the fn, and writes its header twice | `items.ts` `rsRewriteForeignItem` | `binary_quirks_foreign_fn_body` | moves and duplicates them again |
 | drops a foreign static's value, which rustc rejects later (rustfmt#6267) | `items.ts` `rsRewriteForeignItem` | `kept_foreign_static_value` | drops it again |
 | writes a postfix match with no arms as a prefix one | `matches.ts` | `postfix_match` | writes it as a prefix one again |
@@ -387,6 +374,76 @@ Not ported, and why:
   `format_strings` and `wrap_comments`.
 - `modules.rs` skipping a missing out-of-line module with a custom
   attribute: formatting through stdin resolves no modules.
+
+## rustfmt 1.11.0
+
+The source diff from Rust 1.99.1 (rustfmt 1.10.0) to 1.100.1, and where each
+change that reaches nishfmt's settings is ported:
+
+- a block comment's line that starts with `*` gets one space before it, at
+  column 0 too (`light_rewrite_comment`, #6639): `comment.ts`
+  `lightRewriteComment` (`v1_11_block_doc_closer`, `binary_quirks`);
+- a macro argument that starts with a doc comment is tried as an
+  expression, a type and a pattern too (`parse_macro_arg`, #7036), so the
+  doc comments and attributes go on the expression: `macros.ts`
+  `parseOneArg` (`macro_doc_comment_arg`, `v1_11_macro_doc_comment_expr`);
+- a type alias's `default` or `final` is laid out with it, for every kind
+  of type alias (`rewrite_ty`, #7057): `items.ts` `rsRewriteTypeAlias`
+  (`default_type_alias`, `final_defaultness`);
+- a const item's generics are formatted, and only a where clause keeps it
+  as written (`rewrite_static`): `items.ts` `rewriteStatic`
+  (`v1_11_generic_const_items`, `binary_quirks`), with a comment after the
+  generics kept as written (`kept_const_generics_comment`, which faulted on
+  the base binary: rustfmt writes it before a second colon) and one whose
+  generics fail to lay out kept too (`kept_const_generics_too_long`, which
+  faulted on the base binary: rustfmt drops them);
+- a closure that receives a field access or `.await` gets parentheses, as
+  one that receives a method call does (`pop_expr_chain`, #7011):
+  `chains.ts` `chainFromAst` (`v1_11_closure_receiver_parens`);
+- `r#` opens a raw string only when its `#`s end in a `"` (CharClasses,
+  #7056): `comment.ts` (`v1_11_raw_ident_metavar`, which faulted on the
+  base binary);
+- `for` and `await` are found one at a time, keeping what lies between
+  them (`ControlFlow::rewrite_cond`; 1.10.0 panicked unless they were one
+  space apart): `expr.ts` `rewriteCond` (`v1_11_for_await_spaced`);
+- a closure body's synthetic block takes the body's outer attributes only
+  (`rewrite_closure_with_block`, #6209), so a loop's inner attribute in a
+  closure no longer panics: `closures.ts` (`v1_11_closure_loop_inner_attr`,
+  `v1_11_closure_loop_inner_attr_no_block`, skip cases before);
+- loop bodies keep their inner attributes (`to_control_flow`), as nishfmt
+  already wrote them;
+- a fn pointer looks for its parameter list from the end of its binder
+  (`decl_span`), and a struct pattern field's comment span runs from its
+  attributes to its name: both as nishfmt already wrote them
+  (`fn_ptr_binder_paren`, `struct_pattern_field_attr_comment`, kept cases
+  before);
+- rustc 1.100 parses the first param of parenthesized args as a self param
+  too (`Fn(self)`): `parser.ts` `parseParenArgs`
+  (`v1_11_paren_args_self_param`, a skip case before).
+
+Already as 1.11.0 has them, or not reaching nishfmt's settings:
+
+- `last_line_width` counting a tab as `tab_spaces` and the comment shape of
+  `missed_spans.rs`: the port had them;
+- the macro arm `max_width` adjustment (`reduce_max_width`): with no width
+  heuristic set, `set_heuristics` scales them all from `max_width` as before;
+- `macro_rules !` with a space: the header was found from `!` already;
+- field init shorthand inside macros (`use_field_init_shorthand` is off),
+  the single-param `fn_params_layout = "Vertical"` comma and the inline
+  const and struct pattern field shapes (style edition 2027),
+  `cfg_select!` (formatted on nightly only), `--check`/`--emit` and
+  cargo-fmt changes.
+
+Box patterns (`box p`) and `type const` items no longer parse in rustc
+1.100, so rustfmt rejects files with them; nishfmt still formats them as
+1.10.0 did (a file the reference rejects may be formatted).
+
+The other parse changes of rustc 1.100 (each probed against both rustfmt
+binaries) need nothing: `impl 'a where` (`parse_impl_ty`) and a let-else
+whose initializer ends in `}.yield` (`parse_local`) are now accepted, and
+nishfmt already took them; `&r#pin mut self` (`parse_self_param`) is now
+rejected, as nishfmt already rejected it; `for<'a> dyn::Tr` and
+`T: dyn(u8)` changed in edition 2015 only.
 
 ## Unstable syntax from rust-analyzer's parser tests
 
@@ -716,11 +773,11 @@ which the base binary formatted). Cases: `prefix_range_operands`,
 `closure_params_oror`, `expr_doc_attrs`, `impl_qpath_self_ty`.
 
 With doc comments read as expression attributes, a macro argument that
-starts with one parsed as an expression. rustfmt's `parse_macro_arg` first
-asks `nonterminal_may_begin_with`, which a doc comment fails for an
-expression, a type and a pattern, so only the item parse is tried, and it
-fails. Guard case `macro_doc_comment_arg` (it passes on the base binary and
-failed on the intermediate head that read doc comments on expressions).
+starts with one parsed as an expression. rustfmt 1.10.0's `parse_macro_arg`
+first asked `nonterminal_may_begin_with`, which a doc comment fails for an
+expression, a type and a pattern, so only the item parse was tried; 1.11.0
+tries all four on a doc comment ("rustfmt 1.11.0" above,
+`macro_doc_comment_arg`).
 
 ## The last files nishfmt skipped in rust-lang/rust
 
@@ -1001,7 +1058,7 @@ byte.
   (`Cell::new(false)`), and nothing in `rewrite_macro_def` or
   `MacroBranch::rewrite` sets the flag: `format_macro_args` writes the
   matcher as written (format_macro_matchers is off), and `format_snippet`
-  and `format_code_block` run their own sessions. So at 1.99.1 the
+  and `format_code_block` run their own sessions. So at 1.99.1 and 1.100.1 the
   fallback never runs, and nishfmt does not port it. `macro_def_branch_kept`
   holds failed branches after failed macro calls in the file. It passes
   on main c42c871, which ported the fallback. Under a mutation of c42c871
@@ -1051,11 +1108,12 @@ elsewhere:
 ## Tests
 
 `tests/cases/rust/*.rs` with `*.expected` from
-`rustfmt +1.99.1 --edition 2024 --config style_edition=2024,max_width=120`:
+`rustfmt +1.100.1 --edition 2024 --config style_edition=2024,max_width=120`:
 macro_rules bodies, macro arguments rustc rejects or recovers from, a
 frontmatter after a shebang, raw-ident mod order, long attribute literals,
-where clauses that grow the AST arrays, the rustfmt 1.10.0 behaviors
-above (`binary_quirks`), the 1.10.0 changes (`v1_10_*`), each style
+where clauses that grow the AST arrays, the rustfmt 1.11.0 behaviors
+above (`binary_quirks`), the 1.10.0 and 1.11.0 changes (`v1_10_*`,
+`v1_11_*`), each style
 edition 2024 branch group (`style2024_*`), let chains
 (`edition2024_let_chains`), the widths max_width 120 derives
 (`width120_lines`), display width (`unicode_width`) and the layouts

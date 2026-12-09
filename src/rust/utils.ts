@@ -1,7 +1,7 @@
 // rustfmt's utils.rs: visibility and keyword formatting, small string
 // tests, and expression classifications used across the formatter.
 //
-// Ported from rustfmt 1.10.0 (MIT OR Apache-2.0, Copyright The Rust Project
+// Ported from rustfmt 1.11.0 (MIT OR Apache-2.0, Copyright The Rust Project
 // Developers): utils.rs.
 
 import {
@@ -95,7 +95,7 @@ export const rsSpanHasComment = (ctx: RsCtx, lo: i32, hi: i32): boolean => {
 
 /**
  * A restriction's path (`pub(in a::b)`, `mut(..)`, `impl(..)`), its segments
- * joined as format_visibility joins them. rustfmt 1.10 drops a global
+ * joined as format_visibility joins them. rustfmt drops a global
  * path's leading `::` (its `{{root}}` segment is skipped); nishfmt keeps it.
  */
 export const rsRestrictionPathStr = (ctx: RsCtx, path: i32): string => {
@@ -113,7 +113,7 @@ export const rsFormatVisibility = (ctx: RsCtx, v: i32): string => {
   if ((f & (VIS_CRATE | VIS_RESTRICTED)) === 0) {
     return "pub ";
   }
-  // rustfmt 1.10 drops a comment in `pub(..)`; nishfmt keeps the
+  // rustfmt drops a comment in `pub(..)`; nishfmt keeps the
   // visibility as written then.
   if (rsSpanHasComment(ctx, atI32(ast.lo, v), atI32(ast.hi, v))) {
     return rsTrim(ctx.snippet(atI32(ast.lo, v), atI32(ast.hi, v))) + " ";

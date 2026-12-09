@@ -1,7 +1,7 @@
 // Formatting `use` declarations: use trees normalized and sorted
 // (imports_granularity and group_imports are Preserve).
 //
-// Ported from rustfmt 1.10.0 (MIT OR Apache-2.0, Copyright The Rust Project
+// Ported from rustfmt 1.11.0 (MIT OR Apache-2.0, Copyright The Rust Project
 // Developers): imports.rs.
 
 import { N_USE_TREE, PATH_GLOBAL, RsAst, UT_GLOB, UT_NESTED, UT_RENAME } from "./ast";
@@ -271,7 +271,7 @@ const normalizeTree = (t0: RsUseTree, se: i32): RsUseTree => {
     if (k > 0) {
       const second = tp[k - 1];
       if (second.k !== USK_SELF) {
-        // rustfmt 1.10 normalizes `a::self` to `a` (an error to rustc,
+        // rustfmt normalizes `a::self` to `a` (an error to rustc,
         // E0429, either way); nishfmt keeps the `self`.
         tp.push(last);
         return t;
