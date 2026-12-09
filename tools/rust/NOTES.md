@@ -897,6 +897,65 @@ branches no input can show at this configuration, ported all the same:
 - `FnRetTy::rewrite`'s shape after `-> ` (`offset_left` for `Shape::legacy`):
   types break at `shape.block()`, which drops the alignment the two differ in.
 
+## rustfmt's second run
+
+rustfmt is not idempotent where a macro call in expression position cannot
+be rewritten in a shape: `format_expr` then falls back to the call's text as
+written (`wrap_str(context.snippet(expr.span))`, `expr.rs`;
+`rsFormatExpr`'s `N_EX_MAC` branch). Its first run reads the source, where a
+call written on one long line fails that check, so the layout goes on to
+another shape (an overflowed last argument moves to lines of its own). The
+second run reads the call as the first wrote it, on lines that fit, takes
+the shape the first gave up, and keeps those lines as they are, at the
+first run's deeper indent: `cargo fmt --check` fails right after
+`cargo fmt`, and the third run changes nothing. rustfmt 1.11.0 (stable,
+2026-11-25) and 1.12.0-nightly (2026-12-06) do the same.
+
+nishfmt gives the settled output in its one run over the file, with one
+parse. Each run records every rewrite of such a call and every fallback,
+with the text the fallback read (`RsFile`, `context.ts`). Where a fallback
+read a text other than the call's text in the output (`rsMacState`,
+`format.ts`), the layout is decided again, each fallback now reading the
+call's text in the output before (`rsPrevMacText`), until no fallback would
+read anything new. The call's text in an output is found where the call is:
+rustfmt keeps the code in order and adds and drops no macro call, so the
+call is the occurrence of its name and `!` that it is in the source
+(`rsMacTextIn`), and the text is the rewrite of it, or its text as written,
+that sits there. The name is its last segment and the `!`, with any
+whitespace between, which rustfmt drops (`vec ![1]` is `vec![1]`). Where
+that cannot be told (the name occurs another number of times in the output,
+or no text of the call sits there), the file keeps rustfmt's first run; one
+still changing after eight decisions is skipped ("does not settle").
+
+Only those fallbacks read the output before. Every other read of the source
+(comments, a statement written as it is, a `macro_rules!` body) still reads
+the file as found, where rustfmt's next run reads its own output: a file
+that also changes on rustfmt's second run for another reason (the 36 in
+rust-lang/rust) keeps that change. The decisions share one parse, and the
+records match calls by node id across them, which holds because a call's
+arguments are parsed into the AST once and cached on the call
+(`parseMacroArgs`).
+
+On the corpus 7 of 8,349 files take a second decision and none a third;
+each gives the first's output again (rustfmt is idempotent on every corpus
+file), and time is unchanged (1.90-2.06 s against main's 1.94-2.19 s). On
+rust-lang/rust the output is main's on all 39,998 files: the 36 files
+rustfmt changes again there come from other fallbacks. Of 700 generated
+files (overflowed `vec!`, `json!`, `format!` and `assert_eq!` calls in
+method chains, calls, struct literals and closures, nested and repeated),
+242 need rustfmt's second run, and nishfmt's output is rustfmt's settled
+output on all 700.
+
+Cases: `settle_macro_snippet` (the report: a method call whose one
+argument ends in a `vec!` too long for its line), `settle_macro_snippet_nested`
+(a `let`, with a call rustfmt keeps as written inside the `vec!`),
+`settle_macro_snippet_as_written` (a statement written as it is beside one
+that settles: fails with the as-written text left out of `rsMacTextIn`),
+`settle_macro_snippet_twice` (the same call twice: fails when the first
+occurrence of the name is taken for each) and `settle_macro_snippet_spaced`
+(`vec ![..]` in the call and elsewhere: fails when the name is counted as
+`vec!` alone).
+
 ## Speed
 
 The 8349 files of `bench/work/corpus/rust/raw` (108 MB) at nishfmt's style,
@@ -1057,8 +1116,10 @@ above (`binary_quirks`), the 1.10.0 and 1.11.0 changes (`v1_10_*`,
 `v1_11_*`), each style
 edition 2024 branch group (`style2024_*`), let chains
 (`edition2024_let_chains`), the widths max_width 120 derives
-(`width120_lines`) and display width (`unicode_width`). Every `.expected`
-is a fixed point of the reference; `tests/run.sh` formats each `.rs` and
+(`width120_lines`), display width (`unicode_width`) and the layouts
+rustfmt settles on only on a second run (`settle_macro_snippet*`, "rustfmt's
+second run" above, whose `.expected` is rustfmt's second run). Every
+`.expected` is a fixed point of the reference; `tests/run.sh` formats each `.rs` and
 each `.expected` and compares (`unicode_idents` and
 `macro_unicode_trailing_ws` cover the Unicode tables). Each `skip_*.rs` (no
 `.expected`) is a file nishfmt cannot format as the reference would, which

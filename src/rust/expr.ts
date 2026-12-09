@@ -107,7 +107,7 @@ import {
   rsRewriteMissingComment,
   rsWrapStr,
 } from "./comment";
-import { RsCtx } from "./context";
+import { RsCtx, rsPrevMacText } from "./context";
 import { rsRewriteStructField, rsRewriteLocal } from "./items";
 import { T_STR } from "./lexer";
 import {
@@ -336,8 +336,23 @@ export const rsFormatExpr = (ctx: RsCtx, e: i32, exprType: i32, shape0: RsShape)
     rw = rsRewriteChain(ctx, e, sh);
   } else if (k === N_EX_MAC) {
     rw = rsRewriteMacro(ctx, rsNA(ast, e), sh, rsMacroPosExpr());
-    if (rw === null && !ctx.f.unsupported) {
-      rw = rsWrapStr(ctx.snippet(rsNLo(ast, e), rsNHi(ast, e)), ctx.cfg, sh);
+    const f = ctx.f;
+    if (rw === null && !f.unsupported) {
+      // The call as written. When rustfmt's next run is followed
+      // (format.ts), that is its text in this run's output.
+      const lo = rsNLo(ast, e);
+      const asWritten = ctx.snippet(lo, rsNHi(ast, e));
+      const prev: string | null = f.hasPrev ? rsPrevMacText(f, e, asWritten, lo) : null;
+      const read = prev !== null ? prev : asWritten;
+      f.useNodes.push(e);
+      f.useTexts.push(read);
+      f.useWritten.push(asWritten);
+      f.useLo.push(lo);
+      rw = rsWrapStr(read, ctx.cfg, sh);
+    }
+    if (rw !== null) {
+      f.macNodes.push(e);
+      f.macTexts.push(rw);
     }
   } else if (k === N_EX_RET) {
     rw = rsNA(ast, e) >= 0 ? rsRewriteUnaryPrefix(ctx, "return ", rsNA(ast, e), sh) : "return";

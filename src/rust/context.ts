@@ -35,6 +35,24 @@ export class RsFile {
   nLines: i32 = -1;
   // The source `src[0, n)` as text: a snippet is a substring of it.
   text: string;
+  // Each rewrite of a macro call in expression position that gave text, the
+  // call's node beside it; and each time such a call fell back to its text
+  // (format.ts settles the layout with them).
+  macNodes: i32[] = [];
+  macTexts: string[] = [];
+  useNodes: i32[] = [];
+  useTexts: string[] = [];
+  useWritten: string[] = [];
+  useLo: i32[] = [];
+  // When rustfmt's next run is being followed (format.ts): the output of the
+  // one before it and its macro rewrites, from which a fallback reads the
+  // call's text; `macUnknown` is set when that text cannot be told.
+  hasPrev: boolean = false;
+  prevOut: RsMacFinder | null = null;
+  prevRewrites: RsMacRewrites | null = null;
+  // The macro names of the source, shared by the runs over it.
+  srcFinder: RsMacFinder | null = null;
+  macUnknown: boolean = false;
   constructor(src: u8[], n: i32, text: string, t: RsTokens, ast: RsAst, cfg: RsConfig) {
     this.src = src;
     this.n = n;
@@ -87,6 +105,187 @@ export class RsFile {
     return lo + 1;
   }
 }
+
+/**
+ * Where the calls of each macro name sit in one text: for a name's last
+ * segment (`vec`), the offsets where it is followed by blanks and a `!`, in
+ * order. Found once a name, so a file's fallbacks read each text once.
+ */
+export class RsMacFinder {
+  text: string;
+  stems: Map<string, i32[]>;
+  constructor(text: string) {
+    this.text = text;
+    this.stems = new Map<string, i32[]>();
+  }
+  at(stem: string): i32[] {
+    const got = this.stems.get(stem);
+    if (got !== undefined) {
+      return got;
+    }
+    const xs: i32[] = [];
+    let at = rsMacNameAt(this.text, stem, 0);
+    while (at >= 0) {
+      xs.push(at);
+      at = rsMacNameAt(this.text, stem, add32(at, 1));
+    }
+    this.stems.set(stem, xs);
+    return xs;
+  }
+}
+
+/** A run's rewrites of macro calls, each call's texts together. */
+export class RsMacRewrites {
+  byNode: Map<i32, string[]>;
+  constructor(nodes: i32[], texts: string[]) {
+    this.byNode = new Map<i32, string[]>();
+    for (let i = 0; i < nodes.length && i < texts.length; i++) {
+      const e = nodes[i];
+      const t = texts[i];
+      const got = this.byNode.get(e);
+      if (got !== undefined) {
+        got.push(t);
+      } else {
+        this.byNode.set(e, [t]);
+      }
+    }
+  }
+  of(e: i32): string[] {
+    const got = this.byNode.get(e);
+    return got !== undefined ? got : [];
+  }
+}
+
+/** How many of the ascending `xs` are below `v`. */
+const rsCountBelow = (xs: i32[], v: i32): i32 => {
+  let lo = 0;
+  let hi = toI32(xs.length);
+  while (lo < hi) {
+    const mid = add32(lo, sub32(hi, lo) >> 1);
+    if (atI32(xs, mid) < v) {
+      lo = add32(mid, 1);
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+};
+
+/**
+ * The text macro call `e`, written `asWritten` at `lo` in the source `src`,
+ * has in `out`, the output of a run whose rewrites of macro calls are
+ * `rws`: the rewrite of `e`, or `asWritten` itself (a statement no rewrite
+ * fit goes out as it is), that sits where the call does in `out`. rustfmt
+ * keeps the code in its order and adds and drops no macro call, so the call
+ * is the occurrence of its name's last segment and `!` (whitespace between
+ * them allowed, which rustfmt drops: `vec !` is `vec!`) that it is in the
+ * source. Null when that cannot be told: the name occurs another number of
+ * times in `out`, or no text of the call sits there.
+ */
+export const rsMacTextIn = (
+  out: RsMacFinder,
+  rws: RsMacRewrites,
+  e: i32,
+  asWritten: string,
+  src: RsMacFinder,
+  lo: i32,
+): string | null => {
+  const stem = rsMacStem(asWritten);
+  const off = rsMacNameAt(asWritten, stem, 0);
+  if (toI32(stem.length) === 0 || off < 0) {
+    return null;
+  }
+  // The call's occurrence of its name in the source, and the same one in `out`.
+  const inSrc = src.at(stem);
+  const inOut = out.at(stem);
+  const j = rsCountBelow(inSrc, add32(lo, off));
+  if (inOut.length !== inSrc.length || j >= inOut.length) {
+    return null;
+  }
+  const p = atI32(inOut, j);
+  const s0 = out.text;
+  let found: string | null = rsMacSitsAt(s0, p, asWritten, stem) ? asWritten : null;
+  for (const s of rws.of(e)) {
+    if (found !== null && found === s) {
+      continue;
+    }
+    if (!rsMacSitsAt(s0, p, s, stem)) {
+      continue;
+    }
+    if (found !== null) {
+      return null;
+    }
+    found = s;
+  }
+  return found;
+};
+
+/** The last segment of the name of the macro call `call` (`vec` in `std::vec![..]`); "" when there is none. */
+const rsMacStem = (call: string): string => {
+  const bang = toI32(call.indexOf("!"));
+  let end = bang;
+  while (end > 0 && end <= call.length && rsIsMacBlank(call.charCodeAt(end - 1))) {
+    end--;
+  }
+  let from = end;
+  while (from > 0 && from <= call.length && rsIsIdentByte(call.charCodeAt(from - 1))) {
+    from--;
+  }
+  return from < end ? call.substring(from, end) : "";
+};
+
+/** The first offset from `from` where `s` holds `stem`, blanks and a `!`: -1 when there is none. */
+const rsMacNameAt = (s: string, stem: string, from: i32): i32 => {
+  const n = toI32(s.length);
+  const sn = toI32(stem.length);
+  let at = toI32(s.indexOf(stem, from));
+  while (at >= 0 && at <= sub32(n, sn)) {
+    let i = add32(at, sn);
+    while (i >= 0 && i < s.length && rsIsMacBlank(s.charCodeAt(i))) {
+      i++;
+    }
+    if (i >= 0 && i < s.length && s.charCodeAt(i) === 33) {
+      return at;
+    }
+    at = toI32(s.indexOf(stem, add32(at, 1)));
+  }
+  return -1;
+};
+
+/** Whether call text `t`, whose name ends in `stem`, sits in `s` with that name at `p`. */
+const rsMacSitsAt = (s: string, p: i32, t: string, stem: string): boolean => {
+  const o = rsMacNameAt(t, stem, 0);
+  return o >= 0 && o <= p && rsStartsAt(s, sub32(p, o), t);
+};
+
+const rsIsMacBlank = (c: i32): boolean => c === 32 || c === 9 || c === 10 || c === 13;
+
+const rsIsIdentByte = (c: i32): boolean =>
+  (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c >= 128;
+
+/** Whether `s` holds `t` from `p`. */
+const rsStartsAt = (s: string, p: i32, t: string): boolean => {
+  const n = toI32(t.length);
+  if (p < 0 || n > sub32(toI32(s.length), p)) {
+    return false;
+  }
+  return s.substring(p, add32(p, n)) === t;
+};
+
+/** The text macro call `e`, written `asWritten` at `lo`, has in the previous run's output; null, with `macUnknown` set, when it cannot be told. */
+export const rsPrevMacText = (f: RsFile, e: i32, asWritten: string, lo: i32): string | null => {
+  const out = f.prevOut;
+  const rws = f.prevRewrites;
+  const src = f.srcFinder;
+  let s: string | null = null;
+  if (out !== null && rws !== null && src !== null) {
+    s = rsMacTextIn(out, rws, e, asWritten, src, lo);
+  }
+  if (s === null) {
+    f.macUnknown = true;
+  }
+  return s;
+};
 
 /** A visitor's skipped_range: inclusive 1-based line pairs. */
 export class RsRanges {
