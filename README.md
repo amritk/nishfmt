@@ -135,11 +135,16 @@ reads `.rubocop.yml` (both below).
   that opt a cop in. A directory is walked as RuboCop walks it (its
   `AllCops` `Include` and `Exclude`, hidden directories, Ruby shebangs;
   `.gitignore` is not read). nishfmt matches RuboCop for Ruby 3.3 and the
-  cops RuboCop enables by default, with their default parameters. A file
+  cops RuboCop enables by default, with their default parameters, but for
+  the quote style: `EnforcedStyle` of `Style/StringLiterals` and
+  `Style/StringLiteralsInInterpolation` (`single_quotes` or
+  `double_quotes`) is followed, by those cops and by the cops that write
+  new string literals as `Style/StringLiterals` prefers, and
+  `Style/StringLiterals` may be disabled. A file
   whose configuration asks for more, such as another `TargetRubyVersion`
   (RuboCop's default with no configuration is 2.7), a pending cop that
-  `NewCops: enable` turns on, or a changed parameter like `EnforcedStyle` or
-  `Max`, is left untouched with `skipped <path> (unsupported configuration:
+  `NewCops: enable` turns on, or another changed parameter like
+  `EnforcedStyle` or `Max`, is left untouched with `skipped <path> (unsupported configuration:
   ...)`, and fails the run, as a file RuboCop would format differently.
   `RUBOCOP_OPTS` and `RUBOCOP_TARGET_RUBY_VERSION` are ignored. Where
   `rubocop -a` reports an error, nishfmt prints the same line (`Infinite

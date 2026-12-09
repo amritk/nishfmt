@@ -17,6 +17,7 @@ nishfmt is MIT licensed ([LICENSE](LICENSE)). Its formatters for Java, Kotlin, R
 | Ruby | regexp_parser 2.13.4 | MIT | Copyright (c) 2010-2026 Ammar Ali | `src/ruby/` |
 | Ruby | unicode-display_width 3.3.0 | MIT | Copyright (c) 2011, 2015-2025 Jan Lelis | `src/ruby/` |
 | Ruby | Ruby 3.3.6's dir.c and file.c (File.fnmatch, brace expansion, File.expand_path) | Ruby License / BSD-2-Clause | Copyright (C) 1993-2013 Yukihiro Matsumoto | `src/ruby/cfgpath.ts` |
+| Ruby | the Unicode Character Database 15.0, as Ruby 3.3.6's String#inspect (Onigmo's print class) answers from it | Unicode-3.0 | Copyright © Unicode, Inc. | `src/ruby/print_table.ts` (generated tables) |
 | Ruby | Psych 5.1.2 (ScalarScanner: how YAML scalars become Ruby values) | MIT | Copyright 2009 Aaron Patterson, et al. | `src/ruby/cfgval.ts` |
 | Swift | SwiftFormat 0.64.7 | MIT | Copyright (c) 2016 Nick Lockwood | `src/swift/` |
 | Swift | the Unicode Character Database 15.0 and 15.1 | Unicode-3.0 | Copyright © Unicode, Inc. | `src/swift/unicode_data.ts` (generated tables) |
@@ -360,7 +361,7 @@ SUCH DAMAGE.
 
 ## Unicode License V3
 
-Applies to the Unicode Character Database tables generated into `src/swift/unicode_data.ts`, to the Unicode data in unicode-ident, generated into `src/rust/uident_table.ts`, and to the Unicode data in JDK 21's java.lang.Character, generated into `src/java/jchar_table.ts`.
+Applies to the Unicode Character Database tables generated into `src/swift/unicode_data.ts`, to the Unicode data in unicode-ident, generated into `src/rust/uident_table.ts`, to the Unicode data in JDK 21's java.lang.Character, generated into `src/java/jchar_table.ts`, and to the Unicode data in Ruby 3.3.6's String#inspect, generated into `src/ruby/print_table.ts`.
 
 ```text
 UNICODE LICENSE V3

@@ -512,6 +512,7 @@
       "src/ruby/lexer.ts",
       "src/ruby/node.ts",
       "src/ruby/parser.ts",
+      "src/ruby/print_table.ts",
       "src/ruby/registry.ts",
       "src/ruby/rewriter.ts",
       "src/ruby/run.ts",

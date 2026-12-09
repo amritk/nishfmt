@@ -9,6 +9,7 @@
 import { add32, sub32 } from "../core/arr";
 import { fault } from "../core/fault";
 import { rbText } from "./lexer";
+import { RB_NONPRINT, RB_NONPRINT_N } from "./print_table";
 
 // Handle tags.
 export const V_NIL: i32 = 0; // the handle 0 is nil
@@ -704,32 +705,42 @@ export const rbInspectStr = (s: string): string => {
     } else if (c < 0x80) {
       out = out + s.substring(i, i + 1);
     } else {
-      // A whole UTF-8 sequence, or \x escapes for invalid bytes.
-      let n = 1;
-      if (c >= 0xf0) {
-        n = 4;
-      } else if (c >= 0xe0) {
-        n = 3;
-      } else if (c >= 0xc0) {
+      // A whole UTF-8 sequence (String#valid_encoding?'s bounds), or a \x
+      // escape for a byte that does not start one.
+      let n = 0;
+      let lo = 0x80;
+      let hi = 0xbf;
+      if (c >= 0xc2 && c < 0xe0) {
         n = 2;
+      } else if (c >= 0xe0 && c < 0xf0) {
+        n = 3;
+        if (c === 0xe0) {
+          lo = 0xa0;
+        } else if (c === 0xed) {
+          hi = 0x9f;
+        }
+      } else if (c >= 0xf0 && c < 0xf5) {
+        n = 4;
+        if (c === 0xf0) {
+          lo = 0x90;
+        } else if (c === 0xf4) {
+          hi = 0x8f;
+        }
       }
       let ok = n > 1 && i + n <= k;
-      // `ok` holds `i + n <= k`, so `i + j < k` only proves the reads.
       for (let p = i + 1; ok && p < i + n && p >= 0 && p < k; p++) {
         const d = s.charCodeAt(p);
-        if (d < 0x80 || d >= 0xc0) {
+        if (p === i + 1 ? d < lo || d > hi : d < 0x80 || d >= 0xc0) {
           ok = false;
         }
       }
       if (ok) {
-        // Code points Ruby 3.3 does not print: C1 controls, the line and
-        // paragraph separators, surrogates.
         let cp = n === 2 ? c & 0x1f : n === 3 ? c & 0x0f : c & 0x07;
         for (let p = i + 1; p < i + n && p >= 0 && p < k; p++) {
           cp = (cp << 6) | (s.charCodeAt(p) & 0x3f);
         }
-        if ((cp >= 0x80 && cp <= 0x9f) || cp === 0x2028 || cp === 0x2029 || (cp >= 0xd800 && cp <= 0xdfff)) {
-          out = `${out}\\u${rbHex2(cp >> 8)}${rbHex2(cp & 0xff)}`;
+        if (!rbPrintable(cp)) {
+          out = cp < 0x10000 ? `${out}\\u${rbHex2(cp >> 8)}${rbHex2(cp & 0xff)}` : `${out}\\u{${rbHexCp(cp)}}`;
         } else {
           out = out + s.substring(i, i + n);
         }
@@ -741,6 +752,68 @@ export const rbInspectStr = (s: string): string => {
     i++;
   }
   return `${out}"`;
+};
+
+/** The table entry `k` of RB_NONPRINT: 6 hex digits (-1 past the table). */
+const rbNonprintAt = (k: i32): i32 => {
+  const t = RB_NONPRINT;
+  if (k < 0 || k > 100000) {
+    return -1;
+  }
+  let v = 0;
+  const at = k * 6;
+  if (at + 6 > t.length) {
+    return -1;
+  }
+  for (let j = at; j < at + 6 && j >= 0 && j < t.length; j++) {
+    const d = t.charCodeAt(j) & 127;
+    v = (v << 4) | ((d >= 65 ? d + 9 : d) & 15);
+  }
+  return v;
+};
+
+/** Whether String#inspect prints the code point `cp` (>= 0x80) as it is in a UTF-8 string. */
+export const rbPrintable = (cp: i32): boolean => {
+  let lo = 0;
+  let hi = sub32(RB_NONPRINT_N, 1);
+  // The last range that starts at or below `cp`.
+  let found = -1;
+  while (lo <= hi && lo >= 0 && hi < 50000) {
+    const mid = add32(lo, sub32(hi, lo) >> 1);
+    const first = rbNonprintAt(add32(mid, mid));
+    if (first < 0) {
+      fault();
+      return true;
+    }
+    if (first <= cp) {
+      found = mid;
+      lo = add32(mid, 1);
+    } else {
+      hi = sub32(mid, 1);
+    }
+  }
+  if (found < 0 || found >= 50000) {
+    return true;
+  }
+  const last = rbNonprintAt(add32(add32(found, found), 1));
+  if (last < 0) {
+    fault();
+    return true;
+  }
+  return last < cp;
+};
+
+/** A code point in upper-case hex digits, without leading zeros. */
+const rbHexCp = (cp: i32): string => {
+  const h = "0123456789ABCDEF";
+  let out = "";
+  let v = cp;
+  while (v > 0) {
+    const d = v & 15;
+    out = h.substring(d, d + 1) + out;
+    v = v >> 4;
+  }
+  return out.length === 0 ? "0" : out;
 };
 
 const rbHex2 = (c: i32): string => {

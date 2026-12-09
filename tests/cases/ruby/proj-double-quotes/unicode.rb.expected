@@ -1,0 +1,3 @@
+# frozen_string_literal: true
+
+puts "\u0378 ­ \u2028 ​ \u0085 \u007F 󠀁 \u{10FFFF} x", "\u0001\u001F", "\uFFFF", "😀 \u{E0080}", "é́"

@@ -1,0 +1,6 @@
+AllCops:
+  TargetRubyVersion: 3.3
+
+Style/StringLiterals:
+  Enabled: false
+  EnforcedStyle: double_quotes

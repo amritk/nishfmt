@@ -3,11 +3,11 @@
 // Ported from RuboCop 1.92.3 (MIT License, Copyright (c) 2012-24 Bozhidar
 // Batsov).
 
-import { F_BEGIN, NT_BEGIN, NT_DSTR, NT_DSYM, NT_REGEXP, NT_STR, V_NIL } from "../ast";
+import { F_BEGIN, NT_BEGIN, NT_DSTR, NT_DSYM, NT_REGEXP, NT_STR, V_NIL, rbInspectStr } from "../ast";
 import { RbCop } from "../cop";
 import { rnHas } from "../node";
 import { RbSource } from "../source";
-import { rbDoubleQuotesRequired, rbToStringLiteral } from "../util";
+import { rbToStringLiteral, rbWrongQuotes } from "../util";
 
 /** StringHelp#inside_interpolation?: under a `begin` that a dstr, dsym or regexp holds. */
 export const rbInsideInterpolation = (src: RbSource, n: i32): boolean => {
@@ -25,9 +25,18 @@ export const rbInsideInterpolation = (src: RbSource, n: i32): boolean => {
   return false;
 };
 
-/** Style/StringLiterals (EnforcedStyle: single_quotes, ConsistentQuotesInMultiline: false). */
+/**
+ * StringLiteralCorrector.correct of a str node's value: under single quotes
+ * Util#to_string_literal, under double quotes String#inspect.
+ */
+export const rbCorrectStringLiteral = (value: string, double: boolean): string =>
+  double ? rbInspectStr(value) : rbToStringLiteral(value);
+
+/** Style/StringLiterals (either EnforcedStyle; ConsistentQuotesInMultiline: false, so on_dstr does nothing). */
 export class CopStyleStringLiterals {
   c: RbCop;
+  /** EnforcedStyle: double_quotes. */
+  double: boolean = false;
 
   constructor() {
     this.c = new RbCop("Style/StringLiterals");
@@ -53,19 +62,14 @@ export class CopStyleStringLiterals {
       if (ignored) {
         continue;
       }
-      const text = src.nodeSrc(n);
-      // wrong_quotes?
-      if (text.startsWith("%") || text.startsWith("?")) {
-        continue;
-      }
-      if (rbDoubleQuotesRequired(text) || rbInsideInterpolation(src, n)) {
+      if (!rbWrongQuotes(src.nodeSrc(n), this.double) || rbInsideInterpolation(src, n)) {
         continue;
       }
       const s = a.exS(n);
       const e = a.exE(n);
       const k = this.c.offense(s, e);
       if (k !== null) {
-        k.replace(s, e, rbToStringLiteral(a.text(a.kid(n, 0))));
+        k.replace(s, e, rbCorrectStringLiteral(a.text(a.kid(n, 0)), this.double));
         this.c.commit(k);
       }
     }

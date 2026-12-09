@@ -270,6 +270,11 @@ const rbSamePts = (a: i32[], b: i32[]): boolean => {
  */
 const rbPassCops = (e: RubyEngine, rs: RbSource): boolean => {
   const cfg = e.cfg;
+  // The quote styles the cops follow (RbFileConfig.slDouble and the rest).
+  const team = e.team;
+  team.styleStringLiterals.double = cfg !== null && cfg.slDouble;
+  team.styleStringLiteralsInInterpolation.double = cfg !== null && cfg.sliDouble;
+  team.styleEmptyLiteral.double = cfg !== null && cfg.dqPreferred;
   if (cfg === null) {
     return true;
   }

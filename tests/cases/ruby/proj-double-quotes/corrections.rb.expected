@@ -1,0 +1,13 @@
+# frozen_string_literal: true
+
+text = String.new
+list = []
+map = {}
+char = "x"
+redundant = "#{text}"
+concat = "a" + list.to_s + "c"
+literal = "x lit "
+format_call = format("%s", text)
+frozen = "abc"
+array = %w[a b c]
+puts text, list, map, char, redundant, concat, literal, format_call, frozen, array

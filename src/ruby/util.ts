@@ -33,6 +33,39 @@ export const rbDoubleQuotesRequired = (s: string): boolean => {
   return false;
 };
 
+/**
+ * StringLiteralsHelp#wrong_quotes? on a literal's source: under single
+ * quotes, one that does not need double quotes; under double quotes, one
+ * without a `"`, a backslash before anything but `'` and `\\`, or a `#`
+ * before `@`, `{` or `$` (/" | \\[^'\\] | \#[@{$]/x). A %-literal or a `?`
+ * character literal never is.
+ */
+export const rbWrongQuotes = (s: string, double: boolean): boolean => {
+  if (s.startsWith("%") || s.startsWith("?")) {
+    return false;
+  }
+  if (!double) {
+    return !rbDoubleQuotesRequired(s);
+  }
+  const k = toI32(s.length);
+  for (let i = 0; i >= 0 && i < k; i++) {
+    const c = s.charCodeAt(i);
+    if (c === 34) {
+      return false;
+    }
+    if (i + 1 < k) {
+      const d = s.charCodeAt(i + 1);
+      if (c === 92 && d !== 39 && d !== 92) {
+        return false;
+      }
+      if (c === 35 && (d === 64 || d === 123 || d === 36)) {
+        return false;
+      }
+    }
+  }
+  return true;
+};
+
 /** Every `from` in `s` replaced with `to`. */
 export const rbReplaceAll = (s: string, from: string, to: string): string => {
   const parts: string[] = [];
