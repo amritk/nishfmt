@@ -7,7 +7,7 @@
 import { RsAst } from "./ast";
 import { rsAttrsContainSkip, rsSkipContextUpdate } from "./attr";
 import { rsCharClasses, rsIndentNextLine, rsKindIsComment, rsKindIsString, rsLineClasses, rsSliceStr } from "./comment";
-import { RsCtx, RsFile, RsRanges, rsMacTextIn } from "./context";
+import { RsCtx, RsFile, RsMacFinder, RsMacRewrites, RsRanges, rsMacTextIn } from "./context";
 import { RsTokens, rsLex, rsZeroU8s } from "./lexer";
 import { RsParser } from "./parser";
 import { RsConfig, rsIndentStr } from "./shape";
@@ -78,7 +78,8 @@ export const rsFormatSource = (
     return r;
   }
   p.finishInnerAttrs();
-  const first = rsFormatParsed(r, src, n, text, t, ast, root, cfg, isMacroDef, isFile, null);
+  const srcFinder = new RsMacFinder(text);
+  const first = rsFormatParsed(r, src, n, text, t, ast, root, cfg, isMacroDef, isFile, null, srcFinder);
   if (!isFile) {
     return first;
   }
@@ -103,7 +104,7 @@ export const rsFormatSource = (
   let cur = first;
   let decisions = 1;
   for (;;) {
-    const st = rsMacState(cur, text, decisions === 1);
+    const st = rsMacState(cur, srcFinder, decisions === 1);
     if (st === RS_MAC_SETTLED) {
       return cur;
     }
@@ -117,7 +118,7 @@ export const rsFormatSource = (
       r2.why = "does not settle";
       return r2;
     }
-    const next = rsFormatParsed(new RsFormatted(), src, n, text, t, ast, root, cfg, isMacroDef, isFile, cur);
+    const next = rsFormatParsed(new RsFormatted(), src, n, text, t, ast, root, cfg, isMacroDef, isFile, cur, srcFinder);
     next.tokens = t;
     if (next.macUnknown || next.unsupported || next.broken || next.echoed) {
       return first;
@@ -140,32 +141,35 @@ const RS_MAC_UNKNOWN: i32 = 2;
  * (RS_MAC_AGAIN), or cannot be told (RS_MAC_UNKNOWN). `first` says that `r` is
  * the first decision, which "cannot be told" keeps as "settled" does.
  */
-const rsMacState = (r: RsFormatted, text: string, first: boolean): i32 => {
+const rsMacState = (r: RsFormatted, src: RsMacFinder, first: boolean): i32 => {
   const uses = r.useNodes;
   const used = r.useTexts;
   const written = r.useWritten;
   const los = r.useLo;
-  const nodes = r.macNodes;
-  const texts = r.macTexts;
+  const rws = new RsMacRewrites(r.macNodes, r.macTexts);
+  // The output's macro names, found when a call is first looked for.
+  let out: RsMacFinder | null = null;
   // A call's fallback reads one text in a run, however many shapes try it.
-  const seen: i32[] = [];
+  const seen = new Set<i32>();
   for (let i = 0; i < uses.length && i < used.length && i < written.length && i < los.length; i++) {
     const e = uses[i];
     const u = used[i];
     const w = written[i];
     const lo = los[i];
-    if (seen.indexOf(e) >= 0) {
+    if (seen.has(e)) {
       continue;
     }
-    seen.push(e);
+    seen.add(e);
     // The call's text in the output is its text as written or one of its
     // rewrites: when each of those is the text its fallback read, the next
     // run reads that text again. (On the first decision a call whose text
     // cannot be told keeps it too, so it need not be looked for.)
-    if (first && w === u && rsAllTextsAre(nodes, texts, e, u)) {
+    if (first && w === u && rsAllTextsAre(rws.of(e), u)) {
       continue;
     }
-    const m = rsMacTextIn(r.text, nodes, texts, e, w, text, lo);
+    const o = out !== null ? out : new RsMacFinder(r.text);
+    out = o;
+    const m = rsMacTextIn(o, rws, e, w, src, lo);
     if (m === null) {
       return RS_MAC_UNKNOWN;
     }
@@ -176,10 +180,10 @@ const rsMacState = (r: RsFormatted, text: string, first: boolean): i32 => {
   return RS_MAC_SETTLED;
 };
 
-/** Whether every text in `texts` beside node `e` in `nodes` is `u`. */
-const rsAllTextsAre = (nodes: i32[], texts: string[], e: i32, u: string): boolean => {
-  for (let i = 0; i < nodes.length && i < texts.length; i++) {
-    if (nodes[i] === e && texts[i] !== u) {
+/** Whether every text in `texts` is `u`. */
+const rsAllTextsAre = (texts: string[], u: string): boolean => {
+  for (const s of texts) {
+    if (s !== u) {
       return false;
     }
   }
@@ -206,13 +210,14 @@ const rsFormatParsed = (
   isMacroDef: boolean,
   isFile: boolean,
   prev: RsFormatted | null,
+  srcFinder: RsMacFinder,
 ): RsFormatted => {
   const f = new RsFile(src, n, text, t, ast, cfg);
+  f.srcFinder = srcFinder;
   if (prev !== null) {
     f.hasPrev = true;
-    f.prevOut = prev.text;
-    f.prevNodes = prev.macNodes;
-    f.prevTexts = prev.macTexts;
+    f.prevOut = new RsMacFinder(prev.text);
+    f.prevRewrites = new RsMacRewrites(prev.macNodes, prev.macTexts);
   }
   // #![rustfmt::skip] on the crate: the source is echoed back.
   if (rsAttrsContainSkip(new RsCtx(f), root)) {

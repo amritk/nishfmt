@@ -48,9 +48,10 @@ export class RsFile {
   // one before it and its macro rewrites, from which a fallback reads the
   // call's text; `macUnknown` is set when that text cannot be told.
   hasPrev: boolean = false;
-  prevOut: string = "";
-  prevNodes: i32[] = [];
-  prevTexts: string[] = [];
+  prevOut: RsMacFinder | null = null;
+  prevRewrites: RsMacRewrites | null = null;
+  // The macro names of the source, shared by the runs over it.
+  srcFinder: RsMacFinder | null = null;
   macUnknown: boolean = false;
   constructor(src: u8[], n: i32, text: string, t: RsTokens, ast: RsAst, cfg: RsConfig) {
     this.src = src;
@@ -106,24 +107,87 @@ export class RsFile {
 }
 
 /**
- * The text macro call `e`, written `asWritten` at `lo` in the source `text`,
+ * Where the calls of each macro name sit in one text: for a name's last
+ * segment (`vec`), the offsets where it is followed by blanks and a `!`, in
+ * order. Found once a name, so a file's fallbacks read each text once.
+ */
+export class RsMacFinder {
+  text: string;
+  stems: Map<string, i32[]>;
+  constructor(text: string) {
+    this.text = text;
+    this.stems = new Map<string, i32[]>();
+  }
+  at(stem: string): i32[] {
+    const got = this.stems.get(stem);
+    if (got !== undefined) {
+      return got;
+    }
+    const xs: i32[] = [];
+    let at = rsMacNameAt(this.text, stem, 0);
+    while (at >= 0) {
+      xs.push(at);
+      at = rsMacNameAt(this.text, stem, add32(at, 1));
+    }
+    this.stems.set(stem, xs);
+    return xs;
+  }
+}
+
+/** A run's rewrites of macro calls, each call's texts together. */
+export class RsMacRewrites {
+  byNode: Map<i32, string[]>;
+  constructor(nodes: i32[], texts: string[]) {
+    this.byNode = new Map<i32, string[]>();
+    for (let i = 0; i < nodes.length && i < texts.length; i++) {
+      const e = nodes[i];
+      const t = texts[i];
+      const got = this.byNode.get(e);
+      if (got !== undefined) {
+        got.push(t);
+      } else {
+        this.byNode.set(e, [t]);
+      }
+    }
+  }
+  of(e: i32): string[] {
+    const got = this.byNode.get(e);
+    return got !== undefined ? got : [];
+  }
+}
+
+/** How many of the ascending `xs` are below `v`. */
+const rsCountBelow = (xs: i32[], v: i32): i32 => {
+  let lo = 0;
+  let hi = toI32(xs.length);
+  while (lo < hi) {
+    const mid = add32(lo, sub32(hi, lo) >> 1);
+    if (atI32(xs, mid) < v) {
+      lo = add32(mid, 1);
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+};
+
+/**
+ * The text macro call `e`, written `asWritten` at `lo` in the source `src`,
  * has in `out`, the output of a run whose rewrites of macro calls are
- * `texts`, each beside its call in `nodes`: the rewrite of `e`, or
- * `asWritten` itself (a statement no rewrite fit goes out as it is), that
- * sits where the call does in `out`. rustfmt keeps the code in its order and
- * adds and drops no macro call, so the call is the occurrence of its name's
- * last segment and `!` (whitespace between them allowed, which rustfmt
- * drops: `vec !` is `vec!`) that it is in the source. Null when that cannot
- * be told: the name occurs another number of times in `out`, or no text of
- * the call sits there.
+ * `rws`: the rewrite of `e`, or `asWritten` itself (a statement no rewrite
+ * fit goes out as it is), that sits where the call does in `out`. rustfmt
+ * keeps the code in its order and adds and drops no macro call, so the call
+ * is the occurrence of its name's last segment and `!` (whitespace between
+ * them allowed, which rustfmt drops: `vec !` is `vec!`) that it is in the
+ * source. Null when that cannot be told: the name occurs another number of
+ * times in `out`, or no text of the call sits there.
  */
 export const rsMacTextIn = (
-  out: string,
-  nodes: i32[],
-  texts: string[],
+  out: RsMacFinder,
+  rws: RsMacRewrites,
   e: i32,
   asWritten: string,
-  text: string,
+  src: RsMacFinder,
   lo: i32,
 ): string | null => {
   const stem = rsMacStem(asWritten);
@@ -131,41 +195,21 @@ export const rsMacTextIn = (
   if (toI32(stem.length) === 0 || off < 0) {
     return null;
   }
-  const at0 = add32(lo, off);
   // The call's occurrence of its name in the source, and the same one in `out`.
-  let j = 0;
-  let total = 0;
-  let at = rsMacNameAt(text, stem, 0);
-  while (at >= 0) {
-    if (at < at0) {
-      j = add32(j, 1);
-    }
-    total = add32(total, 1);
-    at = rsMacNameAt(text, stem, add32(at, 1));
-  }
-  let k = 0;
-  let p = -1;
-  at = rsMacNameAt(out, stem, 0);
-  while (at >= 0) {
-    if (k === j) {
-      p = at;
-    }
-    k = add32(k, 1);
-    at = rsMacNameAt(out, stem, add32(at, 1));
-  }
-  if (k !== total || p < 0) {
+  const inSrc = src.at(stem);
+  const inOut = out.at(stem);
+  const j = rsCountBelow(inSrc, add32(lo, off));
+  if (inOut.length !== inSrc.length || j >= inOut.length) {
     return null;
   }
-  let found: string | null = rsMacSitsAt(out, p, asWritten, stem) ? asWritten : null;
-  for (let i = 0; i < nodes.length && i < texts.length; i++) {
-    if (nodes[i] !== e) {
-      continue;
-    }
-    const s = texts[i];
+  const p = atI32(inOut, j);
+  const s0 = out.text;
+  let found: string | null = rsMacSitsAt(s0, p, asWritten, stem) ? asWritten : null;
+  for (const s of rws.of(e)) {
     if (found !== null && found === s) {
       continue;
     }
-    if (!rsMacSitsAt(out, p, s, stem)) {
+    if (!rsMacSitsAt(s0, p, s, stem)) {
       continue;
     }
     if (found !== null) {
@@ -230,7 +274,13 @@ const rsStartsAt = (s: string, p: i32, t: string): boolean => {
 
 /** The text macro call `e`, written `asWritten` at `lo`, has in the previous run's output; null, with `macUnknown` set, when it cannot be told. */
 export const rsPrevMacText = (f: RsFile, e: i32, asWritten: string, lo: i32): string | null => {
-  const s = rsMacTextIn(f.prevOut, f.prevNodes, f.prevTexts, e, asWritten, f.text, lo);
+  const out = f.prevOut;
+  const rws = f.prevRewrites;
+  const src = f.srcFinder;
+  let s: string | null = null;
+  if (out !== null && rws !== null && src !== null) {
+    s = rsMacTextIn(out, rws, e, asWritten, src, lo);
+  }
   if (s === null) {
     f.macUnknown = true;
   }
