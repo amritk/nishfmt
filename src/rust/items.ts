@@ -320,7 +320,7 @@ export const rsFormatForeignMod = (v: RsVisitor, item: i32): void => {
 /**
  * A foreign item's outer attributes. rustc's `attrs` for a fn with a body
  * (which rustc parses and rejects later) hold the body's inner attributes
- * too, which rustfmt 1.10 prints before the fn (and, with no outer
+ * too, which rustfmt prints before the fn (and, with no outer
  * attribute, the fn's header twice); nishfmt leaves them in the body, where
  * the fn's visitor writes them.
  */
@@ -369,7 +369,7 @@ const rsRewriteForeignItem = (ctx: RsCtx, item: i32, shape: RsShape): string | n
       itemStr = fb === null ? null : fb.result + ";";
     }
   } else if (k === N_STATIC && rsNC(ast, item) >= 0) {
-    // rustfmt 1.10's ForeignItemKind::Static rewrite drops a value (which
+    // rustfmt's ForeignItemKind::Static rewrite drops a value (which
     // rustc rejects later); nishfmt writes it as an item static's.
     itemStr = rewriteStatic(ctx, item, shape.bi, shape.al);
   } else if (k === N_STATIC) {
@@ -1596,7 +1596,7 @@ const rsLoWithAttrsField = (ast: RsAst, f: i32): i32 => rsNLo(ast, f);
 
 /** visit_enum / format_enum. */
 /**
- * visit_enum as rustfmt 1.10 has it: the header and generics are pushed, then the
+ * visit_enum as rustfmt has it: the header and generics are pushed, then the
  * variant list as a rewrite of the body's span. A list that fails leaves the
  * block indent raised, so the body's snippet starts on a new line at that indent.
  * Generics that fail panic there (an unwrap): the file is skipped.
@@ -1790,15 +1790,19 @@ const rewriteStatic = (ctx: RsCtx, item: i32, bi: i32, al: i32): string | null =
   // the type, so a comment after the generics comes out before a second
   // colon (`const Z : /* c */: u32`), which does not parse: nishfmt keeps
   // such an item as written.
-  const nameHi = rsTokAt(ctx.f.t.hi, rsND(ast, item));
   if (g >= 0 && rsContainsComment(ctx.snippet(rsNHi(ast, g), rsNLo(ast, ty)))) {
     return null;
   }
   let generics = "";
   if (g >= 0) {
+    const nameHi = rsTokAt(ctx.f.t.hi, rsND(ast, item));
     const r = formatGenerics(ctx, g, BP_NONE, bi, al, nameHi, rsNLo(ast, ty), bi);
     if (r !== null) {
       generics = r;
+    } else if (rsNLn(ast, g) > 0) {
+      // rustfmt writes the item without generics it fails to lay out (a
+      // bound past max_width), which drops them: nishfmt keeps it as written.
+      return null;
     }
   }
   const f = rsNFl(ast, item);
@@ -2131,7 +2135,7 @@ const formatImplRefAndType = (ctx: RsCtx, item: i32, bi: i32, al: i32): string |
       result = result + "unsafe ";
     }
   } else {
-    // An inherent impl's `final` is not in rustc's tree, so rustfmt 1.10
+    // An inherent impl's `final` is not in rustc's tree, so rustfmt
     // drops it; nishfmt writes it, as for a trait impl.
     if ((f & IT_FINAL) !== 0) {
       result = result + "final ";

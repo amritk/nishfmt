@@ -82,7 +82,7 @@ export const rsFormatSource = (
   v.isMacroDef = isMacroDef;
   v.lastPos = 0;
   v.skipEmptyLines(n);
-  // A frontmatter (a Cargo manifest) is not Rust: rustfmt 1.10 formats it as
+  // A frontmatter (a Cargo manifest) is not Rust: rustfmt formats it as
   // missed spans, which reads `https://x` as code and a comment and writes
   // `https: //x`. nishfmt writes it as it is.
   if (isFile && t.front > v.lastPos) {

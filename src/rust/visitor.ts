@@ -466,7 +466,7 @@ export class RsVisitor {
 
   pushRewrite(lo: i32, hi: i32, rw: string | null): void {
     this.formatMissingWithIndent(lo);
-    // rustfmt 1.10 pushes a rewrite that lost a comment (`pub /* c */ fn`,
+    // rustfmt pushes a rewrite that lost a comment (`pub /* c */ fn`,
     // `a /* c */: u8`); nishfmt keeps the node as written, as it does a
     // rewrite that fails, and as recover_comment_removed keeps a statement.
     if (rw !== null && rsRewriteLostComment(this.snippet(lo, hi), rw)) {
@@ -612,11 +612,11 @@ export class RsVisitor {
       const rw = rsRewriteMacroDef(this.ctx(), this.shape(), this.bi, this.al, item);
       this.pushRewrite(lo, hi, rw);
     } else if (k === N_DELEGATION) {
-      // rustfmt 1.10 leaves delegation items as written (a TODO in visit_item).
+      // rustfmt leaves delegation items as written (a TODO in visit_item).
       this.pushRewrite(lo, hi, null);
     } else if (k === N_CONST_BLOCK_ITEM) {
       // ItemKind::ConstBlock: `const ` and the block, shaped at the block
-      // indent; pushed over the item's whole span, so rustfmt 1.10 loses a
+      // indent; pushed over the item's whole span, so rustfmt loses a
       // visibility. nishfmt writes it, with a comment after it, as an
       // item's visibility.
       const c = this.ctx();
@@ -991,7 +991,7 @@ export class RsVisitor {
     const loaded = (rsNFl(ast, item) & IT_LOADED) !== 0;
     const modLo = loaded ? ctx.spanAfter(rsNLo(ast, item), rsNHi(ast, item), "{") : rsNHi(ast, item);
     const header = `${rsFormatVisibility(ctx, rsNE(ast, item))}${(rsNFl(ast, item) & IT_UNSAFE) !== 0 ? "unsafe " : ""}mod ${rsIdentStr(ctx, rsND(ast, item))}`;
-    // rustfmt 1.10 writes the header from the AST and drops a comment in it;
+    // rustfmt writes the header from the AST and drops a comment in it;
     // nishfmt keeps such a header as written.
     const hsrc = rsTrimEnd(this.snippet(rsNLo(ast, item), sub32(modLo, 1)));
     this.pushStr(rsRewriteLostComment(hsrc, header) ? hsrc : header);

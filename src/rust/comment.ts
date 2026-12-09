@@ -278,7 +278,7 @@ export class RsCharScan {
       kind = K_IN_STRING;
       if (chr === 34) {
         if (arg === 0) {
-          // rustfmt 1.10: the closing quote of a raw string without `#`s is normal code.
+          // rustfmt: the closing quote of a raw string without `#`s is normal code.
           kind = K_NORMAL;
           st = S_NORMAL;
         } else {

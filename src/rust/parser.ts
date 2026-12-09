@@ -2639,7 +2639,7 @@ export class RsParser {
       g = this.parseGenericsOpt(false);
     }
     rsPrPut(this.ast.a, n, g);
-    // rustc 1.99 reads no `const` here: `impl const S` is an impl of the
+    // rustc reads no `const` here: `impl const S` is an impl of the
     // bare trait object type `const S`, and `impl const Tr for T` an error
     // (the trait is not a path). A stray `impl async` is an error (AsyncImpl).
     if (this.isKw(KW_ASYNC)) {

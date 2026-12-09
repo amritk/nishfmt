@@ -387,7 +387,7 @@ export const rsFormatExpr = (ctx: RsCtx, e: i32, exprType: i32, shape0: RsShape)
     // ExprKind::Move: rewrite_call("move", [expr]) over the span after `move`.
     rw = rsRewriteCall(ctx, "move", [rsNA(ast, e)], add32(rsNLo(ast, e), 4), rsNHi(ast, e), sh);
   } else if (k === N_EX_ASYNC) {
-    // `{kind} {mover}`. rustfmt 1.10 writes no `use` capture clause, which
+    // `{kind} {mover}`. rustfmt writes no `use` capture clause, which
     // drops it; nishfmt writes it where `move` would go.
     const f = rsNFl(ast, e);
     const kind = (f & CL_GEN) === 0 ? "async" : (f & CL_ASYNC) !== 0 ? "async gen" : "gen";
@@ -1315,7 +1315,7 @@ export const rsRewriteParen = (ctx: RsCtx, sub0: i32, shape: RsShape, lo0: i32, 
     if (pre === null || post === null) {
       return null;
     }
-    // rustfmt 1.10 removes the nested parentheses even when they carry
+    // rustfmt removes the nested parentheses even when they carry
     // attributes, dropping those; nishfmt keeps such parentheses.
     if (rsNKind(ast, sub) === N_EX_PAREN && pre.length === 0 && post.length === 0 && rsNAtn(ast, sub) === 0) {
       lo = rsNLo(ast, sub);

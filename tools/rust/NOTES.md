@@ -89,7 +89,10 @@ Behaviors of rustfmt 1.11.0 that look like bugs, which the port keeps
   there, as the macro reads its tokens: `binary_quirks`);
 - a const item's generics are formatted over the span from its name to its
   type, so a comment after them is written before a second colon (nishfmt
-  keeps such a const as written: `kept_const_generics_comment`);
+  keeps such a const as written: `kept_const_generics_comment`), and a
+  const whose generics fail to lay out (a bound past `max_width`) is
+  written without them (nishfmt keeps it as written:
+  `kept_const_generics_too_long`);
 - CharClasses takes the closing quote of a raw string without `#`s for
   normal code;
 - an enum whose variant list fails is pushed as header, then the body's
@@ -135,6 +138,7 @@ outputs changes.
 | drops an unsafe binder or a fn pointer's `for<..>` whose params fail to rewrite | `types.ts` (`N_TY_UNSAFE_BINDER`, `rewriteFnPtr`) | `kept_unsafe_binder_dropped`, `kept_fn_ptr_binder_dropped` | drops it again |
 | writes an unnamed fn pointer param's attributes twice before a block comment | `types.ts` `formatFunctionType` | `kept_fn_ptr_param_attrs_twice` | duplicates them again |
 | writes a comment after a const item's generics before a second colon (`const Z<T> : /* c */: u32`), which does not parse | `items.ts` `rewriteStatic` (the const kept as written) | `kept_const_generics_comment` | writes it so again |
+| writes a const item without the generics it fails to lay out (a bound past `max_width`) | `items.ts` `rewriteStatic` (the const kept as written) | `kept_const_generics_too_long` | drops them again |
 | moves a foreign fn body's inner attributes before the fn, and writes its header twice | `items.ts` `rsRewriteForeignItem` | `binary_quirks_foreign_fn_body` | moves and duplicates them again |
 | drops a foreign static's value, which rustc rejects later (rustfmt#6267) | `items.ts` `rsRewriteForeignItem` | `kept_foreign_static_value` | drops it again |
 | writes a postfix match with no arms as a prefix one | `matches.ts` | `postfix_match` | writes it as a prefix one again |
@@ -390,7 +394,9 @@ change that reaches nishfmt's settings is ported:
   as written (`rewrite_static`): `items.ts` `rewriteStatic`
   (`v1_11_generic_const_items`, `binary_quirks`), with a comment after the
   generics kept as written (`kept_const_generics_comment`, which faulted on
-  the base binary: rustfmt writes it before a second colon);
+  the base binary: rustfmt writes it before a second colon) and one whose
+  generics fail to lay out kept too (`kept_const_generics_too_long`, which
+  faulted on the base binary: rustfmt drops them);
 - a closure that receives a field access or `.await` gets parentheses, as
   one that receives a method call does (`pop_expr_chain`, #7011):
   `chains.ts` `chainFromAst` (`v1_11_closure_receiver_parens`);
