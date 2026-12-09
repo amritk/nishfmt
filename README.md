@@ -31,7 +31,7 @@ pinned to one core:
 | Dart, tall style | `dart format` 3.14.1 | 100% of 10,313 | 58.9 s / 62.8 s | **2.50 s / 9.10 s** |
 | Dart, short style (below 3.7) | `dart format` 3.14.1 | 100% of 8,218 | 23.0 s / 23.6 s | **1.41 s / 4.91 s** |
 | Swift | SwiftFormat 0.64.7, default rules | 100% of 6,707 | 208.6 s / 713.1 s | **7.78 s / 31.2 s** |
-| Rust | rustfmt 1.10.0, edition 2024, `style_edition = "2024"`, `max_width = 120` | 99.99% of 8,321 | 21.1 s / 50.3 s | **2.09 s / 7.86 s** |
+| Rust | rustfmt 1.11.0, edition 2024, `style_edition = "2024"`, `max_width = 120` | 99.99% of 8,321 | 21.1 s / 50.3 s | **2.09 s / 7.86 s** |
 | Ruby | `rubocop -a` 1.92.3, default config, `TargetRubyVersion: 3.3` | 100% of 1,999 | 243.7 s / 254.7 s | **2.96 s / 10.8 s** |
 
 - **Identical** is the share of the corpus files the reference tool accepts
@@ -51,6 +51,9 @@ pinned to one core:
   2026-11-25, with `bench/corpus/time.sh`: one core is `taskset -c 0`, with
   `-j 1` for nishfmt; nishfmt's times are the median of five runs, the
   reference tools' one run each, google-java-format and ktfmt on JDK 21.
+  The Rust row was timed with rustfmt 1.10.0, before the move to 1.11.0. On
+  another 4-core container (2.1 GHz) on 2026-12-08, rustfmt 1.11.0 took
+  11.7 s / 45.9 s and nishfmt 2.50 s / 8.09 s.
 - How the reference tools ran: clang-format 50 files a process; one
   google-java-format JVM over all files; ktfmt with `--kotlinlang-style`, 300
   files a process; rustfmt 100 files a process; RuboCop with `--parallel`;
@@ -216,7 +219,7 @@ Formats each file to match its language's reference formatter:
   Kotlin (.kt .kts)                   ktfmt 0.65, kotlinlang style
   Ruby (.rb, Gemfile, .gemspec, ...)  rubocop -a 1.92.3
   Swift (.swift)                      SwiftFormat 0.64.7
-  Rust (.rs)                          rustfmt 1.10.0, edition 2024, max_width 120
+  Rust (.rs)                          rustfmt 1.11.0, edition 2024, max_width 120
   Dart (.dart)                        dart format 3.14.1
   C# (.cs)                            CSharpier 1.4.0
 

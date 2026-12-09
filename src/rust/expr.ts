@@ -1,6 +1,6 @@
 // Formatting expressions, blocks, control flow, assignments and statements.
 //
-// Ported from rustfmt 1.10.0 (MIT OR Apache-2.0, Copyright The Rust Project
+// Ported from rustfmt 1.11.0 (MIT OR Apache-2.0, Copyright The Rust Project
 // Developers): expr.rs, stmt.rs, range.rs.
 
 import { rsRewriteTraitAliasBounds } from "./items";
@@ -819,11 +819,26 @@ class ControlFlow {
     }
     const labelString = rewriteLabel(ctx, this.label);
     const lo = this.label >= 0 ? rsTokAt(ctx.f.t.hi, this.label) : this.lo;
-    const keyword = this.keyword;
+    let keyword = this.keyword;
     let afterKwd = 0;
-    // rustfmt 1.10 finds the whole keyword, `for await` included (a panic when
-    // spaced otherwise: the span lookup fails and the file is skipped).
-    afterKwd = ctx.spanAfter(lo, this.hi, rsTrim(this.keyword));
+    if (keyword === "for await") {
+      // `for await` is two tokens: each is found in turn, and whatever lies
+      // between them is kept.
+      const afterFor = ctx.spanAfter(lo, this.hi, "for");
+      const beforeAwait = ctx.optSpanBefore(afterFor, this.hi, "await");
+      const afterAwait = ctx.optSpanAfter(afterFor, this.hi, "await");
+      if (beforeAwait < 0 || afterAwait < 0) {
+        return null;
+      }
+      const kwd = rsCombineStrsWithMissingComments(ctx, "for", "await", afterFor, beforeAwait, shape, true);
+      if (kwd === null) {
+        return null;
+      }
+      keyword = kwd;
+      afterKwd = afterAwait;
+    } else {
+      afterKwd = ctx.spanAfter(lo, this.hi, rsTrim(keyword));
+    }
     const offset = add32(add32(rsLastLineWidth(keyword, cfg.tabSpaces), toI32(labelString.length)), 1);
     let patExprString = "";
     if (this.cond >= 0) {
@@ -992,9 +1007,7 @@ const toControlFlow = (ctx: RsCtx, e: i32, exprType: i32): ControlFlow | null =>
   const cf = new ControlFlow();
   cf.lo = rsNLo(ast, e);
   cf.hi = rsNHi(ast, e);
-  // rustfmt 1.10 rewrites a loop body without its inner attributes, which
-  // trim_spaces_after_opening_brace then skips over, dropping them; nishfmt
-  // writes them as a fn body's are.
+  // A loop body is rewritten with its inner attributes (to_control_flow).
   cf.withInner = rsExprBlockHasInnerAttr(ast, e);
   cf.isLoop = true;
   if (k === N_EX_FOR) {

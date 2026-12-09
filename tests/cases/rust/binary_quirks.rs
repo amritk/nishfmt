@@ -1,8 +1,7 @@
-// Behaviors of rustfmt 1.10.0 that look like bugs, kept by the port where
+// Behaviors of rustfmt 1.11.0 that look like bugs, kept by the port where
 // they keep the code. Where rustfmt drops some (an opaque type alias's `pub`
-// in an impl, a binder's attribute written as the fn pointer's parameters,
-// the attributes of parentheses in parentheses, `<>` in a macro's arguments,
-// a loop's inner attributes), nishfmt keeps it.
+// in an impl, the attributes of parentheses in parentheses, `<>` in a
+// macro's arguments), nishfmt keeps it.
 
 impl Bar {
     pub type Iter<'a> = impl Iterator<Item = u8> + 'a;

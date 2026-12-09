@@ -1,6 +1,6 @@
-// nonterminal_may_begin_with: a doc comment begins no expression, type or
-// pattern, so a macro argument starting with one is tried only as an item,
-// which fails, and the call is kept as written.
+// parse_macro_arg (rustfmt 1.11.0): a macro argument that starts with a doc
+// comment is tried as an expression too (nonterminal_may_begin_with alone
+// sends it to the item parse only), with the doc comments as its attributes.
 m!(
     /// A label.
     #[diagnostic::on_unimplemented(

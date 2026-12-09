@@ -1,6 +1,6 @@
 // Formatting closures.
 //
-// Ported from rustfmt 1.10.0 (MIT OR Apache-2.0, Copyright The Rust Project
+// Ported from rustfmt 1.11.0 (MIT OR Apache-2.0, Copyright The Rust Project
 // Developers): closures.rs.
 
 import {
@@ -61,7 +61,7 @@ import {
 import { RsShape, rsIndentStr } from "./shape";
 import { rsHasByte, rsLines } from "./str";
 import { rsRewriteBoundParams } from "./types";
-import { rsExprHasAttrs, rsExprInnerBlock, rsLeftMostSubExpr } from "./utils";
+import { rsExprHasAttrs, rsLeftMostSubExpr } from "./utils";
 import { add32, atI32, sub32 } from "../core/arr";
 
 /** rewrite_closure for closure expr `e`. */
@@ -192,36 +192,15 @@ const syntheticBlock = (ast: RsAst, body: i32, lo: i32, hi: i32): i32 => {
   return b;
 };
 
-/** Whether rustc's `attrs` of expression `e` hold an inner attribute: its block's, or its own (a match's). */
-const hasInnerAttr = (ast: RsAst, e: i32): boolean => {
-  const blk = rsExprInnerBlock(ast, e);
-  const owners = blk >= 0 ? [e, blk] : [e];
-  for (const n of owners) {
-    for (let i = 0; i < atI32(ast.atn, n); i++) {
-      if ((atI32(ast.fl, ast.attr(n, i)) & AT_INNER) !== 0) {
-        return true;
-      }
-    }
-  }
-  return false;
-};
-
 const rewriteClosureWithBlock = (ctx: RsCtx, body: i32, prefix: string, shape: RsShape): string | null => {
   const ast = ctx.ast;
   const leftMost = rsLeftMostSubExpr(ast, body);
   if (vetoBlock(ast, body) && !exprRequiresSemiToBeStmt(ast, leftMost)) {
     return null;
   }
-  // The synthetic block is visited with `body.attrs` as its inner
-  // attributes, and in rustc a block-like expression's attrs hold its
-  // block's inner ones (`while c { #![a] }`): visit_attrs pushes those, which
-  // lie inside the body, and the body's statement then asks for an inverted
-  // missed span, a panic (rustfmt #6209).
-  if (hasInnerAttr(ast, body)) {
-    ctx.f.broken = true;
-    ctx.f.why = "a closure body with inner attributes";
-    return null;
-  }
+  // The synthetic block spans from the body's first outer attribute; its
+  // inner attributes (`outer_attributes(&body.attrs)`, so none) are not
+  // pushed, and those of a block-like body (`while c { #![a] }`) stay in it.
   let lo = atI32(ast.lo, body);
   for (let i = 0; i < atI32(ast.atn, body); i++) {
     const a = ast.attr(body, i);

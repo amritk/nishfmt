@@ -1,7 +1,7 @@
 // Formatting top-level items: functions, structs, enums, traits, impls,
 // type aliases, statics, extern blocks; and `let` statements.
 //
-// Ported from rustfmt 1.10.0 (MIT OR Apache-2.0, Copyright The Rust Project
+// Ported from rustfmt 1.11.0 (MIT OR Apache-2.0, Copyright The Rust Project
 // Developers): items.rs, vertical.rs.
 
 import {
@@ -130,7 +130,6 @@ import {
   rsLoWithAttrs,
   rsPathSegmentsStr,
   rsRestrictionPathStr,
-  rsStrCut,
 } from "./utils";
 import { RsVisitor } from "./visitor";
 import { rsNA, rsNAtn, rsNB, rsNC, rsND, rsNE, rsNFl, rsNHi, rsNKind, rsNLn, rsNLo, rsNX, rsTokAt } from "./nodes";
@@ -1781,18 +1780,23 @@ const rewriteStatic = (ctx: RsCtx, item: i32, bi: i32, al: i32): string | null =
   const cfg = ctx.cfg;
   const isConst = rsNKind(ast, item) === N_CONST;
   const g = isConst ? rsNA(ast, item) : -1;
-  // rustfmt 1.10 does not format generic const items (generic_const_items): kept as written.
+  // rustfmt does not format a const item with a where clause: kept as written.
   // A bare `where` counts: rustc's WhereClause::is_empty needs no `where` token too.
-  if (
-    g >= 0 &&
-    (rsNLn(ast, rsNA(ast, g)) > 0 || (rsNFl(ast, rsNA(ast, g)) & WH_HAS_WHERE) !== 0 || rsNLn(ast, g) > 0)
-  ) {
+  if (g >= 0 && (rsNLn(ast, rsNA(ast, g)) > 0 || (rsNFl(ast, rsNA(ast, g)) & WH_HAS_WHERE) !== 0)) {
     return null;
   }
   const ty = rsNB(ast, item);
+  // rustfmt 1.11 formats a const's generics over the span from the name to
+  // the type, so a comment after the generics comes out before a second
+  // colon (`const Z : /* c */: u32`), which does not parse: nishfmt keeps
+  // such an item as written.
+  const nameHi = rsTokAt(ctx.f.t.hi, rsND(ast, item));
+  if (g >= 0 && rsContainsComment(ctx.snippet(rsNHi(ast, g), rsNLo(ast, ty)))) {
+    return null;
+  }
   let generics = "";
   if (g >= 0) {
-    const r = formatGenerics(ctx, g, BP_NONE, bi, al, rsTokAt(ctx.f.t.hi, rsND(ast, item)), rsNLo(ast, ty), bi);
+    const r = formatGenerics(ctx, g, BP_NONE, bi, al, nameHi, rsNLo(ast, ty), bi);
     if (r !== null) {
       generics = r;
     }
@@ -1878,12 +1882,12 @@ export const rsRewriteTypeAlias = (ctx: RsCtx, item: i32, bi: i32, al: i32, kind
   const lo = rsNLo(ast, item);
   const hi = rsNHi(ast, item);
   const rhsHi = ty >= 0 ? rsNHi(ast, ty) : rsNHi(ast, w);
-  // rustfmt 1.10 gives an opaque type in an impl no visibility
-  // (DEFAULT_VISIBILITY), writes `default` only in an impl, before the
-  // visibility, and never `final`; nishfmt writes all three, in rustc's
-  // order, added after the rest is laid out as rustfmt adds `default`.
+  // rustfmt gives an opaque type in an impl no visibility
+  // (DEFAULT_VISIBILITY); nishfmt keeps it.
   const visStr = rsFormatVisibility(ctx, rsNE(ast, item));
-  let result = `${visStr}type `;
+  const fl = rsNFl(ast, item);
+  const defaultness = (fl & IT_DEFAULT) !== 0 ? "default " : (fl & IT_FINAL) !== 0 ? "final " : "";
+  let result = `${visStr}${defaultness}type `;
   const identStr = rsIdentStr(ctx, rsND(ast, item));
   if (rsNLn(ast, g) === 0) {
     result = result + identStr;
@@ -1974,11 +1978,6 @@ export const rsRewriteTypeAlias = (ctx: RsCtx, item: i32, bi: i32, al: i32, kind
   }
   if (kind < 0) {
     return null;
-  }
-  const fl = rsNFl(ast, item);
-  const defaultness = (fl & IT_DEFAULT) !== 0 ? "default " : (fl & IT_FINAL) !== 0 ? "final " : "";
-  if (defaultness.length !== 0 && result.startsWith(visStr)) {
-    return `${visStr}${defaultness}${rsStrCut(result, toI32(visStr.length), toI32(result.length))};`;
   }
   return result + ";";
 };

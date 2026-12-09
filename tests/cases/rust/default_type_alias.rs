@@ -1,6 +1,6 @@
-// rustfmt 1.10.0 prints `default` on an impl's associated type only, and lays the
-// type out before adding it (so the first line may pass max_width); an item, a trait
-// item and a foreign item lose it (rewrite_type_alias), and nishfmt keeps it.
+// rustfmt 1.11.0 lays a type alias out with its `default` (rewrite_ty), so the
+// first line stays within max_width; 1.10.0 added it afterwards, on an impl's
+// associated type only.
 impl<T> Trait for Wrapper<T> {
     default type Output = SomeLongTypeName<AnotherQuiteLongTypeName, YetAnotherVeryLongTypeName, FinalTypeNameHereXYZabcd>;
 }

@@ -3,7 +3,7 @@
 // format_code_in_doc_comments off, so comments are re-indented, not
 // rewrapped), with its char classifier, line classes and comment/code slices.
 //
-// Ported from rustfmt 1.10.0 (MIT OR Apache-2.0, Copyright The Rust Project
+// Ported from rustfmt 1.11.0 (MIT OR Apache-2.0, Copyright The Rust Project
 // Developers): comment.rs, utils.rs.
 
 import { add32, atI32, atU8, growI32, sub32 } from "../core/arr";
@@ -342,8 +342,13 @@ export class RsCharScan {
           st = S_RAW_STRING_PREFIX;
           arg = 0;
         } else if (c1 === 35) {
-          // rustfmt 1.10 takes any `r#` for a raw string prefix (raw identifiers too).
-          const isRaw = true;
+          // is_raw_string_prefix: `r#` opens a raw string only if its `#`s end
+          // in a `"`; a raw identifier (`r#struct`) stays normal code.
+          let q = next8(src, p1, n);
+          while (q >= 0 && q < n && at8(src, q) === 35) {
+            q = next8(src, q, n);
+          }
+          const isRaw = q >= 0 && q < n && at8(src, q) === 34;
           if (isRaw) {
             kind = K_IN_STRING;
             st = S_RAW_STRING_PREFIX;
@@ -1111,9 +1116,9 @@ const lightRewriteComment = (orig: string, bi: i32, al: i32, cfg: RsConfig, isDo
     const fnw = rsTrimStartLen(l);
     let left = "";
     if (fnw < toI32(l.length)) {
-      // rustfmt 1.10 keeps the whitespace char before a leading `*` (none at column 0).
-      if (fnw >= 0 && l.charCodeAt(fnw) === 42 && fnw > 0) {
-        left = rsSliceStr(l, fnw - 1, toI32(l.length));
+      // A leading `*` gets one space before it, to align with the `*` in `/*`.
+      if (fnw >= 0 && l.charCodeAt(fnw) === 42) {
+        left = " " + rsSliceStr(l, fnw, toI32(l.length));
       } else {
         left = rsSliceStr(l, fnw, toI32(l.length));
       }

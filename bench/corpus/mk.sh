@@ -16,8 +16,8 @@
 # Tools, each from the environment or PATH: clang-format 23.1.5; $GJF and $KTFMT,
 # the google-java-format 2.0.0 (run on JDK 21) and ktfmt 0.65
 # all-dependencies jars (required for java and kt); rubocop 1.92.3;
-# $SWIFTFORMAT (swiftformat 0.64.7); $RUSTFMT (rustfmt 1.10.0, default
-# `rustfmt +1.99.1`); $DART (Dart SDK 3.14.1);
+# $SWIFTFORMAT (swiftformat 0.64.7); $RUSTFMT (rustfmt 1.11.0, default
+# `rustfmt +1.100.1`); $DART (Dart SDK 3.14.1);
 # $CSHARPIER (csharpier 1.4.0).
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -33,7 +33,7 @@ if { [ "$lang" = java ] && [ -z "$GJF" ]; } || { [ "$lang" = kt ] && [ -z "$KTFM
 fi
 DART=${DART:-dart}
 CSHARPIER=${CSHARPIER:-csharpier}
-export RUSTFMT=${RUSTFMT:-rustfmt +1.99.1}
+export RUSTFMT=${RUSTFMT:-rustfmt +1.100.1}
 case $lang in
   cpp) pat=(-name '*.cpp' -o -name '*.cc' -o -name '*.cxx' -o -name '*.hpp' -o -name '*.hh' -o -name '*.hxx' -o -name '*.h') ;;
   java) pat=(-name '*.java') ;;

@@ -1,5 +1,5 @@
 """Regenerates src/rust/uwidth_table.ts from unicode-width 0.1.14, the crate
-rustfmt 1.10.0 measures display width with.
+rustfmt 1.11.0 measures display width with.
 
     python3 -I tools/rust/uwidth/mk.py <unicode-width-0.1.14 directory>
 

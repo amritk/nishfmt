@@ -1,6 +1,6 @@
 // Formatting patterns.
 //
-// Ported from rustfmt 1.10.0 (MIT OR Apache-2.0, Copyright The Rust Project
+// Ported from rustfmt 1.11.0 (MIT OR Apache-2.0, Copyright The Rust Project
 // Developers): patterns.rs.
 
 import {
@@ -149,7 +149,7 @@ export const rsRewritePat = (ctx: RsCtx, p: i32, shape: RsShape): string | null 
   if (k === N_PAT_RANGE) {
     const f = atI32(ast.fl, p);
     const delim = (f & RANGE_CLOSED) !== 0 ? "..=" : (f & RANGE_DOTDOTDOT) !== 0 ? "..." : "..";
-    // rustfmt 1.10.0 formats range patterns with range.rs, as range expressions.
+    // rustfmt (since 1.10.0) formats range patterns with range.rs, as range expressions.
     return rsRewriteRange(ctx, shape, atI32(ast.a, p), atI32(ast.b, p), delim);
   }
   if (k === N_PAT_REF) {
@@ -418,10 +418,11 @@ const rewritePatField = (ctx: RsCtx, f: i32, shape: RsShape): string | null => {
     }
     s = `${idStr}:\n${rsIndentStr(ctx.cfg, nested.bi, nested.al)}${r}`;
   }
-  // rustfmt 1.10 takes the missing span up to the pattern, so it covers
-  // `ident:` too, which a comment there writes a second time; nishfmt takes
-  // it up to the field's name, and a comment after the name's `:` goes
-  // between the two.
+  // rustfmt takes the missing span from the last attribute to the field's
+  // name, so a comment after the name's `:` is in no span; nishfmt puts it
+  // between the two. With no attribute the span runs from the pattern back
+  // to the name and covers `ident:`, which a comment there writes a second
+  // time (the field is then kept as written).
   if (na === 0) {
     return rsCombineStrsWithMissingComments(ctx, attrsStr, s, hiPos, atI32(ast.lo, pat), nested, false);
   }

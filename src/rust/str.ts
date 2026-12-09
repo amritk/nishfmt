@@ -2,7 +2,7 @@
 // display width. Strings are UTF-8 bytes; every offset is a byte offset, as
 // in Rust.
 //
-// For rustfmt 1.10.0 (MIT OR Apache-2.0, Copyright The Rust Project Developers).
+// For rustfmt 1.11.0 (MIT OR Apache-2.0, Copyright The Rust Project Developers).
 
 import { fault } from "../core/fault";
 import { rsUnicodeStrWidth } from "./uwidth";

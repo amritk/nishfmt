@@ -14,7 +14,7 @@ says how to rebuild them and rerun the comparisons.
 | Kotlin | ktfmt | 0.65, with-dependencies jar (from the GitHub release; Maven Central stops at 0.64), run with `--kotlinlang-style` | `$KTFMT` |
 | Ruby | RuboCop | 1.92.3 | `rubocop` on PATH |
 | Swift | SwiftFormat | 0.64.7 | `$SWIFTFORMAT`, else `swiftformat` |
-| Rust | rustfmt | 1.10.0 (Rust 1.99.1) | `$RUSTFMT`, else `rustfmt +1.99.1` |
+| Rust | rustfmt | 1.11.0 (Rust 1.100.1) | `$RUSTFMT`, else `rustfmt +1.100.1` |
 | Dart | `dart format` | Dart SDK 3.14.1 (dart_style 3.1.14-wip at 5a9534fad9ff) | `$DART`, else `dart` |
 | C# | CSharpier | 1.4.0 | `$CSHARPIER`, else `csharpier` |
 
@@ -266,39 +266,49 @@ own `rustfmt.toml`. rustfmt never finishes one file,
 echo "rust rust-lang/rust 82fc18122e80aeba09c437f77928b43910fd148c" > /tmp/rustc.txt
 export REPOLIST=/tmp/rustc.txt REPOS=bench/work/repos-rustc CORPUS=bench/work/corpus-rustc
 bash bench/corpus/fetch.sh
-RUSTFMT="timeout 60 rustfmt +1.99.1" bash bench/corpus/mk.sh rust
+RUSTFMT="timeout 60 rustfmt +1.100.1" bash bench/corpus/mk.sh rust
 bash bench/corpus/cmp.sh dist/nishfmt rust
 bash bench/corpus/verify-rust.sh
 ```
 
-`verify-rust.sh` checks nishfmt's output with rustfmt 1.10.0 itself, file by
+`verify-rust.sh` checks nishfmt's output with rustfmt 1.11.0 itself, file by
 file through stdin: what passes, what rustfmt would still change (split into
 files nishfmt skipped and files it formatted), and any file rustfmt rejects
 that nishfmt changed although rustfmt rejects its source too. nishfmt may
 format such a file where rustc goes on from the error with the tree of a file
 rustfmt formats (see "Errors rustc goes on from" in `tools/rust/NOTES.md`):
-each one listed must then hold rustfmt's output for that file. On 2026-12-02, at 7926cf8, nishfmt's output is identical to rustfmt's
-on all 38,126 files rustfmt formats, and nishfmt skips none of them but
-the nested closures file (rustfmt does not finish it either). Of those,
-38,065 pass; 36 rustfmt would change again (it is not idempotent on them);
-and on 25 rustfmt rejects its own output (its formatting breaks them, as in
-`tests/pretty/where-clauses.rs`), which nishfmt reproduces byte for byte. No file rustfmt rejects was changed.
+each one listed must then hold rustfmt's output for that file.
+
+On 2026-12-08, with rustfmt 1.11.0, rustfmt formats 38,127 of the files,
+and nishfmt's output is identical to rustfmt's on 37,733 of them. The other
+394 are files where rustfmt's output changes what the code does or drops a
+comment or an attribute (`pub(in ::core)` becomes `pub(in core)`, a
+`//~ ERROR` comment in a where clause is lost). nishfmt skips 357 of them,
+whose layout its code check (`src/rust/samecode.ts`) finds would change
+the code, and keeps the code in the other 37. `verify-rust.sh` then counts
+37,702 files that pass and 420 that rustfmt would change: the 357 skipped
+ones and 63 that nishfmt formatted, 28 of which hold rustfmt's own output
+(rustfmt is not idempotent on them). It rejects 1,897: the 1,892 it
+rejects as found, and 5 that hold rustfmt's own output, which it rejects
+(its formatting breaks them). It does not finish one, the nested closures
+file. nishfmt formats 43 of the files
+whose source rustfmt rejects, the same 43 as before the move to 1.11.0.
 
 To time it, leave out the 11 files rustfmt hangs on (the one above, and the
 10 under `src/tools/rustfmt/tests/{source,target}/cfg_select/`, which hang
 only when rustfmt is given their paths) from a copy of `raw/` under another
-`$CORPUS`, and run `time.sh` on it. On a 4-core container (Intel Xeon, 2.3
-GHz, x86_64), 39,998 files (130 MB), at d1399dc:
+`$CORPUS`, and run `time.sh` on it. On a 4-core container (Intel Xeon, 2.1
+GHz, x86_64), 39,998 files (130 MB), on 2026-12-08, with rustfmt 1.11.0:
 
 ```
 rust: 39998 files, 130 MB
-  machine  Intel(R) Xeon(R) Processor @ 2.30GHz, 4 cores, x86_64
-  tools    nishfmt 0.3.0, rustfmt 1.10.0-stable (58cf8f9c35 2026-10-13)
+  machine  Intel(R) Xeon(R) Processor @ 2.10GHz, 4 cores, x86_64
+  tools    nishfmt 0.5.1, rustfmt 1.11.0-stable (20ddd01716 2026-11-25)
 
                          4 cores                      1 core
-  nishfmt                2.78 s (2.71-2.94, n=5)      9.67 s (9.10-10.31, n=5)
-  rustfmt                15.00 s (n=1)                59.07 s (n=1)
-  nishfmt is faster by   5.4x                         6.1x
+  nishfmt                6.42 s (6.33-6.45, n=5)      16.50 s (16.27-16.70, n=5)
+  rustfmt                19.03 s (n=1)                76.09 s (n=1)
+  nishfmt is faster by   3.0x                         4.6x
 ```
 
 nishfmt's times are medians of five interleaved runs; rustfmt runs once on

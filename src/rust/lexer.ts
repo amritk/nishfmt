@@ -5,7 +5,7 @@
 // since rustc turns them into attributes.
 //
 // Ported from rustc_lexer and rustc_parse (MIT OR Apache-2.0, Copyright The
-// Rust Project Developers), for rustfmt 1.10.0 (MIT OR Apache-2.0, Copyright
+// Rust Project Developers), for rustfmt 1.11.0 (MIT OR Apache-2.0, Copyright
 // The Rust Project Developers).
 
 import { add32, growI32, newI32s, newU8s, sub32 } from "../core/arr";

@@ -3,7 +3,7 @@
 // rustc would refuse to parse; formatting is then skipped.
 //
 // Ported from rustc_parse (MIT OR Apache-2.0, Copyright The Rust Project
-// Developers), for rustfmt 1.10.0 (MIT OR Apache-2.0, Copyright The Rust
+// Developers), for rustfmt 1.11.0 (MIT OR Apache-2.0, Copyright The Rust
 // Project Developers).
 
 import { add32, atI32, growI32, sub32 } from "../core/arr";
@@ -3133,16 +3133,18 @@ export class RsParser {
       }
       return this.fin(g);
     }
-    // rustc 1.99 parses the inputs as params with an optional name (the
-    // feature gate named_fn_trait_parameters is checked after parsing);
-    // attributes and `...` there are errors.
+    // rustc parses the inputs as params with an optional name (the feature
+    // gate named_fn_trait_parameters is checked after parsing), the first of
+    // which may be a self param; attributes and `...` there are errors.
     const mark = this.sp;
+    let first = true;
     while (!this.failed && !this.is(T_RPAREN)) {
       if (this.is(T_POUND) || this.is(T_DOTDOTDOT)) {
         this.fail();
         return -1;
       }
-      this.push(this.parseParam(false, false));
+      this.push(this.parseParam(first, false));
+      first = false;
       if (!this.eat(T_COMMA)) {
         break;
       }
