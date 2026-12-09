@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.6.0](https://github.com/amritk/nishfmt/compare/v0.5.1...v0.6.0) (2026-12-09)
+
+
+### Features
+
+* **ruby:** follow Style/StringLiterals' EnforcedStyle: double_quotes ([9c66479](https://github.com/amritk/nishfmt/commit/9c66479f31138c46f2455d3b56bc1390c10cfcd7))
+* **rust:** match rustfmt 1.11.0 ([#106](https://github.com/amritk/nishfmt/issues/106)) ([15021d6](https://github.com/amritk/nishfmt/commit/15021d6eb5bd42918633f8514f527908a29efe6d))
+
+
+### Bug Fixes
+
+* **ruby:** run a config-disabled cop only after the enable that opts it in ([9c66479](https://github.com/amritk/nishfmt/commit/9c66479f31138c46f2455d3b56bc1390c10cfcd7))
+* **rust:** give rustfmt's settled layout in one run where a macro falls back ([#105](https://github.com/amritk/nishfmt/issues/105)) ([f64451f](https://github.com/amritk/nishfmt/commit/f64451fcdbbe46227b998af590d16e5b56faed5d))
+
 ## [0.5.1](https://github.com/amritk/nishfmt/compare/v0.5.0...v0.5.1) (2026-12-07)
 
 
