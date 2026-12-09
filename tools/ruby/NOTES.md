@@ -14,6 +14,7 @@ from `rubocop -a` 1.92.3.
 | `proj-syntax` | a file that does not parse: left untouched, exit 1 |
 | `proj-styles`, `proj-target32` | configurations nishfmt does not hold (changed parameters, TargetRubyVersion 3.2): skipped with the reason, exit 1 |
 | `proj-script` | Lint/ScriptPermission: `chmod +x`, its offense kept only when no later pass corrects, and a named file with a Ruby shebang and no extension formatted as Ruby |
+| `proj-directive-disabled-cop` | a `disable`/`enable` pair, `push`/`pop` and a lone `enable` for a cop the configuration disables: Lint/RedundantCopDisableDirective removes the `disable`, and the cop, opted in by the `enable`, corrects only after it |
 | `proj-walk` | a directory walk: AllCops `Include` merged by `inherit_mode`, `Exclude`, a hidden directory, `vendor/`, a shebang script, and `.gitignore` not read (`d.rb` is added with `git add -f`) |
 
 ### Guard cases
@@ -160,6 +161,15 @@ read as written, `=begin`/`=end` counted, pieces not split at `#`, and
 empty pieces counted. `lint_redundant_cop_enable_directive_text_after.rb`
 (already a case) faults when the text after a directive's cops is not
 counted, the one mutation the other guard passes.
+
+## Directive comments and config-disabled cops
+
+CommentConfig#inject_disabled_cops_directives models each cop the
+configuration does not enable (Registry#disabled_names: Enabled false, or
+pending and not enabled) as a `disable` before the first line. A cop opted in
+by an `enable` (`opted_in_by`, Team's `mobilize`) therefore runs only from
+that `enable` on. `RbSource.useConfigState` analyzes the directives again with
+the file's cop states, line 0 standing for -Infinity.
 
 ## The work bound
 

@@ -1,0 +1,13 @@
+# frozen_string_literal: true
+
+# Doc.
+class D
+  def call(value, &blk)
+    value
+  end
+  # rubocop:enable Lint/UnusedMethodArgument
+
+  def other(value)
+    value
+  end
+end

@@ -273,7 +273,7 @@ const rbPassCops = (e: RubyEngine, rs: RbSource): boolean => {
   if (cfg === null) {
     return true;
   }
-  rs.cfgState = cfg.state;
+  rs.useConfigState(cfg.state);
   e.team.cfgRun = cfg.run;
   e.team.cfgNoFix = cfg.noFix;
   if (!rs.hasDirectiveText || rs.commS.length === 0) {

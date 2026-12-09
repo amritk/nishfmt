@@ -1,0 +1,22 @@
+# frozen_string_literal: true
+
+# Doc.
+module C
+  def self.a(x) = 1
+
+  # rubocop:enable Lint/UnusedMethodArgument
+  def self.b(_y) = 2
+
+  # rubocop:disable Lint/UnusedMethodArgument
+  def self.c(z) = 3
+  # rubocop:enable Lint/UnusedMethodArgument
+
+  def self.d(_w) = 4
+
+  # rubocop:push
+  # rubocop:disable Lint/UnusedMethodArgument
+  def self.e(v) = 5
+  # rubocop:pop
+
+  def self.f(_u) = 6
+end

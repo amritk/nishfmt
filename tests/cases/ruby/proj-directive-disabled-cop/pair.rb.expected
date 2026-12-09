@@ -1,0 +1,7 @@
+# frozen_string_literal: true
+
+# Doc.
+module B
+  def self.eq(other) = true
+  # rubocop:enable Lint/UnusedMethodArgument
+end
