@@ -1,0 +1,5 @@
+# frozen_string_literal: false
+
+text = ""
+copy = String.new("")
+puts text, copy, "done"

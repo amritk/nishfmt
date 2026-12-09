@@ -1,0 +1,16 @@
+# frozen_string_literal: true
+
+lower = "single"
+upper = %(double)
+bare = %(plain)
+apostrophe = "it's"
+quotes = %(say "hi")
+lower_quotes = 'say "hi"'
+not_code = 'x #{y}'
+tab = %(a\tb)
+interpolated = %(#{lower} b)
+single_quoted = "'quoted'"
+words = %w[a b c]
+symbols = %i[a b]
+puts lower, upper, bare, apostrophe, quotes, lower_quotes, not_code, tab, interpolated, single_quoted
+puts words, symbols

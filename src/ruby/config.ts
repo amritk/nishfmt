@@ -10,12 +10,14 @@
 // What nishfmt cannot follow makes `ok` false, with the reason in `why`, and
 // the file is left untouched: a TargetRubyVersion other than 3.3, a cop the
 // port does not implement that the configuration turns on, a parameter it
-// does not implement set to anything but its default, a disabled cop whose
-// enabled state another cop reads, plugins, ERB, remote files, Regexp
-// patterns, and YAML outside what cfgval.ts reads. Settings outside the
-// project (~/.rubocop.yml, XDG_CONFIG_HOME, RUBOCOP_OPTS,
-// RUBOCOP_TARGET_RUBY_VERSION, a `.rubocop` options file) are not read, so a
-// developer's own settings never change what nishfmt writes.
+// does not implement set to anything but its default (EnforcedStyle of
+// Style/StringLiterals and StringLiteralsInInterpolation is followed, see
+// rbcFollowedParam), a disabled cop whose enabled state another cop reads,
+// plugins, ERB, remote files, Regexp patterns, and YAML outside what
+// cfgval.ts reads. Settings outside the project (~/.rubocop.yml,
+// XDG_CONFIG_HOME, RUBOCOP_OPTS, RUBOCOP_TARGET_RUBY_VERSION, a `.rubocop`
+// options file) are not read, so a developer's own settings never change
+// what nishfmt writes.
 //
 // Ported from RuboCop 1.92.3 (MIT License, Copyright (c) 2012-24 Bozhidar
 // Batsov).
@@ -79,7 +81,7 @@ const RBC_ENABLE_READ: string =
   "Layout/ParameterAlignment,Layout/SpaceInLambdaLiteral,Layout/SpaceInsideArrayLiteralBrackets," +
   "Layout/SpaceInsideParens,Lint/AssignmentInCondition,Lint/SafeNavigationChain," +
   "Style/FrozenStringLiteralComment,Style/GuardClause,Style/MultilineMemoization,Style/NilComparison," +
-  "Style/ParenthesesAroundCondition,Style/SingleLineMethods,Style/StringLiterals,Style/SymbolArray," +
+  "Style/ParenthesesAroundCondition,Style/SingleLineMethods,Style/SymbolArray," +
   "Style/WordArray";
 
 /**
@@ -121,6 +123,16 @@ export class RbFileConfig {
   noFix: Set<string>;
   /** Of those, the cops whose Severity is info: their offenses do not fail the run. */
   info: Set<string>;
+  /** Style/StringLiterals' EnforcedStyle is double_quotes (the cop's own style). */
+  slDouble: boolean = false;
+  /** Style/StringLiteralsInInterpolation's EnforcedStyle is double_quotes. */
+  sliDouble: boolean = false;
+  /**
+   * StringLiteralsHelp#enforce_double_quotes?, which other cops read: the
+   * style of Style/StringLiterals when it is enabled (Config#for_enabled_cop,
+   * whatever the file's Include and Exclude), else single quotes.
+   */
+  dqPreferred: boolean = false;
   /** Every registered cop's state, for directive comments: 0 enabled, 1 disabled, 2 pending and not enabled. */
   state: Map<string, i32>;
   /** The file's absolute path, as RuboCop names it (File.expand_path). */
@@ -1035,7 +1047,7 @@ const rbcChangedParam = (env: RbcEnv, name: string, eff: RbCv): string => {
   const ei = eff.items;
   for (let j = 0; j < ek.length && j < ei.length; j++) {
     const k = ek[j];
-    if (rbcInList(RBC_NEUTRAL_KEYS, k)) {
+    if (rbcInList(RBC_NEUTRAL_KEYS, k) || rbcFollowedParam(name, k, ei[j])) {
       continue;
     }
     if (rbcDiffers(ei[j], cvGet(d, k))) {
@@ -1051,6 +1063,17 @@ const rbcChangedParam = (env: RbcEnv, name: string, eff: RbCv): string => {
   }
   return "";
 };
+
+/**
+ * A parameter the port follows at any of its values: EnforcedStyle of
+ * Style/StringLiterals and Style/StringLiteralsInInterpolation, either of
+ * their SupportedStyles (a String, as `style` and enforce_double_quotes?
+ * both read it).
+ */
+const rbcFollowedParam = (name: string, k: string, v: RbCv): boolean =>
+  (name === "Style/StringLiterals" || name === "Style/StringLiteralsInInterpolation") &&
+  k === "EnforcedStyle" &&
+  (cvIsStr(v, "single_quotes") || cvIsStr(v, "double_quotes"));
 
 /** Fills `cfg` for the file at absolute path `file`, read with configuration `rc`. */
 const rbcDecide = (env: RbcEnv, rc: RbcResolved, file: string): void => {
@@ -1079,6 +1102,15 @@ const rbcDecide = (env: RbcEnv, rc: RbcResolved, file: string): void => {
     cfg.refuse(`TargetRubyVersion ${tv}`);
     return;
   }
+  // The quote styles (rbcFollowedParam): each cop's own, and the one
+  // StringLiteralsHelp reads for other cops, from for_enabled_cop.
+  const sl = rbcForCop(env, rc, "Style/StringLiterals");
+  cfg.slDouble = cvIsStr(cvGet(sl, "EnforcedStyle"), "double_quotes");
+  cfg.dqPreferred = cfg.slDouble && cvTruthy(cvGet(sl, "Enabled"));
+  cfg.sliDouble = cvIsStr(
+    cvGet(rbcForCop(env, rc, "Style/StringLiteralsInInterpolation"), "EnforcedStyle"),
+    "double_quotes",
+  );
   // Department-level parameters reach every cop of the department (for_badge).
   const uk = rc.user.keys;
   const ui = rc.user.items;

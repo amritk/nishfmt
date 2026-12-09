@@ -1,4 +1,4 @@
-// Style/EmptyLiteral (Style/StringLiterals: single_quotes).
+// Style/EmptyLiteral (either quote style of Style/StringLiterals).
 //
 // Ported from RuboCop 1.92.3 (MIT License, Copyright (c) 2012-24 Bozhidar
 // Batsov).
@@ -209,6 +209,8 @@ export const ssxLeadingCommentLinesEnd = (src: RbSource): i32 => {
 
 export class CopStyleEmptyLiteral {
   c: RbCop;
+  /** StringLiteralsHelp#enforce_double_quotes? (RbFileConfig.dqPreferred). */
+  double: boolean = false;
 
   constructor() {
     this.c = new RbCop("Style/EmptyLiteral");
@@ -253,7 +255,8 @@ export class CopStyleEmptyLiteral {
       if (isArr) {
         k.replace(a.exS(n), a.exE(n), "[]");
       } else if (isStr) {
-        k.replace(a.exS(n), a.exE(n), "''");
+        // preferred_string_literal
+        k.replace(a.exS(n), a.exE(n), this.double ? '""' : "''");
       } else {
         // first_argument_unparenthesized?
         const p = src.parent(n);

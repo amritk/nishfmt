@@ -328,6 +328,21 @@ export class RbSource {
 
   // ---- Directives (CommentConfig) ------------------------------------------------------
 
+  /**
+   * Takes each cop's state under the file's configuration (RbFileConfig.state)
+   * and analyzes the directives again with it, the cops it disables injected.
+   */
+  useConfigState(state: Map<string, i32>): void {
+    this.cfgState = state;
+    if (!this.valid || !this.hasDirectiveText) {
+      return;
+    }
+    this.dirNames = [];
+    this.dirFrom = [];
+    this.dirTo = [];
+    this.analyzeDirectives();
+  }
+
   /** CommentConfig#analyze: the disabled line ranges of every cop. */
   private analyzeDirectives(): void {
     if (!rbHasRubocop(this.pts)) {
@@ -346,6 +361,19 @@ export class RbSource {
     const start: i32[] = [];
     for (let i = 0; i < nc; i++) {
       start.push(-1);
+    }
+    // inject_disabled_cops_directives: a cop the configuration does not
+    // enable (Registry#disabled_names) is disabled from before the first
+    // line, as by a `disable` there (line 0 stands for -Infinity), so that
+    // only an `enable` opts it in, and only after its line.
+    const cst = this.cfgState;
+    if (cst !== null) {
+      for (let i = 0; i < nc && i < all.length && i < start.length; i++) {
+        const v = cst.get(all[i]);
+        if (v !== undefined && v !== 0 && i < start.length) {
+          start[i] = 0;
+        }
+      }
     }
     const stack: i32[][] = [];
     const commS = this.commS;
