@@ -13,7 +13,8 @@
 #
 #   mk.sh cpp|java|kt|rb|swift|rust|dart|cs
 #
-# Tools, each from the environment or PATH: clang-format 23.1.5; $GJF and $KTFMT,
+# Tools, each from the environment or PATH, on the runtimes docs/benchmarks.md
+# names: clang-format 23.1.5; $GJF and $KTFMT,
 # the google-java-format 2.0.0 (run on JDK 21) and ktfmt 0.65
 # all-dependencies jars (required for java and kt); rubocop 1.92.3;
 # $SWIFTFORMAT (swiftformat 0.64.7); $RUSTFMT (rustfmt 1.11.0, default

@@ -92,7 +92,8 @@ the checkout before running a gate: `pip install clang-format==23.1.5`,
 `rustup toolchain install 1.100.1 --component rustfmt`, the Dart SDK 3.14.1
 zip from storage.googleapis.com/dart-archive, SwiftFormat 0.64.7's
 `swiftformat_linux.zip` from its GitHub release, `gem install rubocop -v
-1.92.3`. A PR names the base binary it compared against by the main SHA it
+1.92.3`, on the runtimes that page names (JDK 21.0.13.1, Ruby 3.3.14 and .NET
+10.0.16 or later patches: the earlier ones have known CVEs). A PR names the base binary it compared against by the main SHA it
 was built from.
 
 **Read a check's exit status, never its piped tail.** `npm run lint | tail`
