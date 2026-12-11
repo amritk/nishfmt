@@ -55,7 +55,12 @@ const dtDevRun = (job: DtDevJob): DtDevRoot => {
 export const main = (): i32 => {
   const path = process.argv[1];
   if (path === "-prof") {
-    const list = readFileSync(process.argv[2]);
+    const read = readFileSync(process.argv[2]);
+    if (read.isErr()) {
+      console.error(`cannot read ${process.argv[2]}`);
+      return 2;
+    }
+    const list: string = read.value;
     let start = 0;
     let files = 0;
     const t0 = monotonicNanos();
