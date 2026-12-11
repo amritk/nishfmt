@@ -22,7 +22,10 @@ import { fault, faulted } from "../core/fault";
  * The file at `path` as text, or null when it cannot be read. Its readers
  * cut their strings from the text and scan its bytes (dtcBytesOf).
  */
-const dtcReadText = (path: string): string | null => readFileSyncOrNull(path);
+const dtcReadText = (path: string): string | null => {
+  const read = readFileSync(path);
+  return read.isErr() ? null : read.value;
+};
 
 /** The bytes of `s`, one element a byte. */
 const dtcBytesOf = (s: string): u8[] => {

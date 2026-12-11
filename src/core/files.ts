@@ -37,11 +37,11 @@ const ignoreLine = (line: string, into: Ignore): void => {
 };
 
 const readIgnore = (dir: string, into: Ignore): void => {
-  const read = readFileSyncOrNull(`${dir}/.gitignore`);
-  if (read === null) {
+  const read = readFileSync(`${dir}/.gitignore`);
+  if (read.isErr()) {
     return;
   }
-  const text: string = read;
+  const text: string = read.value;
   let a = 0;
   for (let i = 0; i < text.length; i++) {
     if (text.charCodeAt(i) === 10) {

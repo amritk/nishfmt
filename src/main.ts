@@ -552,7 +552,7 @@ const chmodX = (path: string, data: u8[], len: i32): void => {
     console.error(`nishfmt: cannot chmod +x ${path}`);
     return;
   }
-  if (writeFileSyncMode(real, String.fromBytes(data, 0, len), (mode & 0o777) | 0o111) < 0) {
+  if (writeFileSync(real, String.fromBytes(data, 0, len), (mode & 0o777) | 0o111).isErr()) {
     console.error(`nishfmt: cannot chmod +x ${path}`);
   }
 };
@@ -630,14 +630,16 @@ const logEntry = (
   failed: i32,
 ): void => {
   if (log.length !== 0) {
-    appendFileSync(log, `${at} ${files} ${changed} ${skipped} ${bytes} ${faulted} ${failed}\n`);
+    appendFileSync(log, `${at} ${files} ${changed} ${skipped} ${bytes} ${faulted} ${failed}\n`).expect(
+      `nishfmt: cannot write ${log}`,
+    );
   }
 };
 
 /** Entry `at`, `path`, is a directory: logged as `<at> 0 0 0 0 0 0 d`, and kept in `dirs`. */
 const logDir = (log: string, at: i32, path: string, dirs: string[]): void => {
   if (log.length !== 0) {
-    appendFileSync(log, `${at} 0 0 0 0 0 0 d\n`);
+    appendFileSync(log, `${at} 0 0 0 0 0 0 d\n`).expect(`nishfmt: cannot write ${log}`);
   }
   dirs.push(path);
 };
@@ -858,11 +860,11 @@ const chunkEnd = (at: i32, nf: i32, jobs: i32): i32 => {
 };
 
 const runWorker = (cli: Cli): i32 => {
-  const list = readFileSyncOrNull(cli.worker);
-  if (list === null) {
+  const list = readFileSync(cli.worker);
+  if (list.isErr()) {
     return 2;
   }
-  const text: string = list;
+  const text: string = list.value;
   const files: string[] = [];
   let a = 0;
   const n = toI32(text.length);
@@ -939,11 +941,11 @@ const parseNum = (s: string, a: i32, b: i32): i32 => {
  * does not count.
  */
 const readLog = (path: string, files: string[], done: u8[], into: Stats, dirs: string[]): void => {
-  const text = readFileSyncOrNull(path);
-  if (text === null) {
+  const text = readFileSync(path);
+  if (text.isErr()) {
     return;
   }
-  const s: string = text;
+  const s: string = text.value;
   // A line's fields: the entry, then the files, changed, skipped, bytes,
   // faulted and failed files it added.
   let v0 = 0;
@@ -1108,7 +1110,7 @@ const runRound = (run: Run, files: string[], jobs: i32): void => {
     const status = w[1];
     // The worker that exited, unless a replacement takes its place.
     let replaced = false;
-    if (status !== 0 && chunks > 0 && readFileSyncOrNull(lastChunk) === null) {
+    if (status !== 0 && chunks > 0 && readFileSync(lastChunk).isErr()) {
       chunks--;
       replaced = startWorker(run, listPath, logs, jobs) > 0;
     }
