@@ -197,7 +197,7 @@ class RbcEnv {
 }
 
 /** File.exist?. */
-const rbcExists = (path: string): boolean => readFileSyncOrNull(path) !== null || isDirectorySync(path);
+const rbcExists = (path: string): boolean => readFileSync(path).isOk() || isDirectorySync(path);
 
 /** FileFinder's traversal: `name` in `start` and each directory above it, up to `stop` ("" for the root). */
 const rbcFindUpwards = (name: string, start: string, stop: string, last: boolean): string => {
@@ -319,11 +319,12 @@ const rbcLoadFile = (env: RbcEnv, path: string): RbCv | null => {
     env.cfg.refuse("inherit_from nested too deeply");
     return null;
   }
-  const text = readFileSyncOrNull(path);
-  if (text === null) {
+  const read = readFileSync(path);
+  if (read.isErr()) {
     env.cfg.refuse(`Configuration file not found: ${path}`);
     return null;
   }
+  const text: string = read.value;
   if (text.indexOf("<%") >= 0) {
     env.cfg.refuse(`ERB in ${path}`);
     return null;
@@ -918,10 +919,11 @@ const rbcVersionFile = (path: string, form: i32): string => {
   if (path.length === 0) {
     return "";
   }
-  const text = readFileSyncOrNull(path);
-  if (text === null) {
+  const read = readFileSync(path);
+  if (read.isErr()) {
     return "";
   }
+  const text: string = read.value;
   // A newline after the last line, so that each line ends in one.
   const t = `${text}\n`;
   let inRuby = false;

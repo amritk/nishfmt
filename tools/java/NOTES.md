@@ -17,6 +17,8 @@ range, and 2.0.0 also turns `--cleanup` on by default.
 The 4 files google-java-format rejects (`failed.txt`) are left out. The
 corpus was rebuilt with `GJF=.../google-java-format-2.0.0-all-deps.jar bash
 bench/corpus/mk.sh java` on OpenJDK 21.0.13; the 1.28 corpus is not kept.
+OpenJDK 21.0.13.1, the patched update, writes the same reference output for
+every file (docs/benchmarks.md, "Reference tools").
 
 ## What 1.29 to 2.0.0 changed, and what nishfmt does with it
 
