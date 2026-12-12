@@ -109,11 +109,20 @@ of 10343 ([below](#c-one-run-and-the-settled-output)).
 | Swift | 6707 | 6707 |
 | Rust | 8321 | 8320 |
 | Rust, `rust2` (other configs first) | 8321 | 8321 |
-| Ruby | 1999 | 1999 |
+| Ruby | 1999 | 1993 |
 
 The 8 C++ files left are described in [C++](cpp.md#results-by-repository).
 Swift counts 6707 files where it counted 6710: rebuilt at the same commits on
 2026-11-25, SwiftFormat 0.64.7 rejects 5 of the 6712 files, not 2.
+The 6 Ruby files left each turn on, with a directive comment, a cop RuboCop
+does not enable by default (`Naming/PredicateMethod` in two,
+`Style/FileOpen`, `Lint/EmptyBlock`, `Layout/ClassStructure`,
+`Naming/InclusiveLanguage`). nishfmt does not hold those cops, so it leaves
+the files untouched ([Ruby notes](../tools/ruby/NOTES.md#what-is-not-ported)).
+The table counted 1999 before
+[#92](https://github.com/amritk/nishfmt/pull/92) taught nishfmt to read the
+cops a directive opts in; measured again on 2026-12-12, at main 9595b52 and
+with nish 0.64.0, against RuboCop on Ruby 3.3.6 and 3.3.14.
 
 On the second corpus, `repos2.txt`, every language measured on 2026-11-20
 at main 0d672fc, except C++, measured again on 2026-11-26 (against the
