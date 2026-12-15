@@ -1,29 +1,37 @@
-// Metrics/PerceivedComplexity (detection only).
+// Metrics/PerceivedComplexity (detection only; Max, AllowedMethods and
+// AllowedPatterns from the configuration).
 //
 // Ported from RuboCop 1.92.3 (MIT License, Copyright (c) 2012-24 Bozhidar
 // Batsov).
 
 import { RbCop } from "../cop";
 import { RbSource } from "../source";
-import { mcxBody, mcxComplexity, mcxTargets } from "./metrics_complexity_help";
+import { McxAllowed, mcxBody, mcxComplexity, mcxTargets } from "./metrics_complexity_help";
 
 export class CopMetricsPerceivedComplexity {
   c: RbCop;
+  max: i32 = 8;
+  allowed: McxAllowed;
 
   constructor() {
     this.c = new RbCop("Metrics/PerceivedComplexity");
+    this.allowed = new McxAllowed();
   }
   // nishfmt: detect-only
 
+  configure(): void {
+    this.max = this.c.int("Max", 8);
+    this.allowed.set(this.c, this.c.strs("AllowedMethods", []), this.c.pats("AllowedPatterns", []));
+  }
+
   run(src: RbSource): void {
     this.c.begin(src);
-    for (const n of mcxTargets(src)) {
+    for (const n of mcxTargets(src, this.allowed)) {
       const body = mcxBody(src, n);
       if (!src.a.isNode(body)) {
         continue;
       }
-      // Max: 8.
-      if (mcxComplexity(src, body, true) > 8) {
+      if (mcxComplexity(src, body, true) > this.max) {
         this.c.offense(src.a.exS(n), src.a.exE(n));
       }
     }

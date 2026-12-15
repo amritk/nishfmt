@@ -1,0 +1,8 @@
+inherit_from: ../.rubocop.yml
+
+Naming/FileName:
+  CheckDefinitionPathHierarchy: false
+  IgnoreExecutableScripts: true
+
+Naming/MethodParameterName:
+  MinNameLength: 3

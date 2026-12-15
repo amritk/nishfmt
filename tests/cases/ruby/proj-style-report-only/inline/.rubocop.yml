@@ -1,0 +1,5 @@
+inherit_from: ../.rubocop.yml
+Style/AccessModifierDeclarations:
+  EnforcedStyle: inline
+Style/RaiseArgs:
+  EnforcedStyle: compact

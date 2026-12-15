@@ -1,5 +1,5 @@
-// Metrics/ParameterLists (detection only; Max: 5, CountKeywordArgs: true,
-// MaxOptionalParameters: 3).
+// Metrics/ParameterLists (detection only; Max, CountKeywordArgs and
+// MaxOptionalParameters from the configuration).
 //
 // Ported from RuboCop 1.92.3 (MIT License, Copyright (c) 2012-24 Bozhidar
 // Batsov).
@@ -12,6 +12,8 @@ import {
   NT_CSEND,
   NT_DEF,
   NT_DEFS,
+  NT_KWARG,
+  NT_KWOPTARG,
   NT_NUMBLOCK,
   NT_OPTARG,
   NT_SEND,
@@ -81,11 +83,20 @@ const mplLambdaOrProc = (src: RbSource, n: i32): boolean => {
 
 export class CopMetricsParameterLists {
   c: RbCop;
+  max: i32 = 5;
+  countKeywordArgs: boolean = true;
+  maxOptional: i32 = 3;
 
   constructor() {
     this.c = new RbCop("Metrics/ParameterLists");
   }
   // nishfmt: detect-only
+
+  configure(): void {
+    this.max = this.c.int("Max", 5);
+    this.countKeywordArgs = this.c.bool("CountKeywordArgs", true);
+    this.maxOptional = this.c.int("MaxOptionalParameters", 3);
+  }
 
   run(src: RbSource): void {
     this.c.begin(src);
@@ -100,7 +111,7 @@ export class CopMetricsParameterLists {
             opt = add32(opt, 1);
           }
         }
-        if (opt > 3) {
+        if (opt > this.maxOptional) {
           this.c.offense(a.exS(n), a.exE(n));
         }
       } else if (t === NT_ARGS) {
@@ -108,13 +119,16 @@ export class CopMetricsParameterLists {
         if (parent !== V_NIL && mplInitialize(src, parent) && mplStructBlock(src, src.parent(parent))) {
           continue;
         }
+        // args_count: without the block argument, and without the named
+        // keywords unless CountKeywordArgs.
         let count = 0;
         for (let i = 0; i < a.nKid(n); i++) {
-          if (a.type(a.kid(n, i)) !== NT_BLOCKARG) {
+          const k = a.type(a.kid(n, i));
+          if (k !== NT_BLOCKARG && (this.countKeywordArgs || (k !== NT_KWARG && k !== NT_KWOPTARG))) {
             count = add32(count, 1);
           }
         }
-        if (count <= 5 || (parent !== V_NIL && mplLambdaOrProc(src, parent))) {
+        if (count <= this.max || (parent !== V_NIL && mplLambdaOrProc(src, parent))) {
           continue;
         }
         this.c.offense(a.exS(n), a.exE(n));

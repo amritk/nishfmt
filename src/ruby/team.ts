@@ -1638,6 +1638,16 @@ export class RbTeam {
    * does, else "".
    */
   configure(sects: Map<string, RbCv> | null): string {
+    this.metricsCyclomaticComplexity.c.configure(this.section(sects, "Metrics/CyclomaticComplexity"));
+    this.metricsCyclomaticComplexity.configure();
+    if (this.metricsCyclomaticComplexity.c.bad.length !== 0) {
+      return `Metrics/CyclomaticComplexity: ${this.metricsCyclomaticComplexity.c.bad}`;
+    }
+    this.metricsAbcSize.c.configure(this.section(sects, "Metrics/AbcSize"));
+    this.metricsAbcSize.configure();
+    if (this.metricsAbcSize.c.bad.length !== 0) {
+      return `Metrics/AbcSize: ${this.metricsAbcSize.c.bad}`;
+    }
     this.metricsBlockLength.c.configure(this.section(sects, "Metrics/BlockLength"));
     this.metricsBlockLength.configure();
     if (this.metricsBlockLength.c.bad.length !== 0) {
@@ -1657,6 +1667,61 @@ export class RbTeam {
     this.metricsModuleLength.configure();
     if (this.metricsModuleLength.c.bad.length !== 0) {
       return `Metrics/ModuleLength: ${this.metricsModuleLength.c.bad}`;
+    }
+    this.metricsParameterLists.c.configure(this.section(sects, "Metrics/ParameterLists"));
+    this.metricsParameterLists.configure();
+    if (this.metricsParameterLists.c.bad.length !== 0) {
+      return `Metrics/ParameterLists: ${this.metricsParameterLists.c.bad}`;
+    }
+    this.metricsPerceivedComplexity.c.configure(this.section(sects, "Metrics/PerceivedComplexity"));
+    this.metricsPerceivedComplexity.configure();
+    if (this.metricsPerceivedComplexity.c.bad.length !== 0) {
+      return `Metrics/PerceivedComplexity: ${this.metricsPerceivedComplexity.c.bad}`;
+    }
+    this.namingClassAndModuleCamelCase.c.configure(this.section(sects, "Naming/ClassAndModuleCamelCase"));
+    this.namingClassAndModuleCamelCase.configure();
+    if (this.namingClassAndModuleCamelCase.c.bad.length !== 0) {
+      return `Naming/ClassAndModuleCamelCase: ${this.namingClassAndModuleCamelCase.c.bad}`;
+    }
+    this.namingFileName.c.configure(this.section(sects, "Naming/FileName"));
+    this.namingFileName.configure();
+    if (this.namingFileName.c.bad.length !== 0) {
+      return `Naming/FileName: ${this.namingFileName.c.bad}`;
+    }
+    this.namingMethodParameterName.c.configure(this.section(sects, "Naming/MethodParameterName"));
+    this.namingMethodParameterName.configure();
+    if (this.namingMethodParameterName.c.bad.length !== 0) {
+      return `Naming/MethodParameterName: ${this.namingMethodParameterName.c.bad}`;
+    }
+    this.namingVariableNumber.c.configure(this.section(sects, "Naming/VariableNumber"));
+    this.namingVariableNumber.configure();
+    if (this.namingVariableNumber.c.bad.length !== 0) {
+      return `Naming/VariableNumber: ${this.namingVariableNumber.c.bad}`;
+    }
+    this.styleAccessModifierDeclarations.c.configure(this.section(sects, "Style/AccessModifierDeclarations"));
+    this.styleAccessModifierDeclarations.configure();
+    if (this.styleAccessModifierDeclarations.c.bad.length !== 0) {
+      return `Style/AccessModifierDeclarations: ${this.styleAccessModifierDeclarations.c.bad}`;
+    }
+    this.styleAndOr.c.configure(this.section(sects, "Style/AndOr"));
+    this.styleAndOr.configure();
+    if (this.styleAndOr.c.bad.length !== 0) {
+      return `Style/AndOr: ${this.styleAndOr.c.bad}`;
+    }
+    this.styleDocumentation.c.configure(this.section(sects, "Style/Documentation"));
+    this.styleDocumentation.configure();
+    if (this.styleDocumentation.c.bad.length !== 0) {
+      return `Style/Documentation: ${this.styleDocumentation.c.bad}`;
+    }
+    this.styleHashEachMethods.c.configure(this.section(sects, "Style/HashEachMethods"));
+    this.styleHashEachMethods.configure();
+    if (this.styleHashEachMethods.c.bad.length !== 0) {
+      return `Style/HashEachMethods: ${this.styleHashEachMethods.c.bad}`;
+    }
+    this.styleRaiseArgs.c.configure(this.section(sects, "Style/RaiseArgs"));
+    this.styleRaiseArgs.configure();
+    if (this.styleRaiseArgs.c.bad.length !== 0) {
+      return `Style/RaiseArgs: ${this.styleRaiseArgs.c.bad}`;
     }
     return "";
   }

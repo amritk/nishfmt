@@ -1,0 +1,37 @@
+AllCops:
+  TargetRubyVersion: 3.3
+
+Naming/VariableNumber:
+  EnforcedStyle: snake_case
+  CheckMethodNames: false
+  CheckSymbols: false
+  AllowedIdentifiers:
+    - wire1
+  AllowedPatterns:
+    - '\A(addr|@port)\d+\z'
+
+Naming/MethodParameterName:
+  MinNameLength: 2
+  AllowNamesEndingInNumbers: false
+  AllowedNames:
+    - x
+  ForbiddenNames:
+    - data
+
+Naming/ClassAndModuleCamelCase:
+  AllowedNames:
+    - Leg
+    - Legacy_
+    - _V1
+
+Naming/FileName:
+  ExpectMatchingDefinition: true
+  Regex: '\A[a-z_.-]+\z'
+  AllowedAcronyms:
+    - GRPC
+    - HTTP
+  CheckDefinitionPathHierarchy: true
+  CheckDefinitionPathHierarchyRoots:
+    - lib
+    - app
+  IgnoreExecutableScripts: false
