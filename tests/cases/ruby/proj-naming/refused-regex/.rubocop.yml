@@ -1,0 +1,4 @@
+inherit_from: ../.rubocop.yml
+
+Naming/FileName:
+  Regex: '\A(?<name>[a-z]+)'

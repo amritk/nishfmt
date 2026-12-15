@@ -21,6 +21,10 @@ import { add32 } from "../core/arr";
 const RB_CFG_ACCEPT: string =
   "\n" +
   "Metrics/MethodLength none Max:int\n" +
+  "Naming/VariableNumber none EnforcedStyle:str,CheckMethodNames:bool,CheckSymbols:bool,AllowedIdentifiers:strs,AllowedPatterns:pats\n" +
+  "Naming/MethodParameterName none MinNameLength:int,AllowNamesEndingInNumbers:bool,AllowedNames:strs,ForbiddenNames:strs\n" +
+  "Naming/ClassAndModuleCamelCase none AllowedNames:pats\n" +
+  "Naming/FileName none ExpectMatchingDefinition:bool,Regex:str,AllowedAcronyms:strs,CheckDefinitionPathHierarchy:bool,CheckDefinitionPathHierarchyRoots:strs,IgnoreExecutableScripts:bool\n" +
   "";
 
 /** The line of `cop` after its name, or "" when none of its keys are accepted. */

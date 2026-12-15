@@ -1643,6 +1643,26 @@ export class RbTeam {
     if (this.metricsMethodLength.c.bad.length !== 0) {
       return `Metrics/MethodLength: ${this.metricsMethodLength.c.bad}`;
     }
+    this.namingClassAndModuleCamelCase.c.configure(this.section(sects, "Naming/ClassAndModuleCamelCase"));
+    this.namingClassAndModuleCamelCase.configure();
+    if (this.namingClassAndModuleCamelCase.c.bad.length !== 0) {
+      return `Naming/ClassAndModuleCamelCase: ${this.namingClassAndModuleCamelCase.c.bad}`;
+    }
+    this.namingFileName.c.configure(this.section(sects, "Naming/FileName"));
+    this.namingFileName.configure();
+    if (this.namingFileName.c.bad.length !== 0) {
+      return `Naming/FileName: ${this.namingFileName.c.bad}`;
+    }
+    this.namingMethodParameterName.c.configure(this.section(sects, "Naming/MethodParameterName"));
+    this.namingMethodParameterName.configure();
+    if (this.namingMethodParameterName.c.bad.length !== 0) {
+      return `Naming/MethodParameterName: ${this.namingMethodParameterName.c.bad}`;
+    }
+    this.namingVariableNumber.c.configure(this.section(sects, "Naming/VariableNumber"));
+    this.namingVariableNumber.configure();
+    if (this.namingVariableNumber.c.bad.length !== 0) {
+      return `Naming/VariableNumber: ${this.namingVariableNumber.c.bad}`;
+    }
     return "";
   }
 

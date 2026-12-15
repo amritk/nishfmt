@@ -1,0 +1,12 @@
+# frozen_string_literal: true
+
+# The default allowed names are replaced.
+class Params
+  def short(io) # rubocop:disable Naming/MethodParameterName
+    io
+  end
+
+  def allowed(x)
+    x
+  end
+end
