@@ -20,6 +20,7 @@ from `rubocop -a` 1.92.3.
 | `proj-walk` | a directory walk: AllCops `Include` merged by `inherit_mode`, `Exclude`, a hidden directory, `vendor/`, a shebang script, and `.gitignore` not read (`d.rb` is added with `git add -f`) |
 | `proj-params-max` | Metrics/MethodLength `Max: 15` (cfg_accept.ts): redundant `disable` directives at, under and over the configured Max, the cop's own `Exclude` joined to the department's (`legacy/`), and a `Metrics: Exclude` reaching each Metrics cop (`excluded/big.rb` against the same file outside it, `big.rb`) |
 | `proj-params-refused-*` | one refused setting each, left untouched with today's reason: Layout/LineLength `Max: 80`, Style/TrivialAccessors `ExactNameMatch: false`, an unsafe cop's key with `SafeAutoCorrect: true` (Style/AndOr), and a String `Max` |
+| `proj-metrics-complexity` | every followed key of Metrics/AbcSize, CyclomaticComplexity, PerceivedComplexity and ParameterLists off its default: `disable` directives under, at and over each `Max` (and `MaxOptionalParameters`), on methods `AllowedMethods` and `AllowedPatterns` name (a `define_method` block among them), on repeated attributes with `CountRepeatedAttributes: false` (the discount undone by an lvar assignment, a `self.foo =` setter and a `||=`), and on keyword parameters with `CountKeywordArgs: false`; `refused-*/` hold one refused value each in their own `.rubocop.yml` (a String `CountRepeatedAttributes`, a String `AllowedMethods`, a lookbehind in `AllowedPatterns`) |
 
 ### Guard cases
 
@@ -55,6 +56,19 @@ from the configured file changes `b_default.rb` (its `disable` directive
 becomes redundant), and `tests/run.sh` requires that no file is skipped.
 The head fails it with `RbCop.configure` keeping the last section when
 handed none.
+
+These pass on main (f792a47), where every changed parameter of these cops
+is refused, and hold the line the Metrics complexity stage moved:
+
+- `proj-metrics-complexity/refused-bool/s.rb`,
+  `proj-metrics-complexity/refused-strs/s.rb`: a String where the `bool`
+  and `strs` readers take true or false and a list. Each fails on the head
+  with both type checks removed (`cvHasType` in `rbcChangedParam` and in
+  `RbCop.param`), which formats the file.
+- `proj-metrics-complexity/refused-pattern/s.rb`: a lookbehind, outside
+  `cfgregexp.ts`'s subset. It fails on the head with `McxAllowed.set`
+  (`metrics_complexity_help.ts`) noting nothing in `bad`, which formats the
+  file with no pattern.
 
 ## Corrections that lose words
 

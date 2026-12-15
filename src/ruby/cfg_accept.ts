@@ -21,6 +21,10 @@ import { add32 } from "../core/arr";
 const RB_CFG_ACCEPT: string =
   "\n" +
   "Metrics/MethodLength none Max:int\n" +
+  "Metrics/AbcSize none Max:int,CountRepeatedAttributes:bool,AllowedMethods:strs,AllowedPatterns:pats\n" +
+  "Metrics/CyclomaticComplexity none Max:int,AllowedMethods:strs,AllowedPatterns:pats\n" +
+  "Metrics/PerceivedComplexity none Max:int,AllowedMethods:strs,AllowedPatterns:pats\n" +
+  "Metrics/ParameterLists none Max:int,CountKeywordArgs:bool,MaxOptionalParameters:int\n" +
   "Naming/VariableNumber none EnforcedStyle:str,CheckMethodNames:bool,CheckSymbols:bool,AllowedIdentifiers:strs,AllowedPatterns:pats\n" +
   "Naming/MethodParameterName none MinNameLength:int,AllowNamesEndingInNumbers:bool,AllowedNames:strs,ForbiddenNames:strs\n" +
   "Naming/ClassAndModuleCamelCase none AllowedNames:pats\n" +

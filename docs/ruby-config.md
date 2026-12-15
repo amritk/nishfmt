@@ -129,6 +129,19 @@ the `safe` rows to `rbcFollowedParam` in `src/ruby/config.ts`.
 | Cop | Key | Kind | Type | Why |
 | --- | --- | --- | --- | --- |
 | Metrics/MethodLength | Max | none | int | no corrector; the length above which a method is reported |
+| Metrics/AbcSize | Max | none | int | no corrector; the ABC size above which a method is reported (`Math.sqrt(A² + B² + C²).round(2) > Max`); a Float `Max`, which RuboCop also takes, is refused |
+| Metrics/AbcSize | CountRepeatedAttributes | none | bool | no corrector; `false` counts a repeated call with no arguments on the same receiver as one branch (`RepeatedAttributeDiscount`) |
+| Metrics/AbcSize | AllowedMethods | none | strs | no corrector; the method names not checked |
+| Metrics/AbcSize | AllowedPatterns | none | pats | no corrector; the patterns of method names not checked |
+| Metrics/CyclomaticComplexity | Max | none | int | no corrector; the complexity above which a method is reported |
+| Metrics/CyclomaticComplexity | AllowedMethods | none | strs | no corrector; the method names not checked |
+| Metrics/CyclomaticComplexity | AllowedPatterns | none | pats | no corrector; the patterns of method names not checked |
+| Metrics/PerceivedComplexity | Max | none | int | no corrector; the complexity above which a method is reported |
+| Metrics/PerceivedComplexity | AllowedMethods | none | strs | no corrector; the method names not checked |
+| Metrics/PerceivedComplexity | AllowedPatterns | none | pats | no corrector; the patterns of method names not checked |
+| Metrics/ParameterLists | Max | none | int | no corrector; the parameter count above which a parameter list is reported |
+| Metrics/ParameterLists | CountKeywordArgs | none | bool | no corrector; `false` leaves the named keyword parameters (`kwarg`, `kwoptarg`) out of the count |
+| Metrics/ParameterLists | MaxOptionalParameters | none | int | no corrector; the optional parameter count above which a method is reported |
 
 ### Naming
 
@@ -202,6 +215,7 @@ configuration: <message>)`.
 | `<cop>: <key>` | a cop parameter off its default that no table above lists, or listed with a value of another type, or of kind `unsafe` on a cop whose correction the section turns on |
 | `<cop>: <key>`, for a pattern parameter | a pattern outside the subset under Patterns, or a value a followed parameter reads but RuboCop rejects (an `EnforcedStyle` outside `SupportedStyles`) |
 | `<cop>: Safe` | `Safe` or `SafeAutoCorrect` true on a cop whose correction is unsafe by default: `-a` would apply a correction nishfmt does not port as safe |
+| `<cop>: AllowedPatterns` | a pattern of a followed `pats` key outside the Regexp subset `src/ruby/cfgregexp.ts` matches (a lookbehind, a backreference, a named group, ...), for which nishfmt cannot say which names it matches |
 | `<cop>, which nishfmt does not implement` | the configuration turns on a cop RuboCop does not enable by default, for this file or for one whose enabled state an implemented cop reads |
 | `<cop>, which a directive opts in` | a directive comment opts in a cop nishfmt cannot run as RuboCop would |
 | `<cop> disabled (another cop reads whether it is enabled)` | another cop's output depends on whether this one is enabled |
