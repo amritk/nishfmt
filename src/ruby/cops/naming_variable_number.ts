@@ -11,7 +11,7 @@ import { RbxRegexp } from "../cfgregexp";
 import { RbCop } from "../cop";
 import { RbSource } from "../source";
 import { rbAllowedPatternRegexps, rbIsAllowedMethod, rbMatchesAllowedPattern } from "./allowed_help";
-import { nmhAsciiDigit, nmhClassEmitter, nmhCps } from "./naming_help";
+import { nmhAsciiDigit, nmhClassEmitter, nmhCps, nmhRefuse } from "./naming_help";
 import { ssxDefName, ssxFE, ssxFS } from "./style_syntax_help";
 
 // ConfigurableNumbering::FORMATS, by EnforcedStyle.
@@ -78,6 +78,7 @@ const nvnFormat = (style: i32, name: string): boolean => {
 
 export class CopNamingVariableNumber {
   c: RbCop;
+  // NVN_NORMAL (a field initializer must be a literal).
   style: i32 = 1;
   checkMethodNames: boolean = true;
   checkSymbols: boolean = true;
@@ -100,20 +101,16 @@ export class CopNamingVariableNumber {
       this.style = NVN_NORMAL;
     } else if (style === "non_integer") {
       this.style = NVN_NON_INTEGER;
-    } else if (this.c.bad.length === 0) {
-      this.c.bad = "EnforcedStyle";
+    } else {
+      nmhRefuse(this.c, "EnforcedStyle");
     }
     this.checkMethodNames = this.c.bool("CheckMethodNames", true);
     this.checkSymbols = this.c.bool("CheckSymbols", true);
     this.ids = this.c.strs("AllowedIdentifiers", nvnIdentifiers());
     const re = rbAllowedPatternRegexps(this.c.pats("AllowedPatterns", []), []);
+    this.patterns = re ?? [];
     if (re === null) {
-      this.patterns = [];
-      if (this.c.bad.length === 0) {
-        this.c.bad = "AllowedPatterns";
-      }
-    } else {
-      this.patterns = re;
+      nmhRefuse(this.c, "AllowedPatterns");
     }
   }
 

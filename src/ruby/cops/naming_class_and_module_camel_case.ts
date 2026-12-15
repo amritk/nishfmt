@@ -8,6 +8,7 @@ import { add32 } from "../../core/arr";
 import { F_NAME, NT_CLASS, NT_MODULE } from "../ast";
 import { RbCop } from "../cop";
 import { RbSource } from "../source";
+import { nmhRefuse } from "./naming_help";
 import { ssxFE, ssxFS } from "./style_syntax_help";
 
 /**
@@ -16,24 +17,7 @@ import { ssxFE, ssxFS } from "./style_syntax_help";
  */
 const nccLiteral = (s: string): boolean => {
   for (let i = 0; i < toI32(s.length); i++) {
-    const c = s.charCodeAt(i);
-    // \ ^ $ . | ? * + ( ) [ ] { }
-    if (
-      c === 92 ||
-      c === 94 ||
-      c === 36 ||
-      c === 46 ||
-      c === 124 ||
-      c === 63 ||
-      c === 42 ||
-      c === 43 ||
-      c === 40 ||
-      c === 41 ||
-      c === 91 ||
-      c === 93 ||
-      c === 123 ||
-      c === 125
-    ) {
+    if ("\\^$.|?*+()[]{}".indexOf(s.substring(i, add32(i, 1))) >= 0) {
       return false;
     }
   }
@@ -81,8 +65,8 @@ export class CopNamingClassAndModuleCamelCase {
   configure(): void {
     this.allowed = this.c.pats("AllowedNames", ["module_parent"]);
     for (const w of this.allowed) {
-      if (!nccLiteral(w) && this.c.bad.length === 0) {
-        this.c.bad = "AllowedNames";
+      if (!nccLiteral(w)) {
+        nmhRefuse(this.c, "AllowedNames");
       }
     }
   }

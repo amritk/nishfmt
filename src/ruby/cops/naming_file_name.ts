@@ -6,7 +6,7 @@
 // Ported from RuboCop 1.92.3 (MIT License, Copyright (c) 2012-24 Bozhidar
 // Batsov).
 
-import { add32, sub32 } from "../../core/arr";
+import { add32, atI32, sub32 } from "../../core/arr";
 import { fault } from "../../core/fault";
 import {
   NT_BLOCK,
@@ -22,10 +22,12 @@ import {
 } from "../ast";
 import { rbcExpand } from "../cfgpath";
 import { RbxRegexp, rbxCompile, rbxMatch } from "../cfgregexp";
-import { CV_BOOL, CV_NIL, cvGet, cvIs } from "../cfgval";
+import { CV_NIL, cvGet } from "../cfgval";
 import { RbCop } from "../cop";
 import { RbSource } from "../source";
-import { nmhAsciiDigit, nmhCps, nmhLower } from "./naming_help";
+import { rbReplaceAll } from "../util";
+import { lbhDefinedModule } from "./lint_batch_help";
+import { nmhAsciiDigit, nmhCps, nmhLower, nmhRefuse } from "./naming_help";
 import { ssxGlobalConst, ssxInList, ssxIs, ssxMeth } from "./style_syntax_help";
 
 // The AllCops Include basenames with a capital letter (Config#allowed_camel_case_file?).
@@ -168,25 +170,6 @@ const nfnCapitalize = (s: string): string => {
   return out.join("");
 };
 
-/** `s.gsub(pat, rep)` for a String `pat` that is not empty. */
-const nfnGsub = (s: string, pat: string, rep: string): string => {
-  const out: string[] = [];
-  const n = toI32(s.length);
-  const pl = toI32(pat.length);
-  let i = 0;
-  while (i < n) {
-    const j = s.indexOf(pat, i);
-    if (j < 0) {
-      out.push(s.substring(i, n));
-      break;
-    }
-    out.push(s.substring(i, j));
-    out.push(rep);
-    i = add32(j, pl);
-  }
-  return out.join("");
-};
-
 /**
  * to_module_name: the component up to its first `.`, split at `_`, each
  * word capitalized; null for one that is not ASCII, whose capitalize is
@@ -233,7 +216,7 @@ class NfnFind {
     let r = name;
     for (const a of this.acronyms) {
       if (a.length > 0) {
-        r = nfnGsub(r, a, nfnCapitalize(a));
+        r = rbReplaceAll(r, a, nfnCapitalize(a));
       }
     }
     return expected === r;
@@ -296,10 +279,9 @@ class NfnFind {
         return false;
       }
       if (t === NT_CLASS || t === NT_MODULE || t === NT_CASGN) {
-        if (nfnDefinedModule(src, p, false) !== V_NIL) {
-          // defined_module: the casgn's own scope and name, or the class or module name's.
-          const c = t === NT_CASGN ? p : src.a.kid(p, 0);
-          this.partial(src.a.text(src.a.kid(c, 1)), src.a.kid(c, 0));
+        const dm = lbhDefinedModule(src, p);
+        if (dm.length === 2) {
+          this.partial(src.a.text(atI32(dm, 1)), atI32(dm, 0));
         }
       }
       p = src.parent(p);
@@ -326,17 +308,15 @@ class NfnFind {
       if (t !== NT_CLASS && t !== NT_MODULE && t !== NT_CASGN) {
         continue;
       }
-      const d = nfnDefinedModule(src, n, true);
-      if (d === V_NIL) {
+      const d = nfnDefinition(src, n);
+      if (d.length !== 2) {
         continue;
       }
-      // The constant's scope and name: the class or module name's, or the casgn's own.
-      const c = t === NT_CASGN ? n : a.kid(n, 0);
-      const constName = a.text(a.kid(c, 1));
+      const constName = a.text(atI32(d, 1));
       if (name !== constName && !this.acronym(name, constName)) {
         continue;
       }
-      if (this.top === 0 || this.namespaceMatches(n, a.kid(c, 0))) {
+      if (this.top === 0 || this.namespaceMatches(n, atI32(d, 0))) {
         return true;
       }
     }
@@ -344,37 +324,26 @@ class NfnFind {
   }
 }
 
-/** `(send #global_const?(...) :new ...)`, of Class or Module, or Struct when `struct`. */
-const nfnConstructor = (src: RbSource, n: i32, struct: boolean): boolean => {
-  if (!ssxIs(src, n, NT_SEND) || ssxMeth(src, n) !== "new") {
-    return false;
-  }
-  const r = src.a.kid(n, 0);
-  return (
-    ssxGlobalConst(src, r, "Class") || ssxGlobalConst(src, r, "Module") || (struct && ssxGlobalConst(src, r, "Struct"))
-  );
-};
-
 /**
- * Node#defined_module (with `struct`, FileName#find_definition, which adds
- * defined_struct): `n` when it defines a module, else V_NIL. A class or
- * module whose name is a constant; a casgn of `Class.new` or `Module.new`
- * (or `Struct.new`), called or with a block.
+ * FileName#find_definition: Node#defined_module (lbhDefinedModule), else
+ * defined_struct, a casgn of `Struct.new`, called or with a block:
+ * [namespace, name handle], or [] for none.
  */
-const nfnDefinedModule = (src: RbSource, n: i32, struct: boolean): i32 => {
+const nfnDefinition = (src: RbSource, n: i32): i32[] => {
+  const dm = lbhDefinedModule(src, n);
   const a = src.a;
-  const t = a.type(n);
-  if (t === NT_CLASS || t === NT_MODULE) {
-    return ssxIs(src, a.kid(n, 0), NT_CONST) ? n : V_NIL;
+  if (dm.length !== 0 || a.type(n) !== NT_CASGN) {
+    return dm;
   }
-  if (t !== NT_CASGN || a.nKid(n) < 3) {
-    return V_NIL;
+  let v = a.kid(n, 2);
+  if (ssxIs(src, v, NT_BLOCK)) {
+    v = a.kid(v, 0);
   }
-  const v = a.kid(n, 2);
-  if (nfnConstructor(src, v, struct)) {
-    return n;
+  if (ssxIs(src, v, NT_SEND) && ssxMeth(src, v) === "new" && ssxGlobalConst(src, a.kid(v, 0), "Struct")) {
+    const r: i32[] = [a.kid(n, 0), a.kid(n, 1)];
+    return r;
   }
-  return ssxIs(src, v, NT_BLOCK) && nfnConstructor(src, a.kid(v, 0), struct) ? n : V_NIL;
+  return dm;
 };
 
 /**
@@ -408,20 +377,15 @@ const nfnToNamespace = (path: string, roots: string[]): string[] | null => {
       break;
     }
   }
-  const out: string[] = [];
   if (start < 0) {
-    const last = toI32(comps.length) - 1;
-    if (last < 0 || last >= comps.length) {
+    // No root: the last component alone.
+    start = toI32(comps.length) - 1;
+    if (start < 0) {
       fault();
       return null;
     }
-    const m = nfnModuleName(comps[last]);
-    if (m === null) {
-      return null;
-    }
-    out.push(m);
-    return out;
   }
+  const out: string[] = [];
   for (let k = start; k >= 0 && k < comps.length; k++) {
     const m = nfnModuleName(comps[k]);
     if (m === null) {
@@ -448,45 +412,42 @@ export class CopNamingFileName {
   }
   // nishfmt: detect-only
 
-  /** Whether the cop's `key` is set to nil or false, which RuboCop reads as its `|| default`. */
-  private nilOrFalse(key: string): boolean {
-    const v = cvGet(this.c.sect, key);
-    return v !== null && (v.kind === CV_NIL || (v.kind === CV_BOOL && cvIs(v, false)));
-  }
-
-  private refuse(key: string): void {
-    if (this.c.bad.length === 0) {
-      this.c.bad = key;
-    }
-  }
-
   configure(): void {
     this.expectMatching = this.c.bool("ExpectMatchingDefinition", false);
     this.checkHierarchy = this.c.bool("CheckDefinitionPathHierarchy", true);
     this.ignoreExecutable = this.c.bool("IgnoreExecutableScripts", true);
-    // `cop_config['CheckDefinitionPathHierarchyRoots'] || []`, and the same for AllowedAcronyms.
-    this.roots = this.nilOrFalse("CheckDefinitionPathHierarchyRoots")
-      ? []
-      : this.c.strs("CheckDefinitionPathHierarchyRoots", nfnRoots());
-    this.acronyms = this.nilOrFalse("AllowedAcronyms") ? [] : this.c.strs("AllowedAcronyms", nfnAcronyms());
+    // `cop_config[...] || []`: a nil or false value is refused before the cop
+    // is configured (cfg_accept.ts types), so only a list reaches here.
+    this.roots = this.c.strs("CheckDefinitionPathHierarchyRoots", nfnRoots());
+    this.acronyms = this.c.strs("AllowedAcronyms", nfnAcronyms());
     if (this.expectMatching) {
       for (const a of this.acronyms) {
         if (!nfnAscii(a)) {
           // String#capitalize past ASCII is Unicode's case mapping.
-          this.refuse("AllowedAcronyms");
+          nmhRefuse(this.c, "AllowedAcronyms");
         }
       }
     }
     // `basename.match?(regex || SNAKE_CASE)`: a String is a Regexp's source.
     this.regex = null;
-    if (cvGet(this.c.sect, "Regex") !== null && !this.nilOrFalse("Regex")) {
-      const re = rbxCompile(this.c.str("Regex", ""));
-      if (re === null) {
-        this.refuse("Regex");
-      } else {
-        this.regex = re;
+    // The default is nil; an explicit nil or false is refused as for the lists.
+    const rv = cvGet(this.c.sect, "Regex");
+    if (rv !== null && rv.kind !== CV_NIL) {
+      this.regex = rbxCompile(this.c.str("Regex", ""));
+      if (this.regex === null) {
+        nmhRefuse(this.c, "Regex");
       }
     }
+  }
+
+  /** find_class_or_module over to_namespace(`path`). */
+  private found(src: RbSource, path: string): boolean {
+    const ns = nfnToNamespace(path, this.roots);
+    if (ns === null) {
+      fault();
+      return false;
+    }
+    return new NfnFind(src, this.acronyms, ns).find();
   }
 
   /** perform_class_and_module_naming_checks: whether the file lacks the definition its path names. */
@@ -498,21 +459,11 @@ export class CopNamingFileName {
         fault();
         return false;
       }
-      const ns = nfnToNamespace(rbcExpand(path, cwd), this.roots);
-      if (ns === null) {
-        fault();
-        return false;
-      }
-      if (!new NfnFind(src, this.acronyms, ns).find()) {
+      if (!this.found(src, rbcExpand(path, cwd))) {
         return true;
       }
     }
-    const ns = nfnToNamespace(base, this.roots);
-    if (ns === null) {
-      fault();
-      return false;
-    }
-    return !new NfnFind(src, this.acronyms, ns).find();
+    return !this.found(src, base);
   }
 
   run(src: RbSource): void {

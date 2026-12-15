@@ -12,6 +12,8 @@ import { add32 } from "../../core/arr";
 import { fault } from "../../core/fault";
 import { RbCop } from "../cop";
 import { RbSource } from "../source";
+import { rbIsAllowedMethod } from "./allowed_help";
+import { ldhWords } from "./lint_directive_help";
 
 /** `[[:upper:]]` past ASCII. */
 const NMH_UPPER: string =
@@ -222,30 +224,11 @@ export const nmhSexp = (src: RbSource, n: i32, indent: i32): string => {
 /** String#size (code points). */
 export const nmhSize = (s: string): i32 => nmhCps(s).length;
 
-/** Array#include? on a list of names. */
-const nmhInWords = (words: string[], s: string): boolean => {
-  for (const w of words) {
-    if (w === s) {
-      return true;
-    }
+/** Notes `key` as the parameter `c` cannot follow, unless one already is (RbCop.bad). */
+export const nmhRefuse = (c: RbCop, key: string): void => {
+  if (c.bad.length === 0) {
+    c.bad = key;
   }
-  return false;
-};
-
-/** The words of a list written " a b " (as callers spell their defaults). */
-const nmhWords = (list: string): string[] => {
-  const out: string[] = [];
-  let i = 0;
-  const n = toI32(list.length);
-  while (i < n) {
-    const j = list.indexOf(" ", i);
-    const e = j < 0 ? n : j;
-    if (e > i) {
-      out.push(list.substring(i, e));
-    }
-    i = add32(e, 1);
-  }
-  return out;
 };
 
 /**
@@ -253,7 +236,7 @@ const nmhWords = (list: string): string[] => {
  * MinNameLength (`minLen`) and AllowedNames (`allowed`, written " a b ").
  */
 export const nmhUncommunicative = (c: RbCop, src: RbSource, args: i32, minLen: i32, allowed: string): void => {
-  nmhUncommunicativeWith(c, src, args, minLen, true, nmhWords(allowed), []);
+  nmhUncommunicativeWith(c, src, args, minLen, true, ldhWords(allowed), []);
 };
 
 /**
@@ -293,7 +276,7 @@ export const nmhUncommunicativeWith = (
       k++;
     }
     const name = full.substring(k, toI32(full.length));
-    if (nmhInWords(allowed, name)) {
+    if (rbIsAllowedMethod(allowed, name)) {
       continue;
     }
     let len = nmhSize(full);
@@ -308,7 +291,7 @@ export const nmhUncommunicativeWith = (
     const last = toI32(cs.length) - 1;
     // ends_with_num?: `/\d/.match?(name[-1])`.
     const num = !allowNums && last >= 0 && last < cs.length && nmhAsciiDigit(cs[last]);
-    if (nmhInWords(forbidden, name) || nmhHasUpper(name) || cs.length < minLen || num) {
+    if (rbIsAllowedMethod(forbidden, name) || nmhHasUpper(name) || cs.length < minLen || num) {
       c.offense(s, add32(s, len));
     }
   }
