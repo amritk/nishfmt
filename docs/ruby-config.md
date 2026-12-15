@@ -129,6 +129,21 @@ the `safe` rows to `rbcFollowedParam` in `src/ruby/config.ts`.
 | Cop | Key | Kind | Type | Why |
 | --- | --- | --- | --- | --- |
 | Metrics/MethodLength | Max | none | int | no corrector; the length above which a method is reported |
+| Metrics/MethodLength | CountComments | none | bool | no corrector; whether a method's full-line comments count as lines |
+| Metrics/MethodLength | CountAsOne | none | strs | no corrector; the constructs (`array`, `hash`, `heredoc`, `method_call`) a method's length counts as one line each, as `CodeLengthCalculator` folds them; any other entry, where RuboCop warns `Unknown foldable type`, is refused |
+| Metrics/MethodLength | AllowedMethods | none | strs | no corrector; the method names (a `def`'s, or a `define_method` String or Symbol's) never reported |
+| Metrics/MethodLength | AllowedPatterns | none | pats | no corrector; the patterns whose matching method names are never reported; a pattern outside `src/ruby/cfgregexp.ts`'s subset is refused |
+| Metrics/BlockLength | CountComments | none | bool | no corrector; whether a block's full-line comments count as lines |
+| Metrics/BlockLength | Max | none | int | no corrector; the length above which a block is reported |
+| Metrics/BlockLength | CountAsOne | none | strs | no corrector; as MethodLength's, for a block |
+| Metrics/BlockLength | AllowedMethods | none | strs | no corrector; the methods whose blocks are never reported, a `Receiver.method` entry naming the receiver as its source reads without whitespace (`method_receiver_excluded?`); a set value replaces the default `refine` |
+| Metrics/BlockLength | AllowedPatterns | none | pats | no corrector; the patterns whose matching method names' blocks are never reported; a pattern outside `src/ruby/cfgregexp.ts`'s subset is refused |
+| Metrics/ClassLength | CountComments | none | bool | no corrector; whether a class's full-line comments count as lines |
+| Metrics/ClassLength | Max | none | int | no corrector; the length above which a class is reported |
+| Metrics/ClassLength | CountAsOne | none | strs | no corrector; as MethodLength's, for a class |
+| Metrics/ModuleLength | CountComments | none | bool | no corrector; whether a module's full-line comments count as lines |
+| Metrics/ModuleLength | Max | none | int | no corrector; the length above which a module is reported |
+| Metrics/ModuleLength | CountAsOne | none | strs | no corrector; as MethodLength's, for a module |
 
 ### Style
 

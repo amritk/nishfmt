@@ -20,6 +20,7 @@ from `rubocop -a` 1.92.3.
 | `proj-walk` | a directory walk: AllCops `Include` merged by `inherit_mode`, `Exclude`, a hidden directory, `vendor/`, a shebang script, and `.gitignore` not read (`d.rb` is added with `git add -f`) |
 | `proj-params-max` | Metrics/MethodLength `Max: 15` (cfg_accept.ts): redundant `disable` directives at, under and over the configured Max, the cop's own `Exclude` joined to the department's (`legacy/`), and a `Metrics: Exclude` reaching each Metrics cop (`excluded/big.rb` against the same file outside it, `big.rb`) |
 | `proj-params-refused-*` | one refused setting each, left untouched with today's reason: Layout/LineLength `Max: 80`, Style/TrivialAccessors `ExactNameMatch: false`, an unsafe cop's key with `SafeAutoCorrect: true` (Style/AndOr), and a String `Max` |
+| `proj-metrics-length` | every parameter of Metrics/MethodLength, BlockLength, ClassLength and ModuleLength at a value other than its default (removing any one key changes RuboCop's output): directives at and one line over each `Max` with comments counted, each `CountAsOne` type folded (a brace-less hash in parentheses on lines of their own, and one filling them, as `omit_length` counts it), `AllowedMethods` (BlockLength's replacing `refine`, and `Receiver.method` entries matched against the receiver's source without whitespace) and `AllowedPatterns`; `define_method` with a `nil` or Integer name, where the cop raises, faulted; and in `refused-*/`, each a directory with its own `.rubocop.yml`, an unknown `CountAsOne` type, a pattern outside the Regexp subset, and a value of the wrong type for a `bool`, `strs` and `pats` key, left untouched |
 
 ### Guard cases
 
@@ -55,6 +56,19 @@ from the configured file changes `b_default.rb` (its `disable` directive
 becomes redundant), and `tests/run.sh` requires that no file is skipped.
 The head fails it with `RbCop.configure` keeping the last section when
 handed none.
+
+These pass on main (f792a47), which refuses every Metrics length key but
+MethodLength's `Max`, and hold the line the Metrics length cops' parameters
+moved: `proj-metrics-length/refused-*/s.rb`, each refused before and after
+with the same reason. Each fails on one head built with these mutations
+together (each case's configuration reaches only its own):
+`refused-count-as-one` with `mtxLengthConfig` taking an unknown type
+silently, `refused-pattern` with BlockLength's `configure` dropping a
+pattern it cannot compile, and `refused-bool`, `refused-strs` and
+`refused-pats` with `cvHasType` answering true for a non-Boolean `bool`, a
+scalar `strs` and a non-String item of `pats`. The same head fails
+`block.rb` (BlockLength's receiver read with its whitespace) and
+`modules.rb` (`omit_length` answering 0).
 
 ## Corrections that lose words
 

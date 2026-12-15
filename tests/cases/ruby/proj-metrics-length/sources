@@ -7,3 +7,4 @@ refused-pattern/s.rb
 refused-bool/s.rb
 refused-strs/s.rb
 refused-pats/s.rb
+define_method_literal.rb
