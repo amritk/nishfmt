@@ -12,6 +12,8 @@ import { add32 } from "../../core/arr";
 import { fault } from "../../core/fault";
 import { RbCop } from "../cop";
 import { RbSource } from "../source";
+import { rbIsAllowedMethod } from "./allowed_help";
+import { ldhWords } from "./lint_directive_help";
 
 /** `[[:upper:]]` past ASCII. */
 const NMH_UPPER: string =
@@ -222,13 +224,38 @@ export const nmhSexp = (src: RbSource, n: i32, indent: i32): string => {
 /** String#size (code points). */
 export const nmhSize = (s: string): i32 => nmhCps(s).length;
 
+/** Notes `key` as the parameter `c` cannot follow, unless one already is (RbCop.bad). */
+export const nmhRefuse = (c: RbCop, key: string): void => {
+  if (c.bad.length === 0) {
+    c.bad = key;
+  }
+};
+
 /**
- * UncommunicativeName#check on an args node: an offense at each argument
- * whose name (leading underscores dropped) has a capital letter or is
- * shorter than minLen (AllowNamesEndingInNumbers: true, ForbiddenNames: []).
- * `allowed` is the AllowedNames list as " a b ".
+ * UncommunicativeName#check on an args node, with RuboCop's defaults but
+ * MinNameLength (`minLen`) and AllowedNames (`allowed`, written " a b ").
  */
 export const nmhUncommunicative = (c: RbCop, src: RbSource, args: i32, minLen: i32, allowed: string): void => {
+  nmhUncommunicativeWith(c, src, args, minLen, true, ldhWords(allowed), []);
+};
+
+/**
+ * UncommunicativeName#check on an args node: an offense at each argument
+ * whose name (leading underscores dropped) is one of ForbiddenNames
+ * (`forbidden`), has a capital letter, is shorter than MinNameLength
+ * (`minLen`), or, unless AllowNamesEndingInNumbers (`allowNums`), ends in a
+ * digit; one of AllowedNames (`allowed`) never is. Each offense of an
+ * argument has the same range, so add_offense keeps the first.
+ */
+export const nmhUncommunicativeWith = (
+  c: RbCop,
+  src: RbSource,
+  args: i32,
+  minLen: i32,
+  allowNums: boolean,
+  allowed: string[],
+  forbidden: string[],
+): void => {
   const a = src.a;
   for (let i = 0; i < a.nKid(args); i++) {
     const arg = a.kid(args, i);
@@ -249,7 +276,7 @@ export const nmhUncommunicative = (c: RbCop, src: RbSource, args: i32, minLen: i
       k++;
     }
     const name = full.substring(k, toI32(full.length));
-    if (allowed.indexOf(` ${name} `) >= 0) {
+    if (rbIsAllowedMethod(allowed, name)) {
       continue;
     }
     let len = nmhSize(full);
@@ -260,10 +287,11 @@ export const nmhUncommunicative = (c: RbCop, src: RbSource, args: i32, minLen: i
       len = add32(len, 2);
     }
     const s = a.exS(arg);
-    if (nmhHasUpper(name)) {
-      c.offense(s, add32(s, len));
-    }
-    if (nmhSize(name) < minLen) {
+    const cs = nmhCps(name);
+    const last = toI32(cs.length) - 1;
+    // ends_with_num?: `/\d/.match?(name[-1])`.
+    const num = !allowNums && last >= 0 && last < cs.length && nmhAsciiDigit(cs[last]);
+    if (rbIsAllowedMethod(forbidden, name) || nmhHasUpper(name) || cs.length < minLen || num) {
       c.offense(s, add32(s, len));
     }
   }
