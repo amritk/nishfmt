@@ -410,14 +410,9 @@ const mtxOmitLength = (src: RbSource, h: i32): i32 => {
   if (!ssxIsCall(src, p) || !ssxParenthesized(src, p)) {
     return 0;
   }
-  let n = 0;
-  if (ssxFE(src, p, F_BEGIN) !== src.a.exS(h)) {
-    n++;
-  }
-  if (ssxFS(src, p, F_END) !== src.a.exE(h)) {
-    n++;
-  }
-  return n;
+  const before = ssxFE(src, p, F_BEGIN) !== src.a.exS(h) ? 1 : 0;
+  const after = ssxFS(src, p, F_END) !== src.a.exE(h) ? 1 : 0;
+  return add32(before, after);
 };
 
 /**

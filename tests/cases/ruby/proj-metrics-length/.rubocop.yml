@@ -1,0 +1,34 @@
+AllCops:
+  TargetRubyVersion: 3.3
+Metrics/MethodLength:
+  Max: 5
+  CountComments: true
+  CountAsOne:
+    - array
+    - heredoc
+  AllowedMethods:
+    - allowed_long
+  AllowedPatterns:
+    - '\Askip_'
+Metrics/BlockLength:
+  Max: 5
+  CountComments: true
+  CountAsOne:
+    - method_call
+  AllowedMethods:
+    - configure
+    - Builder.setup
+    - build(1,2).setup
+  AllowedPatterns:
+    - '_each\z'
+Metrics/ClassLength:
+  Max: 8
+  CountComments: true
+  CountAsOne:
+    - array
+Metrics/ModuleLength:
+  Max: 8
+  CountComments: true
+  CountAsOne:
+    - hash
+    - heredoc

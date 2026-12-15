@@ -5,6 +5,7 @@
 // Ported from RuboCop 1.92.3 (MIT License, Copyright (c) 2012-24 Bozhidar
 // Batsov).
 
+import { add32 } from "../../core/arr";
 import { NT_BLOCK, NT_CSEND, NT_NUMBLOCK, NT_SEND, V_NIL } from "../ast";
 import { RbxRegexp } from "../cfgregexp";
 import { RbCop } from "../cop";
@@ -67,7 +68,7 @@ const mblSplitField = (config: string, which: i32): string | null => {
   if (dot < 0) {
     return null;
   }
-  const rest = t.substring(dot + 1, t.length);
+  const rest = t.substring(add32(dot, 1), t.length);
   const dot2 = rest.indexOf(".");
   return dot2 < 0 ? rest : rest.substring(0, dot2);
 };

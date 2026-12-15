@@ -1,0 +1,42 @@
+# frozen_string_literal: true
+
+# A hash folded, its parentheses omitted.
+module AtMax
+  # one
+  setup(
+    a: 1,
+    b: 2,
+    c: 3
+  )
+  TEXT = <<~DOC
+    one
+    two
+  DOC
+  A = 1
+  B = 2
+  C = 3
+  D = 4
+  E = 5
+end
+
+# rubocop:disable Metrics/ModuleLength
+# One line more.
+module OverMax
+  # one
+  # two
+  setup(
+    a: 1,
+    b: 2,
+    c: 3
+  )
+  TEXT = <<~DOC
+    one
+    two
+  DOC
+  A = 1
+  B = 2
+  C = 3
+  D = 4
+  E = 5
+end
+# rubocop:enable Metrics/ModuleLength
