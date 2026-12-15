@@ -30,7 +30,7 @@ stages:
   - id: ruby-regexp
     title: A Ruby Regexp subset matcher for pattern parameters
     goal: src/ruby/cfgregexp.ts compiles a Ruby Regexp source string, answers match? as Ruby 3.3 does for every pattern it accepts, and refuses every pattern outside its subset
-    verification: npm run build && npm test && npm run lint
+    verification: npm run build && npm test && npm run lint && bash bench/corpus/cmp.sh dist/nishfmt rb
     todos:
       - id: rx-matcher
         content: Write src/ruby/cfgregexp.ts — compile (null for a pattern outside the subset) and match? over UTF-8 bytes, with literals, escapes, dot, classes and ranges, anchors, groups, alternation, greedy and lazy quantifiers; refuse lookaround, backreferences, named groups, inline options, Unicode properties and POSIX brackets
@@ -40,6 +40,8 @@ stages:
         content: Add cfgregexp.ts and allowed_help.ts to package.json nish.noPanic with node scripts/no-panic-list.mjs --write
       - id: rx-allowed-help
         content: Add src/ruby/cops/allowed_help.ts — AllowedMethods and AllowedPatterns as RuboCop's AllowedMethods and AllowedPattern mixins decide them, over plain string lists and compiled patterns, with no dependency on the configuration channel
+      - id: rx-first-consumer
+        content: Route Metrics/BlockLength's hard-coded default AllowedMethods (refine) and empty AllowedPatterns through allowed_help.ts in src/ruby/cops/metrics_block_length.ts, so the program imports the new modules as nish.noPanic and no-panic-list.mjs require, with output unchanged (corpus gate identical to the base)
   - id: metrics-length
     title: Metrics length cops follow their parameters
     goal: Metrics/MethodLength, ClassLength, ModuleLength and BlockLength follow CountComments, Max, CountAsOne, AllowedMethods and AllowedPatterns as RuboCop 1.92.3 counts them
@@ -145,7 +147,7 @@ No cop reads another's parameters for any cop above (`for_cop` / `for_enabled_co
 
 ## A Ruby Regexp subset matcher
 
-**Owns:** `src/ruby/cfgregexp.ts` `src/ruby/cops/allowed_help.ts` `tools/ruby/regexp/**`
+**Owns:** `src/ruby/cfgregexp.ts` `src/ruby/cops/allowed_help.ts` `tools/ruby/regexp/**` `src/ruby/cops/metrics_block_length.ts` (amended: a program module must import the new modules; metrics-length takes the file over after this merges)
 
 Written fresh, not ported from Onigmo, so no notice; semantics follow Ruby 3.3 (`Regexp.new(str).match?(name)`, as `AllowedPattern#matches_allowed_pattern?` calls it). The oracle has at least the patterns every case in this plan uses, plus anchors, classes, alternation and multibyte subjects.
 
