@@ -771,6 +771,23 @@ const rbxPatch = (re: RbxRegexp, at: i32, x: i32, y: i32): void => {
   }
 };
 
+/**
+ * Whether `node` emits no instruction: it matches the empty string alone,
+ * with no assertion, so repeating it changes nothing.
+ */
+const rbxEmpty = (node: RbxNode): boolean => {
+  const k = node.kind;
+  if (k === RBX_N_CAT || k === RBX_N_REP) {
+    for (const kid of node.kids) {
+      if (!rbxEmpty(kid)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return false;
+};
+
 /** Emits `node`'s instructions; false when the program grows past RBX_MAX_PROG. */
 const rbxGen = (re: RbxRegexp, node: RbxNode): boolean => {
   if (re.op.length > RBX_MAX_PROG) {
@@ -827,6 +844,11 @@ const rbxGen = (re: RbxRegexp, node: RbxNode): boolean => {
   const kid = node.kids[0];
   const min = node.a;
   const max = node.b;
+  if (rbxEmpty(kid)) {
+    // ((){1000}){1000}: nothing to copy, and copying nothing a million times
+    // would never reach RBX_MAX_PROG.
+    return true;
+  }
   for (let i = 0; i < min; i++) {
     if (!rbxGen(re, kid)) {
       return false;
