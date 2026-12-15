@@ -22,8 +22,18 @@
 // of a greedy or lazy quantifier's matches is found matter: the pattern
 // compiles to a Thompson NFA, run as a Pike VM over the subject's code
 // points, linear in subject and pattern.
+//
+// Time is O(subject length x program size), and a program may reach
+// RBX_MAX_PROG instructions: fine for the method names, constant names and
+// paths RuboCop matches, but `((a|b){50}){50}c` over 200,000 characters takes
+// seconds.
+//
+// Every guard on a state the code's invariants rule out (an index past a
+// list built in lockstep with it, a target past the program) calls fault(),
+// so the file being formatted is skipped rather than answered.
 
 import { add32, newI32s } from "../core/arr";
+import { fault } from "../core/fault";
 
 // Instructions.
 const RBX_OP_SET: i32 = 1; // x: the set the code point must be in
@@ -209,6 +219,10 @@ const rbxAddClassEscape = (set: RbxSet, c: i32): boolean => {
   } else {
     return false;
   }
+  if (lo.length !== hi.length) {
+    fault();
+    return false;
+  }
   if (c >= 97) {
     for (let i = 0; i < lo.length && i < hi.length; i++) {
       rbxAddRange(set, lo[i], hi[i]);
@@ -224,6 +238,8 @@ const rbxAddClassEscape = (set: RbxSet, c: i32): boolean => {
       rbxAddRange(set, next, a - 1);
     }
     if (b < 0 || b >= 1114111) {
+      // Every range above is ASCII.
+      fault();
       break;
     }
     next = b + 1;
@@ -449,14 +465,23 @@ class RbxParser {
       const q = this.peek(0);
       if (q === 42 || q === 43 || q === 63 || q === 123) {
         const n = node.kids.length;
-        if (!quantifiable || n !== add32(startCount, 1) || n === 0) {
+        if (!quantifiable) {
+          return this.fail();
+        }
+        if (n !== add32(startCount, 1) || n === 0) {
+          // A quantifiable atom appends exactly one node.
+          fault();
           return this.fail();
         }
         const kid = node.kids[n - 1];
         const rep = this.quantifier(kid);
         const kids = node.kids;
-        if (!this.ok || n > kids.length) {
+        if (!this.ok) {
           break;
+        }
+        if (n > kids.length) {
+          fault();
+          return this.fail();
         }
         kids[n - 1] = rep;
       }
@@ -647,7 +672,11 @@ class RbxParser {
         return -1;
       }
       this.i = e.end;
-      return e.cps.length === 1 ? e.cps[0] : -1;
+      if (e.cps.length !== 1) {
+        fault();
+        return -1;
+      }
+      return e.cps[0];
     }
     if (c < 0 || c === 91 || c === 93 || c === 45) {
       return -1;
@@ -768,6 +797,9 @@ const rbxPatch = (re: RbxRegexp, at: i32, x: i32, y: i32): void => {
   if (at >= 0 && at < xs.length && at < ys.length) {
     xs[at] = x;
     ys[at] = y;
+  } else {
+    // `at` is an instruction rbxEmit appended.
+    fault();
   }
 };
 
@@ -839,6 +871,8 @@ const rbxGen = (re: RbxRegexp, node: RbxNode): boolean => {
     return true;
   }
   if (node.kids.length !== 1) {
+    // quantifier() gives a repeat exactly one kid.
+    fault();
     return false;
   }
   const kid = node.kids[0];
@@ -902,6 +936,10 @@ export const rbxCompile = (source: string): RbxRegexp | null => {
 const rbxInSet = (set: RbxSet, c: i32): boolean => {
   const lo = set.lo;
   const hi = set.hi;
+  if (lo.length !== hi.length) {
+    fault();
+    return false;
+  }
   let hit = false;
   for (let i = 0; i < lo.length && i < hi.length; i++) {
     if (c >= lo[i] && c <= hi[i]) {
@@ -916,6 +954,7 @@ const rbxInSet = (set: RbxSet, c: i32): boolean => {
 const rbxAssert = (at: i32, cps: i32[], pos: i32): boolean => {
   const n = cps.length;
   if (pos < 0 || pos > n) {
+    fault();
     return false;
   }
   if (at === RBX_AT_BOS) {
@@ -966,7 +1005,12 @@ const rbxAdd = (re: RbxRegexp, run: RbxRun, pc0: i32, cps: i32[], pos: i32): voi
   const list = run.nxt;
   const gen = run.gen;
   let ln = run.nxtN;
-  if (pc0 < 0 || pc0 >= mark.length || mark[pc0] === gen || stack.length < 1) {
+  if (pc0 < 0 || pc0 >= mark.length || stack.length < 1) {
+    // pc0 is 0 or the instruction after a SET or ANY, which MATCH ends.
+    fault();
+    return;
+  }
+  if (mark[pc0] === gen) {
     return;
   }
   mark[pc0] = gen;
@@ -977,11 +1021,13 @@ const rbxAdd = (re: RbxRegexp, run: RbxRun, pc0: i32, cps: i32[], pos: i32): voi
   while (sp > 0) {
     const top = sp - 1;
     if (top >= stack.length) {
+      fault();
       break;
     }
     const pc = stack[top];
     sp = top;
     if (pc < 0 || pc >= op.length || pc >= xs.length || pc >= ys.length) {
+      fault();
       break;
     }
     const o = op[pc];
@@ -1001,16 +1047,33 @@ const rbxAdd = (re: RbxRegexp, run: RbxRun, pc0: i32, cps: i32[], pos: i32): voi
     } else if (ln >= 0 && ln < list.length) {
       list[ln] = pc;
       ln = ln + 1;
+    } else {
+      fault();
+      break;
     }
-    if (b >= 0 && b < mark.length && mark[b] !== gen && sp >= 0 && sp < stack.length) {
-      mark[b] = gen;
-      stack[sp] = b;
-      sp = sp + 1;
+    // -1: no target. Every target is an instruction, and the stack holds
+    // each instruction at most once.
+    if (b >= 0) {
+      if (b >= mark.length || sp < 0 || sp >= stack.length) {
+        fault();
+        break;
+      }
+      if (mark[b] !== gen) {
+        mark[b] = gen;
+        stack[sp] = b;
+        sp = sp + 1;
+      }
     }
-    if (a >= 0 && a < mark.length && mark[a] !== gen && sp >= 0 && sp < stack.length) {
-      mark[a] = gen;
-      stack[sp] = a;
-      sp = sp + 1;
+    if (a >= 0) {
+      if (a >= mark.length || sp < 0 || sp >= stack.length) {
+        fault();
+        break;
+      }
+      if (mark[a] !== gen) {
+        mark[a] = gen;
+        stack[sp] = a;
+        sp = sp + 1;
+      }
     }
   }
   run.nxtN = ln;
@@ -1026,8 +1089,12 @@ export const rbxMatch = (re: RbxRegexp, subject: string): i32 => {
   const ch = new RbxChar();
   let i = 0;
   while (i < toI32(subject.length)) {
-    if (!rbxDecode(subject, i, ch) || ch.end <= i) {
+    if (!rbxDecode(subject, i, ch)) {
       return -1;
+    }
+    if (ch.end <= i) {
+      fault();
+      return 0;
     }
     cps.push(ch.cp);
     i = ch.end;
@@ -1038,6 +1105,7 @@ export const rbxMatch = (re: RbxRegexp, subject: string): i32 => {
   const op = re.op;
   const xs = re.x;
   if (xs.length !== n) {
+    fault();
     return 0;
   }
   // gen counts positions from 1, so a fresh mark (0) never equals it.
@@ -1056,10 +1124,15 @@ export const rbxMatch = (re: RbxRegexp, subject: string): i32 => {
     run.nxtN = 0;
     run.gen = add32(run.gen, 1);
     const c = cps[pos];
+    if (curN > cur.length) {
+      fault();
+      return 0;
+    }
     for (let t = 0; t < curN && t < cur.length; t++) {
       const pc = cur[t];
       if (pc < 0 || pc >= op.length || pc >= xs.length) {
-        continue;
+        fault();
+        return 0;
       }
       const o = op[pc];
       let ok = false;
@@ -1067,7 +1140,11 @@ export const rbxMatch = (re: RbxRegexp, subject: string): i32 => {
         ok = c !== 10;
       } else if (o === RBX_OP_SET) {
         const s = xs[pc];
-        ok = s >= 0 && s < sets.length && rbxInSet(sets[s], c);
+        if (s < 0 || s >= sets.length) {
+          fault();
+          return 0;
+        }
+        ok = rbxInSet(sets[s], c);
       }
       if (ok) {
         rbxAdd(re, run, pc + 1, cps, pos + 1);

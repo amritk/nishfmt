@@ -6,10 +6,12 @@
 //
 // (gen.rb describes the lines.) For each `A` pattern rbxCompile must accept it
 // and rbxMatch answer each subject as Ruby did: 1, 0, or -1 where Ruby raised
-// ArgumentError. For each `R` pattern rbxCompile must answer null. Prints each
+// ArgumentError. For each `R` pattern rbxCompile must answer null. Neither may
+// fault (src/core/fault.ts): its guards are on states ruled out. Prints each
 // mismatch and exits 1 when there is one.
 
 import { bytesText } from "../../../src/core/arr";
+import { faulted, faultReset } from "../../../src/core/fault";
 import { rbxCompile, rbxMatch } from "../../../src/ruby/cfgregexp";
 
 const rxHex = (c: i32): i32 => {
@@ -96,7 +98,13 @@ export const main = (): i32 => {
       subjects.push(bytes);
       continue;
     }
+    faultReset();
     const re = rbxCompile(bytes);
+    if (faulted()) {
+      console.log(`line ${lineNo}: compiling faulted: ${shown}`);
+      bad++;
+      continue;
+    }
     if (kind === "R") {
       total++;
       if (re !== null) {
@@ -121,8 +129,12 @@ export const main = (): i32 => {
       total++;
       const a = answers.charCodeAt(k);
       const ruby = a === 49 ? 1 : a === 48 ? 0 : -1;
+      faultReset();
       const got = rbxMatch(re, subjects[k]);
-      if (got !== ruby) {
+      if (faulted()) {
+        console.log(`line ${lineNo}: match? faulted on subject ${k + 1}: ${shown}`);
+        bad++;
+      } else if (got !== ruby) {
         console.log(`line ${lineNo}: match? ${got} on subject ${k + 1}, Ruby ${ruby}: ${shown}`);
         bad++;
       }

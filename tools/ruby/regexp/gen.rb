@@ -129,9 +129,9 @@ def rand_alt(rng, depth)
   Array.new(rng.rand(4).zero? ? 2 + rng.rand(2) : 1) { rand_cat(rng, depth) }.join("|")
 end
 
-def rand_subject(rng)
+def rand_subject(rng, len = rng.rand(7))
   alphabet = ["a", "b", "c", "_", "x", "1", "é", "-", "=", "!", "?", "\n", " ", ".", "]", "\\", "0", "z", "ë"]
-  Array.new(rng.rand(7)) { alphabet[rng.rand(alphabet.size)] }.join
+  Array.new(len) { alphabet[rng.rand(alphabet.size)] }.join
 end
 
 def hex(s)
@@ -145,7 +145,12 @@ rescue ArgumentError
 end
 
 rng = Random.new(20261215)
-subjects = (SUBJECTS + Array.new(60) { rand_subject(rng) }).uniq
+# 60 short subjects, then 20 of 20 to 80 characters, drawn from their own
+# seed so the patterns drawn after them stay the same.
+short = Array.new(60) { rand_subject(rng) }
+long_rng = Random.new(20261216)
+long = Array.new(20) { rand_subject(long_rng, 20 + long_rng.rand(61)) }
+subjects = (SUBJECTS + short + long).uniq
 patterns = ACCEPT.dup
 seen = patterns.to_h { |pat| [pat, true] }
 while patterns.size < ACCEPT.size + 1500

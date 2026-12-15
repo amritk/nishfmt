@@ -271,8 +271,10 @@ ArgumentError, faults the file: nishfmt parses no such source.
 
 `tools/ruby/regexp/gen.rb` writes `tools/ruby/regexp/cases.txt` under Ruby 3.3
 (hand-written patterns, Ruby's errors, and 1,500 seeded random patterns from
-the subset's grammar, each against the same 121 subjects); `tests/run.sh`
+the subset's grammar, each against the same 141 subjects, 20 of them 20 to 80
+characters long); `tests/run.sh`
 builds `tools/ruby/regexp/check.ts` and fails on any answer that differs from
-Ruby's, any subset pattern refused, or any refused pattern accepted. Regenerate
+Ruby's, any subset pattern refused, any refused pattern accepted, or any
+fault() (the module's guards are on states its invariants rule out). Regenerate
 the file after a change to the subset:
 `LC_ALL=C.UTF-8 ruby tools/ruby/regexp/gen.rb > tools/ruby/regexp/cases.txt`.
