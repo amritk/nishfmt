@@ -106,8 +106,7 @@ export class CopMetricsClassLength {
 
   configure(): void {
     const max = this.c.int("Max", 100);
-    const comments = this.c.bool("CountComments", false);
-    this.len = mtxLengthConfig(this.c, max, comments, this.c.strs("CountAsOne", []));
+    this.len = mtxLengthConfig(this.c, max, this.c.bool("CountComments", false), this.c.strs("CountAsOne", []));
   }
 
   run(src: RbSource): void {

@@ -34,11 +34,12 @@ import {
   NT_SYM,
   V_NIL,
 } from "../ast";
+import { RbxRegexp } from "../cfgregexp";
 import { RbCop } from "../cop";
 import { rbLine, rnHeredoc } from "../node";
 import { RbSource } from "../source";
 import { RbLayLines, rbLayRxSpace, rbLayStripWs } from "./layout_empty_help";
-import { ssxArgs, ssxFE, ssxFS, ssxInList, ssxIsCall, ssxLocIs, ssxParenthesized } from "./style_syntax_help";
+import { ssxArgc, ssxFE, ssxFS, ssxInList, ssxIsCall, ssxLocIs, ssxParenthesized } from "./style_syntax_help";
 
 // IteratingBlock::KNOWN_ITERATING_METHODS (enumerable, enumerator, array, hash).
 const MTX_ITERATING: string =
@@ -208,6 +209,21 @@ export const mtxLengthConfig = (c: RbCop, max: i32, comments: boolean, countAsOn
     }
   }
   return cfg;
+};
+
+/**
+ * allowed_pattern_regexps from rbAllowedPatternRegexps' answer: a pattern
+ * outside cfgregexp.ts's subset (null) notes AllowedPatterns in the cop's
+ * `bad`, which skips the file.
+ */
+export const mtxAllowedPatterns = (c: RbCop, re: RbxRegexp[] | null): RbxRegexp[] => {
+  if (re !== null) {
+    return re;
+  }
+  if (c.bad.length === 0) {
+    c.bad = "AllowedPatterns";
+  }
+  return [];
 };
 
 /**
@@ -383,17 +399,6 @@ const mtxFoldType = (src: RbSource, cfg: MtxLength, n: i32): boolean => {
   );
 };
 
-/** foldable_node?: one of the foldable checks holds. */
-const mtxFoldable = (src: RbSource, cfg: MtxLength, n: i32): boolean => {
-  const t = src.a.type(n);
-  return (
-    (cfg.array && t === NT_ARRAY) ||
-    (cfg.hash && t === NT_HASH) ||
-    (cfg.heredoc && mtxHeredocNode(src, n)) ||
-    (cfg.call && (t === NT_SEND || t === NT_CSEND))
-  );
-};
-
 /**
  * omit_length: the lines of the parentheses around a brace-less hash that is
  * a parenthesized call's only argument.
@@ -404,7 +409,7 @@ const mtxOmitLength = (src: RbSource, h: i32): i32 => {
     return 0;
   }
   // another_args?
-  if (ssxIsCall(src, p) && ssxArgs(src, p).length > 1) {
+  if (ssxIsCall(src, p) && ssxArgc(src, p) > 1) {
     return 0;
   }
   if (!ssxIsCall(src, p) || !ssxParenthesized(src, p)) {
@@ -431,11 +436,13 @@ const mtxFold = (src: RbSource, L: RbLayLines, cfg: MtxLength, n: i32, length0: 
       length = mtxFold(src, L, cfg, k, length);
       continue;
     }
-    if (!mtxFoldable(src, cfg, k)) {
+    // foldable_node?: of the types, only a str or dstr may fail its check (heredoc?).
+    const t = src.a.type(k);
+    if ((t === NT_STR || t === NT_DSTR) && !mtxHeredocNode(src, k)) {
       continue;
     }
     length = add32(sub32(length, mtxNodeLength(src, L, k, cfg.comments)), 1);
-    if (src.a.type(k) === NT_HASH && !ssxLocIs(src, k, F_END, "}")) {
+    if (t === NT_HASH && !ssxLocIs(src, k, F_END, "}")) {
       length = sub32(length, mtxOmitLength(src, k));
     }
   }

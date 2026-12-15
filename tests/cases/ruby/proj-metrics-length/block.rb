@@ -123,3 +123,14 @@ refine String do
   a + b + c + d + e
 end
 # rubocop:enable Metrics/BlockLength
+
+# rubocop:disable Metrics/BlockLength
+Any.tagged do
+  a  = 1
+  b = 2
+  c = 3
+  d = 4
+  e = 5
+  a + b + c + d + e
+end
+# rubocop:enable Metrics/BlockLength

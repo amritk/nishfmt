@@ -6,7 +6,7 @@
 // Batsov).
 
 import { add32 } from "../../core/arr";
-import { NT_BLOCK, NT_CSEND, NT_NUMBLOCK, NT_SEND, V_NIL } from "../ast";
+import { NT_BLOCK, NT_NUMBLOCK, V_NIL } from "../ast";
 import { RbxRegexp } from "../cfgregexp";
 import { RbCop } from "../cop";
 import { RbSource } from "../source";
@@ -17,60 +17,52 @@ import {
   rbMatchesAllowedPattern,
 } from "./allowed_help";
 import { RbLayLines } from "./layout_empty_help";
-import { MtxLength, mtxCheckCodeLength, mtxLengthConfig } from "./metrics_help";
+import { MtxLength, mtxAllowedPatterns, mtxCheckCodeLength, mtxLengthConfig } from "./metrics_help";
 import { sbhBlockMethod } from "./style_body_help";
-import { ssxClassConstructor } from "./style_syntax_help";
+import { rbNodeReceiver } from "./style_float_division";
+import { ssxClassConstructor, ssxIsSpace } from "./style_syntax_help";
 
 /**
- * `node.receiver&.source&.gsub(/\s+/, '')` of a block (Node#receiver:
- * `(any_block (call $_ ...) ...)`), or null when it has none.
+ * `node.receiver&.source&.gsub(/\s+/, '')` of a block (Node#receiver), or
+ * null when it has none.
  */
 const mblReceiver = (src: RbSource, n: i32): string | null => {
-  const s = src.a.kid(n, 0);
-  if (!src.a.isNode(s) || (src.a.type(s) !== NT_SEND && src.a.type(s) !== NT_CSEND)) {
-    return null;
-  }
-  const r = src.a.kid(s, 0);
+  const r = rbNodeReceiver(src, n);
   if (r === V_NIL || !src.a.isNode(r)) {
     return null;
   }
   const t = src.src(src.a.exS(r), src.a.exE(r));
   let out = "";
+  let from = 0;
   for (let i = 0; i < t.length; i++) {
-    const c = t.charCodeAt(i);
-    // \s: space, \t, \n, \v, \f, \r.
-    if (c !== 32 && (c < 9 || c > 13)) {
-      out = out + t.substring(i, i + 1);
+    if (ssxIsSpace(t.charCodeAt(i))) {
+      out = out + t.substring(from, i);
+      from = add32(i, 1);
     }
   }
-  return out;
+  return out + t.substring(from, t.length);
 };
 
 /**
- * `receiver, method = config.split('.')`: the first two fields of `config`
- * split at each `.`, trailing empty fields dropped as String#split drops
- * them; null for a field that is missing.
+ * `receiver, method = config.split('.')` of an AllowedMethods entry, String#split
+ * dropping trailing empty fields: [receiver, method] for an entry with a
+ * second field; [method] for one whose only field is followed by dots
+ * (`Foo.`), which then matches any receiver; null for the rest, which name
+ * no method or (no dot at all) only what allowed_method? already answered.
  */
-const mblSplitField = (config: string, which: i32): string | null => {
-  // String#split drops trailing empty fields.
+const mblReceiverEntry = (config: string): string[] | null => {
   let end = config.length;
   while (end > 0 && config.charCodeAt(end - 1) === 46) {
     end--;
   }
-  if (end === 0) {
-    return null;
-  }
   const t = config.substring(0, end);
   const dot = t.indexOf(".");
-  if (which === 0) {
-    return dot < 0 ? t : t.substring(0, dot);
-  }
   if (dot < 0) {
-    return null;
+    return end > 0 && end < config.length ? [t] : null;
   }
   const rest = t.substring(add32(dot, 1), t.length);
   const dot2 = rest.indexOf(".");
-  return dot2 < 0 ? rest : rest.substring(0, dot2);
+  return [t.substring(0, dot), dot2 < 0 ? rest : rest.substring(0, dot2)];
 };
 
 export class CopMetricsBlockLength {
@@ -79,47 +71,66 @@ export class CopMetricsBlockLength {
   // allowed_methods and allowed_pattern_regexps.
   allowed: string[];
   patterns: RbxRegexp[];
+  // The receiver and method of each `Receiver.method` entry of
+  // allowed_methods, and the method of each `method.` entry (any receiver).
+  recvs: string[];
+  meths: string[];
+  anyRecv: string[];
 
   constructor() {
     this.c = new RbCop("Metrics/BlockLength");
     this.len = new MtxLength(25, false);
     this.allowed = rbAllowedMethodNames(["refine"], [], []);
     this.patterns = [];
+    this.recvs = [];
+    this.meths = [];
+    this.anyRecv = [];
   }
   // nishfmt: detect-only
 
   configure(): void {
     const max = this.c.int("Max", 25);
-    const comments = this.c.bool("CountComments", false);
-    this.len = mtxLengthConfig(this.c, max, comments, this.c.strs("CountAsOne", []));
+    this.len = mtxLengthConfig(this.c, max, this.c.bool("CountComments", false), this.c.strs("CountAsOne", []));
     this.allowed = rbAllowedMethodNames(this.c.strs("AllowedMethods", ["refine"]), [], []);
-    const re = rbAllowedPatternRegexps(this.c.pats("AllowedPatterns", []), []);
-    if (re === null) {
-      // A pattern outside cfgregexp.ts's subset skips the file.
-      if (this.c.bad.length === 0) {
-        this.c.bad = "AllowedPatterns";
-      }
-      this.patterns = [];
-    } else {
-      this.patterns = re;
-    }
-  }
-
-  /** method_receiver_excluded?: an AllowedMethods entry `Receiver.method` names the block's call. */
-  private receiverExcluded(src: RbSource, n: i32, name: string): boolean {
-    const recv = mblReceiver(src, n);
+    this.recvs = [];
+    this.meths = [];
+    this.anyRecv = [];
     for (const config of this.allowed) {
-      let receiver = mblSplitField(config, 0);
-      let method = mblSplitField(config, 1);
-      if (method === null) {
-        method = receiver;
-        receiver = recv;
-      }
-      if (method === null || method !== name) {
+      const rm = mblReceiverEntry(config);
+      if (rm === null) {
         continue;
       }
-      // receiver == node_receiver, nil equal to nil.
-      if (receiver === null ? recv === null : recv !== null && receiver === recv) {
+      const f: string[] = rm;
+      if (1 < f.length) {
+        const recv = f[0];
+        const meth = f[1];
+        this.recvs.push(recv);
+        this.meths.push(meth);
+      } else if (0 < f.length) {
+        this.anyRecv.push(f[0]);
+      }
+    }
+    this.patterns = mtxAllowedPatterns(this.c, rbAllowedPatternRegexps(this.c.pats("AllowedPatterns", []), []));
+  }
+
+  /** method_receiver_excluded?: a `Receiver.method` entry names the block's call. */
+  private receiverExcluded(src: RbSource, n: i32, name: string): boolean {
+    if (rbIsAllowedMethod(this.anyRecv, name)) {
+      return true;
+    }
+    let recv: string | null = null;
+    let read = false;
+    const meths = this.meths;
+    const recvs = this.recvs;
+    for (let i = 0; i < meths.length && i < recvs.length; i++) {
+      if (meths[i] !== name) {
+        continue;
+      }
+      if (!read) {
+        recv = mblReceiver(src, n);
+        read = true;
+      }
+      if (recv !== null && recv === recvs[i]) {
         return true;
       }
     }

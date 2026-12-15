@@ -30,7 +30,8 @@ import {
   rbMatchesAllowedPattern,
 } from "./allowed_help";
 import { RbLayLines } from "./layout_empty_help";
-import { MtxLength, mtxCheckCodeLength, mtxLengthConfig } from "./metrics_help";
+import { ssxDefName } from "./style_syntax_help";
+import { MtxLength, mtxAllowedPatterns, mtxCheckCodeLength, mtxLengthConfig } from "./metrics_help";
 
 /** BlockNode#method?(:define_method), whatever the receiver. */
 const mmlDefineMethod = (src: RbSource, n: i32): boolean => {
@@ -59,19 +60,9 @@ export class CopMetricsMethodLength {
 
   configure(): void {
     const max = this.c.int("Max", 10);
-    const comments = this.c.bool("CountComments", false);
-    this.len = mtxLengthConfig(this.c, max, comments, this.c.strs("CountAsOne", []));
+    this.len = mtxLengthConfig(this.c, max, this.c.bool("CountComments", false), this.c.strs("CountAsOne", []));
     this.allowed = rbAllowedMethodNames(this.c.strs("AllowedMethods", []), [], []);
-    const re = rbAllowedPatternRegexps(this.c.pats("AllowedPatterns", []), []);
-    if (re === null) {
-      // A pattern outside cfgregexp.ts's subset skips the file.
-      if (this.c.bad.length === 0) {
-        this.c.bad = "AllowedPatterns";
-      }
-      this.patterns = [];
-    } else {
-      this.patterns = re;
-    }
+    this.patterns = mtxAllowedPatterns(this.c, rbAllowedPatternRegexps(this.c.pats("AllowedPatterns", []), []));
   }
 
   /** allowed?: allowed_method? or matches_allowed_pattern? of the name. */
@@ -116,8 +107,7 @@ export class CopMetricsMethodLength {
     for (const n of src.pre) {
       const t = src.a.type(n);
       if (t === NT_DEF || t === NT_DEFS) {
-        const name = src.a.text(src.a.kid(n, t === NT_DEF ? 0 : 1));
-        if (this.allowedName(name)) {
+        if (this.allowedName(ssxDefName(src, n))) {
           continue;
         }
         mtxCheckCodeLength(this.c, src, L, n, this.len);

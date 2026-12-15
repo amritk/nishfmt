@@ -19,6 +19,7 @@ Metrics/BlockLength:
     - configure
     - Builder.setup
     - build(1,2).setup
+    - tagged.
   AllowedPatterns:
     - '_each\z'
 Metrics/ClassLength:
