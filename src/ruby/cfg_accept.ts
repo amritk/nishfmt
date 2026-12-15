@@ -21,6 +21,11 @@ import { add32 } from "../core/arr";
 const RB_CFG_ACCEPT: string =
   "\n" +
   "Metrics/MethodLength none Max:int\n" +
+  "Style/Documentation none AllowedConstants:strs\n" +
+  "Style/AccessModifierDeclarations unsafe EnforcedStyle:str,AllowModifiersOnSymbols:bool,AllowModifiersOnAttrs:bool,AllowModifiersOnAliasMethod:bool\n" +
+  "Style/HashEachMethods unsafe AllowedReceivers:strs\n" +
+  "Style/RaiseArgs unsafe EnforcedStyle:str,AllowedCompactTypes:strs\n" +
+  "Style/AndOr unsafe EnforcedStyle:str\n" +
   "Metrics/AbcSize none Max:int,CountRepeatedAttributes:bool,AllowedMethods:strs,AllowedPatterns:pats\n" +
   "Metrics/CyclomaticComplexity none Max:int,AllowedMethods:strs,AllowedPatterns:pats\n" +
   "Metrics/PerceivedComplexity none Max:int,AllowedMethods:strs,AllowedPatterns:pats\n" +

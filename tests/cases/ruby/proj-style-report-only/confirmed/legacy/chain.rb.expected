@@ -1,0 +1,10 @@
+# frozen_string_literal: true
+
+require 'json'
+require 'json'
+[1].map do |x|
+  x + 1
+end.each do |y|
+  puts y
+end
+puts :true

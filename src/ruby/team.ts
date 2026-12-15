@@ -1683,6 +1683,31 @@ export class RbTeam {
     if (this.namingVariableNumber.c.bad.length !== 0) {
       return `Naming/VariableNumber: ${this.namingVariableNumber.c.bad}`;
     }
+    this.styleAccessModifierDeclarations.c.configure(this.section(sects, "Style/AccessModifierDeclarations"));
+    this.styleAccessModifierDeclarations.configure();
+    if (this.styleAccessModifierDeclarations.c.bad.length !== 0) {
+      return `Style/AccessModifierDeclarations: ${this.styleAccessModifierDeclarations.c.bad}`;
+    }
+    this.styleAndOr.c.configure(this.section(sects, "Style/AndOr"));
+    this.styleAndOr.configure();
+    if (this.styleAndOr.c.bad.length !== 0) {
+      return `Style/AndOr: ${this.styleAndOr.c.bad}`;
+    }
+    this.styleDocumentation.c.configure(this.section(sects, "Style/Documentation"));
+    this.styleDocumentation.configure();
+    if (this.styleDocumentation.c.bad.length !== 0) {
+      return `Style/Documentation: ${this.styleDocumentation.c.bad}`;
+    }
+    this.styleHashEachMethods.c.configure(this.section(sects, "Style/HashEachMethods"));
+    this.styleHashEachMethods.configure();
+    if (this.styleHashEachMethods.c.bad.length !== 0) {
+      return `Style/HashEachMethods: ${this.styleHashEachMethods.c.bad}`;
+    }
+    this.styleRaiseArgs.c.configure(this.section(sects, "Style/RaiseArgs"));
+    this.styleRaiseArgs.configure();
+    if (this.styleRaiseArgs.c.bad.length !== 0) {
+      return `Style/RaiseArgs: ${this.styleRaiseArgs.c.bad}`;
+    }
     return "";
   }
 

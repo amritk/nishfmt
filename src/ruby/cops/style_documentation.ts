@@ -1,5 +1,5 @@
-// Style/Documentation (AllowedConstants: [], no project index; Exclude:
-// spec/**/*, test/**/*; detection only: no correction).
+// Style/Documentation (AllowedConstants from the configuration, no project
+// index; Exclude: spec/**/*, test/**/*; detection only: no correction).
 //
 // Ported from RuboCop 1.92.3 (MIT License, Copyright (c) 2012-24 Bozhidar
 // Batsov).
@@ -9,6 +9,7 @@ import { add32, atI32, sub32 } from "../../core/arr";
 import { fault } from "../../core/fault";
 import { RbCop } from "../cop";
 import { RbSource } from "../source";
+import { rbIsAllowedMethod } from "./allowed_help";
 import { ScnAssoc, scnIsDirective } from "./style_cond_help";
 import { ssxDescendants, ssxFE, ssxFS, ssxIs, ssxIsSpace, ssxIsWord, ssxMeth } from "./style_syntax_help";
 
@@ -185,6 +186,7 @@ const rbDocNodocText = (t: string, all: boolean): boolean => {
 export class CopStyleDocumentation {
   c: RbCop;
   as: ScnAssoc;
+  allowedConstants: string[] = [];
 
   constructor() {
     this.c = new RbCop("Style/Documentation");
@@ -192,6 +194,10 @@ export class CopStyleDocumentation {
   }
 
   // nishfmt: detect-only
+
+  configure(): void {
+    this.allowedConstants = this.c.strs("AllowedConstants", []);
+  }
 
   run(src: RbSource): void {
     this.c.begin(src);
@@ -219,6 +225,9 @@ export class CopStyleDocumentation {
       if (this.documentationComment(src, n)) {
         continue;
       }
+      if (this.constantAllowed(src, n)) {
+        continue;
+      }
       if (this.nodocComment(src, n, false)) {
         continue;
       }
@@ -243,6 +252,15 @@ export class CopStyleDocumentation {
       }
       this.c.offense(a.exS(n), ssxFE(src, n, F_NAME));
     }
+  }
+
+  /** constant_allowed?: the short name of the class or module's identifier is in AllowedConstants. */
+  private constantAllowed(src: RbSource, n: i32): boolean {
+    const id = src.a.kid(n, 0);
+    if (!ssxIs(src, id, NT_CONST)) {
+      return false;
+    }
+    return rbIsAllowedMethod(this.allowedConstants, src.a.text(src.a.kid(id, 1)));
   }
 
   /** constant_definition? / constant_visibility_declaration?. */
