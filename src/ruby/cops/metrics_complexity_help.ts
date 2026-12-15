@@ -92,6 +92,7 @@ import {
 import { lbhSexp } from "./lint_batch_help";
 import { MtxCsend, mtxBody, mtxDefineMethodName, mtxIterating } from "./metrics_help";
 import { scnElsif } from "./style_cond_help";
+import { ssxDefName } from "./style_syntax_help";
 
 /** MethodComplexity's AllowedMethods and AllowedPattern, from one cop's parameters. */
 export class McxAllowed {
@@ -132,7 +133,7 @@ export const mcxTargets = (src: RbSource, allowed: McxAllowed): i32[] => {
   for (const n of src.pre) {
     const t = a.type(n);
     if (t === NT_DEF || t === NT_DEFS) {
-      if (!allowed.allows(a.text(a.kid(n, t === NT_DEF ? 0 : 1)))) {
+      if (!allowed.allows(ssxDefName(src, n))) {
         out.push(n);
       }
     } else if (t === NT_BLOCK || t === NT_NUMBLOCK) {
@@ -329,11 +330,13 @@ const mcxMlhsAssignments = (src: RbSource, mlhs: i32, out: i32[]): void => {
  */
 class McxAttrs {
   maps: Map<string, i32>[] = [];
+  // Whether the last find() met a key the tree did not hold.
+  missed: boolean = false;
 
   constructor() {
     const top = new Map<string, i32>();
     top.set("nil", 1);
-    top.set(`(${NT_SELF})`, 1);
+    top.set(mcxLeafKey(NT_SELF, ""), 1);
     this.maps.push(top);
     this.maps.push(new Map<string, i32>());
   }
@@ -348,14 +351,39 @@ class McxAttrs {
     return new Map<string, i32>();
   }
 
-  /** hash[key] = {}: the new hash's index. */
-  add(h: i32, key: string): i32 {
-    const i = toI32(this.maps.length);
-    this.maps.push(new Map<string, i32>());
-    this.at(h).set(key, i);
-    return i;
+  /**
+   * The hash `path` leads to from the root (find_attributes). A key the tree
+   * does not hold sets `missed`, and is added as a new hash when `create`
+   * (`hash[lookup] = {}`), or ends the walk at -1.
+   */
+  find(path: string[], create: boolean): i32 {
+    this.missed = false;
+    let h = 0;
+    for (const key of path) {
+      const g = this.at(h).get(key);
+      if (g !== undefined) {
+        h = g;
+        continue;
+      }
+      this.missed = true;
+      if (!create) {
+        return -1;
+      }
+      const i = toI32(this.maps.length);
+      this.maps.push(new Map<string, i32>());
+      this.at(h).set(key, i);
+      h = i;
+    }
+    return h;
   }
 }
+
+/**
+ * The key lbhSexp gives a node of type `t` with the one child whose inspect
+ * is `kid` (none for ""): `(self)` and `(lvar :x)` as RepeatedAttributeDiscount
+ * builds them with s(), which lbhSexp keys the receivers it meets by.
+ */
+const mcxLeafKey = (t: i32, kid: string): string => (kid.length === 0 ? `(${t})` : `(${t} ${kid})`);
 
 /** attribute_call?: `(call _receiver _method)`, a send or csend with no argument. */
 const mcxAttributeCall = (src: RbSource, n: i32): boolean => {
@@ -402,7 +430,6 @@ const mcxAttrPath = (src: RbSource, n: i32): string[] | null => {
   return out;
 };
 
-/** The calculator's state for one method body. */
 /** The calculator's state for one method body. */
 export class McxAbc {
   asg: i32 = 0;
@@ -470,25 +497,13 @@ export class McxAbc {
 
   /** discount_repeated_attribute?: records the chain, and answers whether all of it was known. */
   private discountRepeatedAttribute(src: RbSource, attrs: McxAttrs, n: i32): boolean {
-    if (!mcxAttributeCall(src, n)) {
-      return false;
-    }
+    // (A node that is no attribute call has no path: a send, csend or yield is no root.)
     const path = mcxAttrPath(src, n);
     if (path === null) {
       return false;
     }
-    let repeated = true;
-    let h = 0;
-    for (const key of path) {
-      const g = attrs.at(h).get(key);
-      if (g === undefined) {
-        repeated = false;
-        h = attrs.add(h, key);
-      } else {
-        h = g;
-      }
-    }
-    return repeated;
+    attrs.find(path, true);
+    return !attrs.missed;
   }
 
   /**
@@ -505,7 +520,7 @@ export class McxAbc {
     if (t === NT_LVASGN || t === NT_IVASGN || t === NT_CVASGN || t === NT_GVASGN) {
       // VAR_SETTER_TO_GETTER: (lvasgn :x ...) => [(lvar :x), nil]
       const g = t === NT_LVASGN ? NT_LVAR : t === NT_IVASGN ? NT_IVAR : t === NT_CVASGN ? NT_CVAR : NT_GVAR;
-      path = [`(${g} ${a.inspect(a.kid(n, 0))})`];
+      path = [mcxLeafKey(g, a.inspect(a.kid(n, 0)))];
       clear = true;
     } else if (t === NT_OP_ASGN || t === NT_OR_ASGN || t === NT_AND_ASGN) {
       // node.children.first.children: [receiver, method] of a send, csend or
@@ -537,13 +552,9 @@ export class McxAbc {
     if (path === null) {
       return;
     }
-    let h = 0;
-    for (const key of path) {
-      const g = attrs.at(h).get(key);
-      if (g === undefined) {
-        return;
-      }
-      h = g;
+    const h = attrs.find(path, false);
+    if (h < 0) {
+      return;
     }
     if (clear) {
       attrs.at(h).clear();
