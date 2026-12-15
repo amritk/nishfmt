@@ -6,6 +6,7 @@
 // Ported from RuboCop 1.92.3 (MIT License, Copyright (c) 2012-24 Bozhidar
 // Batsov).
 
+import { RbCv } from "./cfgval";
 import { RbCop } from "./cop";
 import { CopBundlerDuplicatedGem } from "./cops/bundler_gemspec_detect";
 import { CopBundlerDuplicatedGroup } from "./cops/bundler_gemspec_detect";
@@ -1616,6 +1617,33 @@ export class RbTeam {
       return true;
     }
     return `,${this.only},`.indexOf(`,${name},`) >= 0;
+  }
+
+  /**
+   * The configure step, once per file: each cop gets its section of the
+   * file's configuration (`sects`, RbFileConfig.sects; null or a cop missing
+   * there: its defaults), and each cop that reads parameters reads them.
+   * Answers "<cop>: <key>" for the first parameter a cop cannot read as
+   * RuboCop does, else "".
+   */
+  configure(sects: Map<string, RbCv> | null): string {
+    for (const c of this.cops) {
+      let s: RbCv | null = null;
+      if (sects !== null) {
+        const g = sects.get(c.name);
+        if (g !== undefined) {
+          s = g;
+        }
+      }
+      c.configure(s);
+    }
+    this.metricsMethodLength.configure();
+    for (const c of this.cops) {
+      if (c.bad.length !== 0) {
+        return `${c.name}: ${c.bad}`;
+      }
+    }
+    return "";
   }
 
   /** One pass: the merged corrections, or null when no cop corrects anything. */

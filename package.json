@@ -105,6 +105,7 @@
       "src/kotlin/visitor.ts",
       "src/ruby/ast.ts",
       "src/ruby/builder.ts",
+      "src/ruby/cfg_accept.ts",
       "src/ruby/cfgpath.ts",
       "src/ruby/cfgval.ts",
       "src/ruby/config.ts",

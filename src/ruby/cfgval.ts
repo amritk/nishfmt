@@ -220,6 +220,68 @@ const cvAddNew = (r: RbCv, x: RbCv): void => {
   r.items.push(x);
 };
 
+/** What cvI32 answers for a value that is no Integer that fits i32. */
+export const CV_NO_I32: i64 = toI64(1) << toI64(40);
+
+/** The value of Integer `v` when it fits i32, else CV_NO_I32 (not an Integer, or too large). */
+export const cvI32 = (v: RbCv | null): i64 => {
+  if (v === null || v.kind !== CV_INT) {
+    return CV_NO_I32;
+  }
+  const s = v.s;
+  const n = toI32(s.length);
+  const neg = n > 0 && s.charCodeAt(0) === 45;
+  const from = neg ? 1 : 0;
+  // At most ten digits, so the value stays far inside i64.
+  if (from >= n || n - from > 10) {
+    return CV_NO_I32;
+  }
+  let r: i64 = 0;
+  for (let i = from; i < n; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 48 || c > 57 || r > toI64(1000000000) * toI64(10)) {
+      return CV_NO_I32;
+    }
+    r = r * toI64(10) + toI64(c - 48);
+  }
+  if (neg) {
+    r = -r;
+  }
+  return r >= toI64(-2147483648) && r <= toI64(2147483647) ? r : CV_NO_I32;
+};
+
+/**
+ * Whether `v` has the type a cop reads a parameter as (cfg_accept.ts):
+ * `int` an Integer that fits i32, `bool` true or false, `str` a String,
+ * `strs` and `pats` a list of Strings.
+ */
+export const cvHasType = (v: RbCv | null, type: string): boolean => {
+  if (v === null) {
+    return false;
+  }
+  if (type === "int") {
+    return cvI32(v) !== CV_NO_I32;
+  }
+  if (type === "bool") {
+    return v.kind === CV_BOOL;
+  }
+  if (type === "str") {
+    return v.kind === CV_STR;
+  }
+  if (type === "strs" || type === "pats") {
+    if (v.kind !== CV_SEQ) {
+      return false;
+    }
+    for (const x of v.items) {
+      if (x.kind !== CV_STR) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return false;
+};
+
 /** Whether array `v` holds the string `s` (`Array#include?`). */
 export const cvIncludesStr = (v: RbCv | null, s: string): boolean => {
   if (v === null || v.kind !== CV_SEQ) {

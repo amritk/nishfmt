@@ -5,6 +5,7 @@
 // Ported from RuboCop 1.92.3 (MIT License, Copyright (c) 2012-24 Bozhidar
 // Batsov).
 
+import { CV_NO_I32, CV_SEQ, RbCv, cvGet, cvHasType, cvI32 } from "./cfgval";
 import { RbRewriter } from "./rewriter";
 import { RbSource } from "./source";
 
@@ -19,6 +20,11 @@ export class RbCop {
   // The comments (indices into src.commS) of the code that the corrections
   // merged so far remove by design (commitDropping), for samecomments.ts.
   drop: i32[];
+  // The cop's resolved section for the file (Config#for_badge), or null for
+  // the defaults: what the readers below answer from (configure).
+  sect: RbCv | null = null;
+  // The first parameter a reader found with a type it does not read, or "".
+  bad: string = "";
 
   constructor(name: string) {
     this.name = name;
@@ -108,5 +114,66 @@ export class RbCop {
         this.drop.push(i);
       }
     }
+  }
+
+  /** The team's configure step: the file's section for this cop (null: the defaults). */
+  configure(sect: RbCv | null): void {
+    this.sect = sect;
+    this.bad = "";
+  }
+
+  /** The parameter `key` when it has type `type`, null when unset; a value of another type is noted in `bad`. */
+  private param(key: string, type: string): RbCv | null {
+    const v = cvGet(this.sect, key);
+    if (v === null) {
+      return null;
+    }
+    if (!cvHasType(v, type)) {
+      if (this.bad.length === 0) {
+        this.bad = key;
+      }
+      return null;
+    }
+    return v;
+  }
+
+  /** cop_config[key] as an Integer, or `def`. */
+  int(key: string, def: i32): i32 {
+    const r = cvI32(this.param(key, "int"));
+    return r === CV_NO_I32 ? def : toI32(r);
+  }
+
+  /** cop_config[key] as true or false, or `def`. */
+  bool(key: string, def: boolean): boolean {
+    const v = this.param(key, "bool");
+    return v === null ? def : v.s === "true";
+  }
+
+  /** cop_config[key] as a String, or `def`. */
+  str(key: string, def: string): string {
+    const v = this.param(key, "str");
+    return v === null ? def : v.s;
+  }
+
+  /** cop_config[key] as a list of Strings, or `def`. */
+  strs(key: string, def: string[]): string[] {
+    return this.list(key, "strs", def);
+  }
+
+  /** cop_config[key] as a list of pattern sources (Strings), or `def`. */
+  pats(key: string, def: string[]): string[] {
+    return this.list(key, "pats", def);
+  }
+
+  private list(key: string, type: string, def: string[]): string[] {
+    const v = this.param(key, type);
+    if (v === null || v.kind !== CV_SEQ) {
+      return def;
+    }
+    const out: string[] = [];
+    for (const x of v.items) {
+      out.push(x.s);
+    }
+    return out;
   }
 }
