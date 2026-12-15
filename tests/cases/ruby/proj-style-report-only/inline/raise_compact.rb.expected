@@ -1,0 +1,22 @@
+# frozen_string_literal: true
+
+# Errors under the compact style.
+module CompactRaising
+  def self.exploded
+    # rubocop:disable Style/RaiseArgs
+    raise ArgumentError, 'reported'
+    # rubocop:enable Style/RaiseArgs
+  end
+
+  def self.compact
+    raise ArgumentError.new('fine')
+  end
+
+  def self.options
+    raise build(key: 1), 'fine'
+  end
+
+  def self.alone
+    raise ArgumentError
+  end
+end

@@ -1,5 +1,5 @@
-// Style/HashEachMethods (AllowedReceivers: Thread.current; unsafe: detection
-// only).
+// Style/HashEachMethods (AllowedReceivers from the configuration; unsafe:
+// detection only).
 //
 // Ported from RuboCop 1.92.3 (MIT License, Copyright (c) 2012-24 Bozhidar
 // Batsov).
@@ -38,6 +38,7 @@ import {
 } from "../ast";
 import { RbCop } from "../cop";
 import { RbSource } from "../source";
+import { rbIsAllowedMethod } from "./allowed_help";
 import { vfSameNode } from "./lint_variable_force";
 import { rbNodeReceiver } from "./style_float_division";
 import { ssxDescendants, ssxFE, ssxFS, ssxIs, ssxIsAnyBlock, ssxIsCall, ssxMeth } from "./style_syntax_help";
@@ -113,12 +114,22 @@ const rbHemKvEach = (src: RbSource, s: i32, args: i32): i32 => {
 
 export class CopStyleHashEachMethods {
   c: RbCop;
+  allowedReceivers: string[] = [];
 
   constructor() {
     this.c = new RbCop("Style/HashEachMethods");
   }
 
   // nishfmt: detect-only
+
+  configure(): void {
+    this.allowedReceivers = this.c.strs("AllowedReceivers", ["Thread.current"]);
+  }
+
+  /** AllowedReceivers#allowed_receiver?. */
+  private allowedReceiver(src: RbSource, r: i32): boolean {
+    return rbIsAllowedMethod(this.allowedReceivers, rbReceiverName(src, r));
+  }
 
   run(src: RbSource): void {
     this.c.begin(src);
@@ -133,7 +144,7 @@ export class CopStyleHashEachMethods {
         }
         const kv = a.kid(p, 0);
         const pr = a.kid(kv, 0);
-        if (pr === V_NIL || rbReceiverName(src, pr) === "Thread.current") {
+        if (pr === V_NIL || this.allowedReceiver(src, pr)) {
           continue;
         }
         this.c.note(ssxFS(src, kv, F_SELECTOR), ssxFE(src, p, F_SELECTOR));
@@ -182,7 +193,7 @@ export class CopStyleHashEachMethods {
     const kv = rbHemKvEach(src, send, 0);
     if (kv !== V_NIL) {
       const pr = a.kid(kv, 0);
-      if (pr !== V_NIL && rbReceiverName(src, pr) !== "Thread.current") {
+      if (pr !== V_NIL && !this.allowedReceiver(src, pr)) {
         if (this.c.note(ssxFS(src, kv, F_SELECTOR), ssxFE(src, send, F_SELECTOR))) {
           return;
         }

@@ -1,0 +1,27 @@
+# frozen_string_literal: true
+
+# Modifiers under the inline style.
+class InlineModifiers
+  private def g = 1
+  # rubocop:disable Style/AccessModifierDeclarations
+
+  protected
+
+  # rubocop:enable Style/AccessModifierDeclarations
+
+  def h = 2
+
+  private
+
+  def i = puts 3
+
+  public
+
+  def j = [1].each do |k|
+    k
+  end
+
+  private
+
+  attr_reader :z
+end

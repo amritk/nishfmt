@@ -20,6 +20,7 @@ from `rubocop -a` 1.92.3.
 | `proj-walk` | a directory walk: AllCops `Include` merged by `inherit_mode`, `Exclude`, a hidden directory, `vendor/`, a shebang script, and `.gitignore` not read (`d.rb` is added with `git add -f`) |
 | `proj-params-max` | Metrics/MethodLength `Max: 15` (cfg_accept.ts): redundant `disable` directives at, under and over the configured Max, the cop's own `Exclude` joined to the department's (`legacy/`), and a `Metrics: Exclude` reaching each Metrics cop (`excluded/big.rb` against the same file outside it, `big.rb`) |
 | `proj-params-refused-*` | one refused setting each, left untouched with today's reason: Layout/LineLength `Max: 80`, Style/TrivialAccessors `ExactNameMatch: false`, an unsafe cop's key with `SafeAutoCorrect: true` (Style/AndOr), and a String `Max` |
+| `proj-style-report-only` | the report-only Style cops' parameters (cfg_accept.ts) at non-default values: Style/Documentation `AllowedConstants` (a compact `Outer::Name` by its last segment), Style/AccessModifierDeclarations' three `AllowModifiersOn*` off under `group` (a later same modifier hides an offense only when its defs are found) and `EnforcedStyle: inline` in `inline/` (endless defs with a command or `do` block body are not inlinable), Style/HashEachMethods `AllowedReceivers`, Style/RaiseArgs `AllowedCompactTypes` (by `const_name`) and `EnforcedStyle: compact`, Style/AndOr `EnforcedStyle: always`; `confirmed/`, the three cops with no parameters; `refused-*`, a Boolean and a String list of the wrong type |
 
 ### Guard cases
 
@@ -55,6 +56,28 @@ from the configured file changes `b_default.rb` (its `disable` directive
 becomes redundant), and `tests/run.sh` requires that no file is skipped.
 The head fails it with `RbCop.configure` keeping the last section when
 handed none.
+
+These pass on main (f792a47), the base of the report-only Style cops'
+parameters, and hold the line that stage moved:
+
+- `proj-style-report-only/confirmed/chain.rb` and
+  `confirmed/legacy/chain.rb`: Style/MultilineBlockChain,
+  Lint/DuplicateRequire and Lint/BooleanSymbol with `Enabled: true` and an
+  `Exclude` (`legacy/`), accepted before and after; the excluded copy's
+  directives are redundant. Both fail on the head with `Exclude` dropped
+  from `RBC_NEUTRAL_KEYS` (`config.ts`), a one-line mutation.
+- `proj-style-report-only/refused-bool/s.rb` (`AllowModifiersOnSymbols:
+  'no'`) and `refused-strs/s.rb` (`AllowedConstants` a String, not a
+  list): main refuses the key whatever its value; the head refuses it for
+  its type. Each fails on the head with its branch of `cvHasType`
+  (`cfgval.ts`) answering true, a one-line mutation each, and passes the
+  other's.
+
+`proj-params-refused-unsafe-flipped` now refuses an accepted key:
+Style/AndOr's `EnforcedStyle` has its `unsafe` line in `cfg_accept.ts`, and
+the case holds the kind check. An `EnforcedStyle` that is no String, or none of the cop's styles, has no
+case: RuboCop's configuration check ends its run (exit 2), and nishfmt's
+skip exits 1.
 
 ## Corrections that lose words
 

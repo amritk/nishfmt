@@ -136,6 +136,24 @@ the `safe` rows to `rbcFollowedParam` in `src/ruby/config.ts`.
 | --- | --- | --- | --- | --- |
 | Style/StringLiterals | EnforcedStyle | safe | str | `single_quotes` or `double_quotes`: the cop's correction is ported for both, and the cops that write new string literals follow it (`StringLiteralsHelp`) |
 | Style/StringLiteralsInInterpolation | EnforcedStyle | safe | str | `single_quotes` or `double_quotes`: the correction is ported for both |
+| Style/Documentation | AllowedConstants | none | strs | no corrector; a class or module whose name's last segment is listed is not reported |
+| Style/AccessModifierDeclarations | EnforcedStyle | unsafe | str | `group` or `inline` (another value makes the cop raise, and is refused): `SafeAutoCorrect: false`; which modifiers are reported, the inline style's as `select_grouped_def_nodes` and `inlinable?` decide them |
+| Style/AccessModifierDeclarations | AllowModifiersOnSymbols | unsafe | bool | `SafeAutoCorrect: false`; whether `private :name` is allowed, and whether it counts as a later same modifier (`right_siblings_same_inline_method?`) |
+| Style/AccessModifierDeclarations | AllowModifiersOnAttrs | unsafe | bool | `SafeAutoCorrect: false`; whether `private attr_reader :name` is allowed |
+| Style/AccessModifierDeclarations | AllowModifiersOnAliasMethod | unsafe | bool | `SafeAutoCorrect: false`; whether `private alias_method :a, :b` is allowed |
+| Style/HashEachMethods | AllowedReceivers | unsafe | strs | `Safe: false`; the receivers (as `AllowedReceivers#receiver_name` spells them) whose `keys.each` and `values.each` are not reported |
+| Style/RaiseArgs | EnforcedStyle | unsafe | str | `exploded` or `compact` (another value is refused): `Safe: false`; which `raise` and `fail` calls are reported |
+| Style/RaiseArgs | AllowedCompactTypes | unsafe | strs | `Safe: false`; under `exploded`, the exception classes (by `const_name`) whose `raise X.new(msg)` is not reported |
+| Style/AndOr | EnforcedStyle | unsafe | str | `conditionals` or `always` (another value is refused): `SafeAutoCorrect: false`; whether `and` and `or` are reported everywhere or only in conditions |
+
+Style/MultilineBlockChain has no corrector and no parameters: only the
+keys every cop has (Each cop) reach it.
+
+### Lint
+
+Lint/DuplicateRequire and Lint/BooleanSymbol have `SafeAutoCorrect: false`
+and no parameters: only the keys every cop has (Each cop) reach them, and
+`SafeAutoCorrect` or `Safe` turned on is refused (`<cop>: Safe`).
 
 ## Refusals
 
