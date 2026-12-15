@@ -1,5 +1,5 @@
-// Metrics/ClassLength (detection only; CountComments: false, Max: 100,
-// CountAsOne: []).
+// Metrics/ClassLength (detection only; CountComments, Max and
+// CountAsOne from the configuration).
 //
 // Ported from RuboCop 1.92.3 (MIT License, Copyright (c) 2012-24 Bozhidar
 // Batsov).
@@ -25,7 +25,7 @@ import { RbCop } from "../cop";
 import { rnHasAncestor } from "../node";
 import { RbSource } from "../source";
 import { RbLayLines } from "./layout_empty_help";
-import { mtxCheckCodeLength } from "./metrics_help";
+import { MtxLength, mtxCheckCodeLength, mtxLengthConfig } from "./metrics_help";
 import { ssxGlobalConst } from "./style_syntax_help";
 
 /** The `expression` of an assignment node (Node#assignment? types), or V_NIL. */
@@ -96,11 +96,18 @@ const mclClassDefinition = (src: RbSource, n: i32): boolean => {
 
 export class CopMetricsClassLength {
   c: RbCop;
+  len: MtxLength;
 
   constructor() {
     this.c = new RbCop("Metrics/ClassLength");
+    this.len = new MtxLength(100, false);
   }
   // nishfmt: detect-only
+
+  configure(): void {
+    const max = this.c.int("Max", 100);
+    this.len = mtxLengthConfig(this.c, max, this.c.bool("CountComments", false), this.c.strs("CountAsOne", []));
+  }
 
   run(src: RbSource): void {
     this.c.begin(src);
@@ -108,10 +115,10 @@ export class CopMetricsClassLength {
     for (const n of src.pre) {
       const t = src.a.type(n);
       if (t === NT_CLASS) {
-        mtxCheckCodeLength(this.c, src, L, n, 100);
+        mtxCheckCodeLength(this.c, src, L, n, this.len);
       } else if (t === NT_SCLASS) {
         if (!rnHasAncestor(src, n, NT_CLASS)) {
-          mtxCheckCodeLength(this.c, src, L, n, 100);
+          mtxCheckCodeLength(this.c, src, L, n, this.len);
         }
       } else if (t === NT_CASGN) {
         let b = src.a.kid(n, 2);
@@ -119,7 +126,7 @@ export class CopMetricsClassLength {
           b = mclFromParent(src, src.parent(n));
         }
         if (mclClassDefinition(src, b)) {
-          mtxCheckCodeLength(this.c, src, L, b, 100);
+          mtxCheckCodeLength(this.c, src, L, b, this.len);
         }
       }
     }

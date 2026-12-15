@@ -20,7 +20,10 @@ import { add32 } from "../core/arr";
 // biome-ignore format: one line per cop, so that each stage appends its own
 const RB_CFG_ACCEPT: string =
   "\n" +
-  "Metrics/MethodLength none Max:int\n" +
+  "Metrics/MethodLength none Max:int,CountComments:bool,CountAsOne:strs,AllowedMethods:strs,AllowedPatterns:pats\n" +
+  "Metrics/BlockLength none CountComments:bool,Max:int,CountAsOne:strs,AllowedMethods:strs,AllowedPatterns:pats\n" +
+  "Metrics/ClassLength none CountComments:bool,Max:int,CountAsOne:strs\n" +
+  "Metrics/ModuleLength none CountComments:bool,Max:int,CountAsOne:strs\n" +
   "Style/Documentation none AllowedConstants:strs\n" +
   "Style/AccessModifierDeclarations unsafe EnforcedStyle:str,AllowModifiersOnSymbols:bool,AllowModifiersOnAttrs:bool,AllowModifiersOnAliasMethod:bool\n" +
   "Style/HashEachMethods unsafe AllowedReceivers:strs\n" +
