@@ -1,0 +1,5 @@
+# frozen_string_literal: true
+
+# Only the basename names a constant here.
+class Widget
+end

@@ -25,6 +25,10 @@ const RB_CFG_ACCEPT: string =
   "Metrics/CyclomaticComplexity none Max:int,AllowedMethods:strs,AllowedPatterns:pats\n" +
   "Metrics/PerceivedComplexity none Max:int,AllowedMethods:strs,AllowedPatterns:pats\n" +
   "Metrics/ParameterLists none Max:int,CountKeywordArgs:bool,MaxOptionalParameters:int\n" +
+  "Naming/VariableNumber none EnforcedStyle:str,CheckMethodNames:bool,CheckSymbols:bool,AllowedIdentifiers:strs,AllowedPatterns:pats\n" +
+  "Naming/MethodParameterName none MinNameLength:int,AllowNamesEndingInNumbers:bool,AllowedNames:strs,ForbiddenNames:strs\n" +
+  "Naming/ClassAndModuleCamelCase none AllowedNames:pats\n" +
+  "Naming/FileName none ExpectMatchingDefinition:bool,Regex:str,AllowedAcronyms:strs,CheckDefinitionPathHierarchy:bool,CheckDefinitionPathHierarchyRoots:strs,IgnoreExecutableScripts:bool\n" +
   "";
 
 /** The line of `cop` after its name, or "" when none of its keys are accepted. */

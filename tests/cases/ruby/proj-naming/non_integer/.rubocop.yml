@@ -1,0 +1,6 @@
+inherit_from: ../.rubocop.yml
+
+Naming/VariableNumber:
+  EnforcedStyle: non_integer
+  CheckMethodNames: true
+  CheckSymbols: true

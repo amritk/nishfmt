@@ -143,12 +143,67 @@ the `safe` rows to `rbcFollowedParam` in `src/ruby/config.ts`.
 | Metrics/ParameterLists | CountKeywordArgs | none | bool | no corrector; `false` leaves the named keyword parameters (`kwarg`, `kwoptarg`) out of the count |
 | Metrics/ParameterLists | MaxOptionalParameters | none | int | no corrector; the optional parameter count above which a method is reported |
 
+### Naming
+
+| Cop | Key | Kind | Type | Why |
+| --- | --- | --- | --- | --- |
+| Naming/VariableNumber | EnforcedStyle | none | str | no corrector; `snake_case`, `normalcase` or `non_integer` picks the numbering format names must match (another value is refused: RuboCop's validator rejects it) |
+| Naming/VariableNumber | CheckMethodNames | none | bool | no corrector; whether method names are checked |
+| Naming/VariableNumber | CheckSymbols | none | bool | no corrector; whether symbols are checked |
+| Naming/VariableNumber | AllowedIdentifiers | none | strs | no corrector; names (without `@` and `$`) never reported |
+| Naming/VariableNumber | AllowedPatterns | none | pats | no corrector; names a pattern matches are never reported (see Patterns) |
+| Naming/MethodParameterName | MinNameLength | none | int | no corrector; the length below which a parameter name is reported |
+| Naming/MethodParameterName | AllowNamesEndingInNumbers | none | bool | no corrector; false reports a name ending in a digit |
+| Naming/MethodParameterName | AllowedNames | none | strs | no corrector; names (without leading underscores) never reported |
+| Naming/MethodParameterName | ForbiddenNames | none | strs | no corrector; names always reported |
+| Naming/ClassAndModuleCamelCase | AllowedNames | none | pats | no corrector; the parts of a class or module name removed before it is checked for `_`. RuboCop joins them into one Regexp and removes its matches with `gsub`, which the pattern matcher cannot do, so a name holding a Regexp metacharacter (`\ ^ $ . \| ? * + ( ) [ ] { }`) is refused |
+| Naming/FileName | ExpectMatchingDefinition | none | bool | no corrector; whether the file must define the class or module its path names |
+| Naming/FileName | Regex | none | str | no corrector; the pattern basenames must match instead of snake_case (see Patterns); a `!ruby/regexp` value is refused |
+| Naming/FileName | AllowedAcronyms | none | strs | no corrector; acronyms a definition's name may spell in capitals (with `ExpectMatchingDefinition`, one that is not ASCII is refused: its capitalization is Unicode's) |
+| Naming/FileName | CheckDefinitionPathHierarchy | none | bool | no corrector; whether the definition must sit in the namespace of the path's directories |
+| Naming/FileName | CheckDefinitionPathHierarchyRoots | none | strs | no corrector; the directories after the last of which the path names the namespace |
+| Naming/FileName | IgnoreExecutableScripts | none | bool | no corrector; whether a file starting with `#!` may have any name |
+
 ### Style
 
 | Cop | Key | Kind | Type | Why |
 | --- | --- | --- | --- | --- |
 | Style/StringLiterals | EnforcedStyle | safe | str | `single_quotes` or `double_quotes`: the cop's correction is ported for both, and the cops that write new string literals follow it (`StringLiteralsHelp`) |
 | Style/StringLiteralsInInterpolation | EnforcedStyle | safe | str | `single_quotes` or `double_quotes`: the correction is ported for both |
+
+## Patterns
+
+`AllowedPatterns` and `Naming/FileName`'s `Regex` are Regexp sources, which
+RuboCop compiles with `Regexp.new` and tests with `match?`. Nish has no
+regex, so `src/ruby/cfgregexp.ts` matches a subset of Ruby 3.3's syntax,
+checked against `Regexp#match?` itself by `tools/ruby/regexp/`. A pattern
+outside it skips the file (`unsupported configuration: <cop>: <key>`)
+rather than answering for a pattern Ruby might read another way.
+
+The subset:
+
+- literals, UTF-8 included; the escapes `\t \n \v \f \r \a \e`, `\0` and
+  its octal forms, `\xH` and `\xHH` below 0x80, `\uHHHH` and `\u{H ...}`;
+  an escaped ASCII punctuation or space character;
+- `.`, and `\d \D \w \W \s \S \h \H` (ASCII, as Ruby reads them);
+- bracket classes, with ranges, negation and the escapes above;
+- the anchors `^ $ \A \z \Z`;
+- groups `(...)` and `(?:...)`, and alternation;
+- the quantifiers `* + ? {n} {n,} {n,m} {,m}` and their lazy forms.
+
+Refused: lookaround, atomic groups and absence operators; backreferences
+and subexpression calls; named groups; inline options and comments;
+`\b \B \G \K`; Unicode properties and POSIX brackets; nested classes and
+`&&`; possessive and nested quantifiers; `{n}?`; control and meta escapes;
+an escaped letter or digit that is no escape above; a `{` that is no
+interval; a `-` inside a class other than first or last; repeat counts above
+1000 and patterns past 20,000 instructions; and every form Ruby itself
+rejects (tools/ruby/NOTES.md, "Pattern parameters", says why each). Each would need what the matcher does not
+keep (captures for backreferences and calls, backtracking order for atomic
+groups, possessive quantifiers and absence operators, Unicode tables for
+properties and POSIX brackets), or changes how the rest of the pattern
+reads (inline options). `match?` asks only whether a match exists, so the
+subset runs as a Thompson NFA, linear in the subject and the pattern.
 
 ## Refusals
 
@@ -158,6 +213,7 @@ configuration: <message>)`.
 | Message | Why |
 | --- | --- |
 | `<cop>: <key>` | a cop parameter off its default that no table above lists, or listed with a value of another type, or of kind `unsafe` on a cop whose correction the section turns on |
+| `<cop>: <key>`, for a pattern parameter | a pattern outside the subset under Patterns, or a value a followed parameter reads but RuboCop rejects (an `EnforcedStyle` outside `SupportedStyles`) |
 | `<cop>: Safe` | `Safe` or `SafeAutoCorrect` true on a cop whose correction is unsafe by default: `-a` would apply a correction nishfmt does not port as safe |
 | `<cop>: AllowedPatterns` | a pattern of a followed `pats` key outside the Regexp subset `src/ruby/cfgregexp.ts` matches (a lookbehind, a backreference, a named group, ...), for which nishfmt cannot say which names it matches |
 | `<cop>, which nishfmt does not implement` | the configuration turns on a cop RuboCop does not enable by default, for this file or for one whose enabled state an implemented cop reads |

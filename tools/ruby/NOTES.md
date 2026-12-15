@@ -321,3 +321,49 @@ Ruby's, any subset pattern refused, any refused pattern accepted, or any
 fault() (the module's guards are on states its invariants rule out). Regenerate
 the file after a change to the subset:
 `LC_ALL=C.UTF-8 ruby tools/ruby/regexp/gen.rb > tools/ruby/regexp/cases.txt`.
+
+## Naming parameters
+
+`proj-naming` sets every key nishfmt follows for Naming/VariableNumber,
+MethodParameterName, ClassAndModuleCamelCase and FileName off its default,
+in the case's `.rubocop.yml` and in subdirectories whose own `.rubocop.yml`
+inherits it and changes one value more (`non_integer/`, `normalcase/`,
+`flat/`, `loose/`). Each key has a `rubocop:disable` that its value makes
+needed and the default would make redundant, or the reverse, so a cop that
+ignores the key keeps or drops the wrong directive; IgnoreExecutableScripts
+shows in the exit status instead (`scripts/RunTool.rb` against
+`flat/bin/RunTool.rb`), since a directive cannot come before the `#!` line
+that FileName's global offense is on. The `refused-*/` subdirectories hold
+one refused value each: a pattern outside the subset (AllowedPatterns,
+Regex), a metacharacter in ClassAndModuleCamelCase's AllowedNames, an
+AllowedAcronyms entry past ASCII, and a value of the wrong type for `bool`,
+`str`, `strs` and `pats`.
+
+FileName reads the file's absolute path (`processed_source.file_path` is
+expanded against the working directory) for CheckDefinitionPathHierarchy,
+so a root that names a directory above the project changes the namespace:
+the case's files sit under `lib/` and `app/`, below any such directory.
+`to_module_name` and the acronyms use `String#capitalize`, Unicode's case
+mapping past ASCII: a path component of the namespace that is not ASCII
+skips the file, and an acronym that is not ASCII refuses the configuration.
+A namespace that is an expression rather than a constant (`class
+foo::Bar`) faults the file: RuboCop reads its children as a constant's, and
+raises on most of them.
+
+An `EnforcedStyle` outside `SupportedStyles` is refused, but has no case:
+RuboCop's configuration validator exits 2 on it, and nishfmt exits 1 for a
+file it skips.
+
+The case's whole-file `rubocop:disable Naming/FileName` directives end with
+a `rubocop:enable`: a redundant disable with no enable is removed as RuboCop
+removes it, but nishfmt still counts the first pass's
+Lint/MissingCopEnableDirective offense and exits 1 where RuboCop exits 0
+(on main too, f792a47, with any cop's directive).
+
+### Guard cases
+
+`proj-naming/refused-camel/plain.rb` passes on main (f792a47), which
+refuses the parent's ClassAndModuleCamelCase AllowedNames with the same
+message. It holds the refusal of a metacharacter in AllowedNames: with
+`nccLiteral` answering true for every name, a one-line mutation of the full
+binary, the file is formatted and the case fails.
