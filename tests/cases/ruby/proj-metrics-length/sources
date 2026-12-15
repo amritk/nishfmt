@@ -8,3 +8,4 @@ refused-bool/s.rb
 refused-strs/s.rb
 refused-pats/s.rb
 define_method_literal.rb
+define_method_number.rb

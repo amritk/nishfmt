@@ -7,6 +7,7 @@
 import { fault } from "../../core/fault";
 import {
   NT_BLOCK,
+  NT_COMPLEX,
   NT_CSEND,
   NT_DEF,
   NT_DEFS,
@@ -14,6 +15,7 @@ import {
   NT_FLOAT,
   NT_INT,
   NT_NIL,
+  NT_RATIONAL,
   NT_NUMBLOCK,
   NT_SEND,
   NT_STR,
@@ -73,9 +75,10 @@ export class CopMetricsMethodLength {
   /**
    * on_block's `method_name&.basic_literal? && allowed?(method_name.value)`
    * for define_method's first argument. A true, false or nil argument has no
-   * `value` (NoMethodError), and a number is matched as an Integer or Float
-   * (`to_s` in allowed_method?, a TypeError in match?): faults when RuboCop
-   * would raise or compare a number, rather than guess.
+   * `value` (NoMethodError), and a number (an Integer, Float, Rational or
+   * Complex) is matched as one: allowed_method? compares its `to_s`, and
+   * match? raises a TypeError. Faults on the first always and on a number
+   * whenever either list is set, rather than guess its `to_s`.
    */
   private allowedDefineMethod(src: RbSource, n: i32): boolean {
     const a = src.a;
@@ -95,7 +98,8 @@ export class CopMetricsMethodLength {
       fault();
       return false;
     }
-    if ((t === NT_INT || t === NT_FLOAT) && (this.allowed.length !== 0 || this.patterns.length !== 0)) {
+    const number = t === NT_INT || t === NT_FLOAT || t === NT_RATIONAL || t === NT_COMPLEX;
+    if (number && (this.allowed.length !== 0 || this.patterns.length !== 0)) {
       fault();
     }
     return false;
