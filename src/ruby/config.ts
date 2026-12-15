@@ -8,17 +8,12 @@
 // (AutocorrectLogic), and the TargetRubyVersion (TargetRuby).
 //
 // What nishfmt cannot follow makes `ok` false, with the reason in `why`, and
-// the file is left untouched: a TargetRubyVersion other than 3.3, a cop the
-// port does not implement that the configuration turns on, a parameter it
-// does not implement set to anything but its default (EnforcedStyle of
-// Style/StringLiterals and StringLiteralsInInterpolation is followed, see
-// rbcFollowedParam, and so is each key cfg_accept.ts lists, at a value of the
-// type its cop reads), a disabled cop whose enabled state another cop reads,
-// plugins, ERB, remote files, Regexp patterns, and YAML outside what
-// cfgval.ts reads. Settings outside the project (~/.rubocop.yml,
-// XDG_CONFIG_HOME, RUBOCOP_OPTS, RUBOCOP_TARGET_RUBY_VERSION, a `.rubocop`
-// options file) are not read, so a developer's own settings never change
-// what nishfmt writes.
+// the file is left untouched. docs/ruby-config.md lists what is followed,
+// what is ignored and what is refused, and why; the cop parameters
+// followed at any value are those of rbcFollowedParam and cfg_accept.ts.
+// Settings outside the project (~/.rubocop.yml, XDG_CONFIG_HOME,
+// RUBOCOP_OPTS, RUBOCOP_TARGET_RUBY_VERSION, a `.rubocop` options file) are
+// not read, so a developer's own settings never change what nishfmt writes.
 //
 // Ported from RuboCop 1.92.3 (MIT License, Copyright (c) 2012-24 Bozhidar
 // Batsov).

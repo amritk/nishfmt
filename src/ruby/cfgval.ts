@@ -223,31 +223,27 @@ const cvAddNew = (r: RbCv, x: RbCv): void => {
 /** What cvI32 answers for a value that is no Integer that fits i32. */
 export const CV_NO_I32: i64 = toI64(1) << toI64(40);
 
-/** The value of Integer `v` when it fits i32, else CV_NO_I32 (not an Integer, or too large). */
+/** The value of Integer `v` when it has at most nine digits, else CV_NO_I32 (not an Integer, or too large). */
 export const cvI32 = (v: RbCv | null): i64 => {
   if (v === null || v.kind !== CV_INT) {
     return CV_NO_I32;
   }
   const s = v.s;
   const n = toI32(s.length);
-  const neg = n > 0 && s.charCodeAt(0) === 45;
+  const neg = cvB(s, 0) === 45;
   const from = neg ? 1 : 0;
-  // At most ten digits, so the value stays far inside i64.
-  if (from >= n || n - from > 10) {
+  if (from >= n || n > add32(from, 9)) {
     return CV_NO_I32;
   }
-  let r: i64 = 0;
+  let r = 0;
   for (let i = from; i < n; i++) {
-    const c = s.charCodeAt(i);
-    if (c < 48 || c > 57 || r > toI64(1000000000) * toI64(10)) {
+    const c = cvB(s, i);
+    if (c < 48 || c > 57 || r < 0 || r >= 100000000) {
       return CV_NO_I32;
     }
-    r = r * toI64(10) + toI64(c - 48);
+    r = r * 10 + (c - 48);
   }
-  if (neg) {
-    r = -r;
-  }
-  return r >= toI64(-2147483648) && r <= toI64(2147483647) ? r : CV_NO_I32;
+  return neg ? toI64(0) - toI64(r) : toI64(r);
 };
 
 /**

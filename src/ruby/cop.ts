@@ -116,7 +116,13 @@ export class RbCop {
     }
   }
 
-  /** The team's configure step: the file's section for this cop (null: the defaults). */
+  /**
+   * The team's configure step, once per file: the file's section for this
+   * cop (null: the defaults). A cop that reads parameters does so with the
+   * readers below in its own `configure()`, which the team calls next, so
+   * that a value a reader cannot take (`bad`) skips the file before any cop
+   * runs.
+   */
   configure(sect: RbCv | null): void {
     this.sect = sect;
     this.bad = "";

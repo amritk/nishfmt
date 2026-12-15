@@ -1,0 +1,4 @@
+AllCops:
+  TargetRubyVersion: 3.3
+Layout/LineLength:
+  Max: 80
