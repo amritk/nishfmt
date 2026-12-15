@@ -241,3 +241,40 @@ A configuration that asks for any of these leaves the file untouched
   the quote styles above;
 - plugins (`plugins:`, `require:`), ERB in a configuration, remote
   `inherit_from`, `inherit_gem`, and Regexp `Include`/`Exclude` patterns.
+
+## Pattern parameters
+
+Nish has no regex, so the pattern parameters (`AllowedPatterns`,
+`IgnoredPatterns`, Naming/FileName's `Regex`) go through
+`src/ruby/cfgregexp.ts`, a subset of Ruby's Regexp written for nishfmt:
+`rbxCompile` is `Regexp.new(source)` for a source in the subset and null for
+any other, and `rbxMatch` is `match?` over a UTF-8 subject. A pattern outside
+the subset leaves the file untouched rather than guessed at. The file's
+header lists the subset; what it leaves out, and why:
+
+- `\b` and `\B`: Ruby reads `\w` as ASCII but the word boundary as Unicode
+  (`/a\b/.match?("aé")` is false), and the port carries no Unicode word table.
+- Lookaround, atomic groups, absence operators, backreferences, subexpression
+  calls, named groups, inline options and comments, `\G`, `\K`, `\p{...}`,
+  POSIX brackets, nested classes and `&&`, possessive and nested quantifiers
+  (`a*+`, `a**`), `{n}?` (Ruby reads it as `(?:a{n})?`), control and meta
+  escapes, an escaped letter or digit that is no escape listed in the header,
+  a `{` that is no interval (Ruby reads it literally), and a `-` inside a
+  class other than first or last (`[a-z-9]`, which Ruby reads literally with
+  a warning).
+- Repeat counts above 1000 and patterns past 20,000 instructions (Ruby
+  allows counts to 100,000).
+
+`src/ruby/cops/allowed_help.ts` ports the AllowedMethods and AllowedPattern
+mixins over plain lists. A subject that is not valid UTF-8, where Ruby raises
+ArgumentError, faults the file: nishfmt parses no such source.
+
+`tools/ruby/regexp/gen.rb` writes `tools/ruby/regexp/cases.txt` under Ruby 3.3
+(hand-written patterns, Ruby's errors, and 1,500 seeded random patterns from
+the subset's grammar, each against the same 141 subjects, 20 of them 20 to 80
+characters long); `tests/run.sh`
+builds `tools/ruby/regexp/check.ts` and fails on any answer that differs from
+Ruby's, any subset pattern refused, any refused pattern accepted, or any
+fault() (the module's guards are on states its invariants rule out). Regenerate
+the file after a change to the subset:
+`LC_ALL=C.UTF-8 ruby tools/ruby/regexp/gen.rb > tools/ruby/regexp/cases.txt`.

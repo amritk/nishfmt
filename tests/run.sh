@@ -481,5 +481,24 @@ else
   fail=$((fail + 1))
 fi
 
+# src/ruby/cfgregexp.ts against Ruby 3.3's Regexp#match?, as
+# tools/ruby/regexp/gen.rb recorded it (CI has no Ruby): the checker is built
+# with the compiler build.sh uses, and any mismatch fails the case.
+nish=${NISH:-}
+if [ -z "$nish" ]; then
+  if [ -x "$here/../.nish/bin/nish" ]; then nish=$here/../.nish/bin/nish; else nish=nish; fi
+fi
+if ! (cd "$here/.." && "$nish" tools/ruby/regexp/check.ts --allow-panics --link "$work/rxcheck") > "$work/rxbuild" 2>&1; then
+  echo "FAIL ruby regexp oracle: the checker does not build"
+  tail -20 "$work/rxbuild"
+  fail=$((fail + 1))
+elif limited "$work/rxcheck" "$here/../tools/ruby/regexp/cases.txt" > "$work/rxout"; then
+  pass=$((pass + 1))
+else
+  echo "FAIL ruby regexp oracle"
+  head -20 "$work/rxout"
+  fail=$((fail + 1))
+fi
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
