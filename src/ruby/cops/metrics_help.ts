@@ -1,8 +1,8 @@
 // What the Metrics cops share: Metrics::Utils::IteratingBlock,
 // RepeatedCsendDiscount, CodeLengthCalculator (its CountComments and
 // CountAsOne folding) with the CodeLength mixin, and the MethodComplexity
-// mixin's matchers. RepeatedAttributeDiscount is off
-// under the default CountRepeatedAttributes: true (AbcSize).
+// mixin's matchers. RepeatedAttributeDiscount is off under the default
+// CountRepeatedAttributes: true (AbcSize).
 //
 // Ported from RuboCop 1.92.3 (MIT License, Copyright (c) 2012-24 Bozhidar
 // Batsov).
