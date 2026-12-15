@@ -21,8 +21,12 @@ stages:
         content: Worker case tests/cases/worker/ruby-params-leak — a file under a configured Max followed by one under the default, so a parameter one file sets cannot reach the next
       - id: core-no-panic
         content: Add cfg_accept.ts to package.json nish.noPanic with node scripts/no-panic-list.mjs --write, and check that the one-language driver tools/dev/ruby.ts still builds
+      - id: core-config-doc
+        content: Write docs/ruby-config.md, the one exact reference of what nishfmt reads from .rubocop.yml and why — the rule (a setting is followed only where nishfmt writes what rubocop -a writes under it, and a report-only key is followed in detection because Lint/RedundantCopDisableDirective reads offenses); the files and AllCops keys read and those ignored; the per-cop keys followed (Enabled, Include, Exclude, AutoCorrect, Safe, SafeAutoCorrect, Severity) and department keys; one section per department with a table of each followed parameter, its cop, its kind and why (the quote styles and MethodLength Max now, rows the cop stages append); every refusal with its exact message and reason; the classification table of every cop the brief names; and the 47 cops whose settings qualify but are not followed yet. Check each statement against config.ts and cfgval.ts, not against README
+      - id: core-doc-check
+        content: Add scripts/check-ruby-config-doc.mjs, run from tests/run.sh, which fails when the cops and keys in docs/ruby-config.md's accepted-parameter tables differ from cfg_accept.ts in either direction
       - id: core-docs
-        content: Rewrite README.md's Ruby configuration paragraph to say report-only parameters are followed, pointing at a new Accepted parameters section in tools/ruby/NOTES.md that later stages append to; it opens with the classification table from this plan (every cop the brief names, autocorrect none, unsafe or safe, accepted or not, and why)
+        content: Replace the parameter lists in README.md's Ruby configuration paragraph and docs/languages.md's Ruby section with a pointer to docs/ruby-config.md, grepping docs, CLAUDE.md and source comments for every other statement of what the Ruby configuration accepts, so the fact lives in one place
   - id: ruby-regexp
     title: A Ruby Regexp subset matcher for pattern parameters
     goal: src/ruby/cfgregexp.ts compiles a Ruby Regexp source string, answers match? as Ruby 3.3 does for every pattern it accepts, and refuses every pattern outside its subset
@@ -45,6 +49,8 @@ stages:
         content: Port CodeLengthCalculator's CountAsOne folding (array, hash, heredoc, method_call) into src/ruby/cops/metrics_help.ts
       - id: ml-cops
         content: Follow CountComments, Max, CountAsOne, AllowedMethods, AllowedPatterns in metrics_method_length.ts and metrics_block_length.ts, and CountComments, Max, CountAsOne in metrics_class_length.ts and metrics_module_length.ts; append their keys to cfg_accept.ts
+      - id: ml-doc
+        content: Append each cop's followed keys, kind and reason to the Metrics section of docs/ruby-config.md
       - id: ml-cases
         content: Project case tests/cases/ruby/proj-metrics-length — every key at a non-default value, with redundant and needed directives each side of the configured limits, references from tools/ruby/genproj.sh
   - id: metrics-complexity
@@ -58,6 +64,8 @@ stages:
         content: Follow Max, AllowedMethods, AllowedPatterns in metrics_cyclomatic_complexity.ts and metrics_perceived_complexity.ts
       - id: mc-params
         content: Follow Max, CountKeywordArgs, MaxOptionalParameters in metrics_parameter_lists.ts; append all keys to cfg_accept.ts
+      - id: mc-doc
+        content: Append each cop's followed keys, kind and reason to the Metrics section of docs/ruby-config.md
       - id: mc-cases
         content: Project case tests/cases/ruby/proj-metrics-complexity — every key at a non-default value, directives at, under and over each configured Max
   - id: naming
@@ -71,6 +79,8 @@ stages:
         content: Follow MinNameLength, AllowedNames, ForbiddenNames, AllowNamesEndingInNumbers in naming_method_parameter_name.ts, and AllowedNames in naming_class_and_module_camel_case.ts
       - id: nm-file-name
         content: Follow ExpectMatchingDefinition, Regex, AllowedAcronyms, CheckDefinitionPathHierarchy, CheckDefinitionPathHierarchyRoots, IgnoreExecutableScripts in naming_file_name.ts; append all keys to cfg_accept.ts
+      - id: nm-doc
+        content: Append each cop's followed keys, kind and reason to the Naming section of docs/ruby-config.md, and write its Patterns section from src/ruby/cfgregexp.ts — the Regexp syntax AllowedPatterns and Regex accept, what is refused, and why
       - id: nm-cases
         content: Project case tests/cases/ruby/proj-naming — every key at a non-default value, including a dashed gem entry file and wire-style names like section_1, with redundant and needed directives
   - id: style-lint
@@ -82,6 +92,8 @@ stages:
         content: Follow AllowedConstants in style_documentation.ts
       - id: sl-unsafe
         content: Follow EnforcedStyle, AllowModifiersOnSymbols, AllowModifiersOnAttrs, AllowModifiersOnAliasMethod in style_access_modifier_declarations.ts, AllowedReceivers in style_hash_each_methods.ts, EnforcedStyle and AllowedCompactTypes in style_raise_args.ts, and EnforcedStyle in style_and_or.ts; append all keys to cfg_accept.ts with their kind
+      - id: sl-doc
+        content: Append each cop's followed keys, kind and reason to the Style and Lint sections of docs/ruby-config.md, including the cops already accepted with no parameters to follow
       - id: sl-cases
         content: Project case tests/cases/ruby/proj-style-report-only — every key at a non-default value; Enabled true with Exclude on MultilineBlockChain, DuplicateRequire, BooleanSymbol as guard cases listed in tools/ruby/NOTES.md
 ---
@@ -120,13 +132,14 @@ No cop reads another's parameters for any cop above (`for_cop` / `for_enabled_co
 - **Department parameters** other than today's (`Enabled`, `Exclude`, `Include`, ...) stay refused; `for_badge`'s department `Exclude` merge is kept and pinned by a case.
 - **Scope.** RuboCop 1.92.3 has 68 enabled-by-default cops with parameters that qualify by the rule; this plan covers every parameter of the 21 the brief names (CountComments included, since it qualifies). The other 47 go to a follow-up issue at close-out.
 - **Release.** After the last merge the lead runs the release, as sign-off decides: close and reopen release-please's PR so CI runs on it, then merge it on green, which tags `v<version>` and publishes.
+- **Documentation.** [docs/ruby-config.md](docs/ruby-config.md) is the one place that says exactly what nishfmt follows in a `.rubocop.yml`, what it refuses, and why; README and docs/languages.md point to it, and a check in `tests/run.sh` keeps its accepted-parameter tables equal to `cfg_accept.ts`.
 - **Release notes.** Each stage's PR body carries a `BEGIN_COMMIT_OVERRIDE` with one `feat(ruby): accept <Cop> <keys>` line per cop, so release-please's changelog and the GitHub release list every newly accepted cop and key.
 
-**Shared (append-only):** `src/ruby/cfg_accept.ts`, `tools/ruby/NOTES.md`, `package.json` (the `nish.noPanic` list only), `tests/run.sh`
+**Shared (append-only):** `src/ruby/cfg_accept.ts`, `docs/ruby-config.md` (after params-core creates it), `tools/ruby/NOTES.md`, `package.json` (the `nish.noPanic` list only), `tests/run.sh`
 
 ## Per-cop parameters reach the cops
 
-**Owns:** `src/ruby/config.ts` `src/ruby/cfgval.ts` `src/ruby/run.ts` `src/ruby/team.ts` `tools/ruby/genteam.py` `src/ruby/cop.ts` `src/ruby/cfg_accept.ts` `src/ruby/cops/metrics_method_length.ts` `tests/cases/ruby/proj-params-*/**` `tests/cases/ruby/proj-styles/**` `tests/cases/worker/ruby-params-*/**` `README.md`
+**Owns:** `src/ruby/config.ts` `src/ruby/cfgval.ts` `src/ruby/run.ts` `src/ruby/team.ts` `tools/ruby/genteam.py` `src/ruby/cop.ts` `src/ruby/cfg_accept.ts` `src/ruby/cops/metrics_method_length.ts` `tests/cases/ruby/proj-params-*/**` `tests/cases/ruby/proj-styles/**` `tests/cases/worker/ruby-params-*/**` `README.md` `docs/ruby-config.md` `docs/languages.md` `scripts/check-ruby-config-doc.mjs`
 
 `proj-styles` pins today's refusal of changed parameters; if any of its keys becomes accepted, the case is changed here. Cop stages never edit `config.ts`, `run.ts`, `team.ts` or `cop.ts`: everything a cop needs arrives through `RbCop`'s readers.
 
