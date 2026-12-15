@@ -1619,29 +1619,29 @@ export class RbTeam {
     return `,${this.only},`.indexOf(`,${name},`) >= 0;
   }
 
+  /** The section `sects` holds for cop `name`, or null (its defaults). */
+  private section(sects: Map<string, RbCv> | null, name: string): RbCv | null {
+    if (sects !== null) {
+      const g = sects.get(name);
+      if (g !== undefined) {
+        return g;
+      }
+    }
+    return null;
+  }
+
   /**
-   * The configure step, once per file: each cop gets its section of the
-   * file's configuration (`sects`, RbFileConfig.sects; null or a cop missing
-   * there: its defaults), and each cop that reads parameters reads them.
-   * Answers "<cop>: <key>" for the first parameter a cop cannot read as
-   * RuboCop does, else "".
+   * The configure step, once per file: each cop that reads parameters gets
+   * its section of the file's configuration (`sects`, RbFileConfig.sects;
+   * null or a cop missing there: its defaults) and reads them. Answers
+   * "<cop>: <key>" for the first parameter a cop cannot read as RuboCop
+   * does, else "".
    */
   configure(sects: Map<string, RbCv> | null): string {
-    for (const c of this.cops) {
-      let s: RbCv | null = null;
-      if (sects !== null) {
-        const g = sects.get(c.name);
-        if (g !== undefined) {
-          s = g;
-        }
-      }
-      c.configure(s);
-    }
+    this.metricsMethodLength.c.configure(this.section(sects, "Metrics/MethodLength"));
     this.metricsMethodLength.configure();
-    for (const c of this.cops) {
-      if (c.bad.length !== 0) {
-        return `${c.name}: ${c.bad}`;
-      }
+    if (this.metricsMethodLength.c.bad.length !== 0) {
+      return `Metrics/MethodLength: ${this.metricsMethodLength.c.bad}`;
     }
     return "";
   }

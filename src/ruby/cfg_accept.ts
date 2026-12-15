@@ -16,13 +16,16 @@
 
 import { add32 } from "../core/arr";
 
+// (It starts with a newline, so that each line is found as "\n<cop> ".)
+// biome-ignore format: one line per cop, so that each stage appends its own
 const RB_CFG_ACCEPT: string =
+  "\n" +
   "Metrics/MethodLength none Max:int\n" +
   "";
 
 /** The line of `cop` after its name, or "" when none of its keys are accepted. */
 const rbAcceptLine = (cop: string): string => {
-  const t = `\n${RB_CFG_ACCEPT}`;
+  const t = RB_CFG_ACCEPT;
   const head = `\n${cop} `;
   const at = t.indexOf(head);
   if (at < 0) {

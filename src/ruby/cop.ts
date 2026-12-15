@@ -5,7 +5,7 @@
 // Ported from RuboCop 1.92.3 (MIT License, Copyright (c) 2012-24 Bozhidar
 // Batsov).
 
-import { CV_NO_I32, CV_SEQ, RbCv, cvGet, cvHasType, cvI32 } from "./cfgval";
+import { CV_NO_I32, CV_SEQ, RbCv, cvGet, cvHasType, cvI32, cvIs } from "./cfgval";
 import { RbRewriter } from "./rewriter";
 import { RbSource } from "./source";
 
@@ -152,7 +152,7 @@ export class RbCop {
   /** cop_config[key] as true or false, or `def`. */
   bool(key: string, def: boolean): boolean {
     const v = this.param(key, "bool");
-    return v === null ? def : v.s === "true";
+    return v === null ? def : cvIs(v, true);
   }
 
   /** cop_config[key] as a String, or `def`. */

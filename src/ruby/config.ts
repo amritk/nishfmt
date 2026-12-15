@@ -1052,18 +1052,12 @@ const rbcChangedParam = (env: RbcEnv, name: string, eff: RbCv): string => {
   const d = rbcDefault(env, name);
   const ek = eff.keys;
   const ei = eff.items;
-  // cfg_accept.ts: a cop of kind unsafe follows its keys only while -a leaves it alone.
-  const kind = rbAcceptKind(name);
-  const follows = kind === "none" || (kind === "unsafe" && rbcFixOff(eff));
   for (let j = 0; j < ek.length && j < ei.length; j++) {
     const k = ek[j];
     if (rbcInList(RBC_NEUTRAL_KEYS, k) || rbcFollowedParam(name, k, ei[j])) {
       continue;
     }
-    if (follows && cvHasType(ei[j], rbAcceptType(name, k))) {
-      continue;
-    }
-    if (rbcDiffers(ei[j], cvGet(d, k))) {
+    if (rbcDiffers(ei[j], cvGet(d, k)) && !rbcAccepted(name, k, ei[j], eff)) {
       return k;
     }
   }
@@ -1075,6 +1069,19 @@ const rbcChangedParam = (env: RbcEnv, name: string, eff: RbCv): string => {
     }
   }
   return "";
+};
+
+/**
+ * Whether the cop of section `sect` follows key `k` at value `v`
+ * (cfg_accept.ts): a cop of kind unsafe only while -a leaves it alone, and
+ * only at a value of the type the cop reads.
+ */
+const rbcAccepted = (name: string, k: string, v: RbCv, sect: RbCv): boolean => {
+  const kind = rbAcceptKind(name);
+  if (kind !== "none" && !(kind === "unsafe" && rbcFixOff(sect))) {
+    return false;
+  }
+  return cvHasType(v, rbAcceptType(name, k));
 };
 
 /**

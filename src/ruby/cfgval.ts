@@ -223,27 +223,20 @@ const cvAddNew = (r: RbCv, x: RbCv): void => {
 /** What cvI32 answers for a value that is no Integer that fits i32. */
 export const CV_NO_I32: i64 = toI64(1) << toI64(40);
 
-/** The value of Integer `v` when it has at most nine digits, else CV_NO_I32 (not an Integer, or too large). */
+/**
+ * The value of Integer `v` when it has at most nine digits, else CV_NO_I32
+ * (not an Integer, or too large). cvPlain reads only `-?(0|[1-9][0-9]*)` as
+ * an Integer, so the digits need no second check.
+ */
 export const cvI32 = (v: RbCv | null): i64 => {
   if (v === null || v.kind !== CV_INT) {
     return CV_NO_I32;
   }
-  const s = v.s;
-  const n = toI32(s.length);
-  const neg = cvB(s, 0) === 45;
-  const from = neg ? 1 : 0;
-  if (from >= n || n > add32(from, 9)) {
+  const n = toI32(v.s.length);
+  if (n === 0 || n > (cvB(v.s, 0) === 45 ? 10 : 9)) {
     return CV_NO_I32;
   }
-  let r = 0;
-  for (let i = from; i < n; i++) {
-    const c = cvB(s, i);
-    if (c < 48 || c > 57 || r < 0 || r >= 100000000) {
-      return CV_NO_I32;
-    }
-    r = r * 10 + (c - 48);
-  }
-  return neg ? toI64(0) - toI64(r) : toI64(r);
+  return toI64(parseInt(v.s));
 };
 
 /**
