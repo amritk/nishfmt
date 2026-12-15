@@ -37,9 +37,10 @@ would keep a directive RuboCop removes, or remove one it keeps.
 - **Not read**, so that a developer's own settings never change what
   nishfmt writes: `~/.rubocop.yml`, `$XDG_CONFIG_HOME/rubocop/config.yml`,
   `RUBOCOP_OPTS`, `RUBOCOP_TARGET_RUBY_VERSION` and a `.rubocop` options
-  file. A file whose result would depend on them (no project
-  configuration, so RuboCop would read the user's) is formatted with
-  RuboCop's defaults.
+  file. A file with no project configuration, for which RuboCop would read
+  the user's, gets RuboCop's defaults instead, and then the Ruby version
+  below: with no version source that is 2.7, and the file is refused
+  (`TargetRubyVersion 2.7`).
 - **The Ruby version**, as `TargetRuby` finds it: `AllCops`
   `TargetRubyVersion`, else the version a single `*.gemspec` names
   (refused), else `.ruby-version`, `mise.toml`, `.tool-versions`, then
@@ -79,10 +80,17 @@ These keys of any cop's section are followed:
 
 `Description`, `StyleGuide`, `References`, `Reference`, `VersionAdded`,
 `VersionChanged`, `VersionRemoved`, `Details`, `StyleGuideBaseURL`,
-`DocumentationBaseURL`, `DocumentationExtension` and the `Supported...`
-lists are ignored: no cop reads them. Every other parameter is followed
+`DocumentationBaseURL`, `DocumentationExtension`, `SupportedStyles`,
+`SupportedStylesAlignWith`, `SupportedLastArgumentHashStyles`,
+`SupportedStylesForMultiline`, `SupportedColonStyles`,
+`SupportedHashRocketStyles`, `SupportedShorthandSyntax`,
+`SupportedStylesForEmptyBraces` and `NewCops` are ignored: no cop reads
+them (`RBC_NEUTRAL_KEYS` in `config.ts`). Every other parameter is followed
 only where a table below lists it; set to anything but its default it is
-refused (`<cop>: <key>`).
+refused (`<cop>: <key>`). That includes the other `Supported...` lists
+(`SupportedStylesForClasses`, `SupportedStylesForModules`,
+`SupportedStylesForLeadingUnderscores`), which `config.ts` does not
+ignore.
 
 ## Departments
 
@@ -113,7 +121,8 @@ is refused, with the same message as a parameter not followed (a String
 not compare): `int`, an Integer of at most nine digits; `bool`, `true` or
 `false`; `str`, a String; `strs`, a list of Strings; `pats`, a list of
 pattern Strings. `scripts/check-ruby-config-doc.mjs` (run by `npm test`)
-keeps the `none` and `unsafe` rows equal to `src/ruby/cfg_accept.ts`.
+keeps the `none` and `unsafe` rows equal to `src/ruby/cfg_accept.ts`, and
+the `safe` rows to `rbcFollowedParam` in `src/ruby/config.ts`.
 
 ### Metrics
 
@@ -161,11 +170,14 @@ configuration: <message>)`.
 ## The cops of the plan
 
 RuboCop 1.92.3's classification of the cops issue #110 names, from each
-cop's source (`extend AutoCorrector`) and `config/default.yml`. A cop
-whose correction is safe under `-a` keeps its parameters refused until its
-correction is ported at each value.
+cop's source (`extend AutoCorrector`) and `config/default.yml`: whether
+its parameters qualify by the rule above. Qualifying is not being
+followed: the Followed parameters tables are the only list of what
+nishfmt accepts, and every other parameter of these cops is refused. A
+cop whose correction is safe under `-a` does not qualify; its parameters
+stay refused until its correction is ported at each value.
 
-| Cop | Correction | Parameters accepted | Why |
+| Cop | Correction | Qualifies | Why |
 | --- | --- | --- | --- |
 | Metrics/MethodLength, AbcSize, CyclomaticComplexity, PerceivedComplexity, ClassLength, ModuleLength, BlockLength, ParameterLists | none | yes | no `extend AutoCorrector` |
 | Naming/VariableNumber, MethodParameterName, ClassAndModuleCamelCase, FileName | none | yes | no `extend AutoCorrector` |
@@ -176,8 +188,6 @@ correction is ported at each value.
 | Lint/DuplicateRequire, Lint/BooleanSymbol | unsafe | no parameters but `Enabled` | `SafeAutoCorrect: false` |
 | Style/TrivialAccessors | safe | no | it corrects under `-a`, and each key changes what it rewrites |
 | Layout/LineLength | safe | no | it corrects, and many cops read its `Max` |
-
-Of those, the Followed parameters tables list the keys followed so far.
 
 ## Cops whose parameters qualify, not followed yet
 

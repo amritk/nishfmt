@@ -1,19 +1,21 @@
 # frozen_string_literal: true
 
-# Configured holds a twelve-line method.
+# Configured holds a fourteen-line method, below its Max of 15.
 class Configured
-  def twelve
-    v0 = 0
-    v1 = v0 + 1
-    v2 = v1 + 2
-    v3 = v2 + 3
-    v4 = v3 + 4
-    v5 = v4 + 5
-    v6 = v5 + 6
-    v7 = v6 + 7
-    v8 = v7 + 8
-    v9 = v8 + 9
-    v10 = v9 + 10
-    v0 + v10
+  def fourteen
+    @v0 = 0
+    @v1 = 1
+    @v2 = 2
+    @v3 = 3
+    @v4 = 4
+    @v5 = 5
+    @v6 = 6
+    @v7 = 7
+    @v8 = 8
+    @v9 = 9
+    @v10 = 10
+    @v11 = 11
+    @v12 = 12
+    @v0
   end
 end
