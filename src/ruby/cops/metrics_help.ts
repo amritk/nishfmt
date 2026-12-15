@@ -1,18 +1,21 @@
 // What the Metrics cops share: Metrics::Utils::IteratingBlock,
-// RepeatedCsendDiscount, CodeLengthCalculator (under the default
-// CountComments: false and CountAsOne: []) with the CodeLength mixin, and
-// the MethodComplexity mixin's matchers. RepeatedAttributeDiscount is off
+// RepeatedCsendDiscount, CodeLengthCalculator (its CountComments and
+// CountAsOne folding) with the CodeLength mixin, and the MethodComplexity
+// mixin's matchers. RepeatedAttributeDiscount is off
 // under the default CountRepeatedAttributes: true (AbcSize).
 //
 // Ported from RuboCop 1.92.3 (MIT License, Copyright (c) 2012-24 Bozhidar
 // Batsov).
 
 import { fault } from "../../core/fault";
-import { add32 } from "../../core/arr";
+import { add32, sub32 } from "../../core/arr";
 import {
+  F_BEGIN,
+  F_END,
   F_HEREDOC_BODY,
   F_HEREDOC_END,
   F_NAME,
+  NT_ARRAY,
   NT_BLOCK,
   NT_BLOCK_PASS,
   NT_CASGN,
@@ -21,6 +24,7 @@ import {
   NT_DEF,
   NT_DEFS,
   NT_DSTR,
+  NT_HASH,
   NT_LVAR,
   NT_MODULE,
   NT_NUMBLOCK,
@@ -34,7 +38,7 @@ import { RbCop } from "../cop";
 import { rbLine, rnHeredoc } from "../node";
 import { RbSource } from "../source";
 import { RbLayLines, rbLayRxSpace, rbLayStripWs } from "./layout_empty_help";
-import { ssxInList } from "./style_syntax_help";
+import { ssxArgs, ssxFE, ssxFS, ssxInList, ssxIsCall, ssxLocIs, ssxParenthesized } from "./style_syntax_help";
 
 // IteratingBlock::KNOWN_ITERATING_METHODS (enumerable, enumerator, array, hash).
 const MTX_ITERATING: string =
@@ -159,10 +163,59 @@ export const mtxLineCount = (src: RbSource, n: i32): i32 => {
 // ---- CodeLengthCalculator ---------------------------------------------------------
 
 /**
- * `source.lines.count { |line| !irrelevant_line?(line) }` over the text
- * [s, e): a line counts unless it is blank or a comment line (/^\s*#/).
+ * What CodeLength reads from a cop's configuration: Max, CountComments, and
+ * CountAsOne as build_foldable_checks and normalize_foldable_types take it
+ * (heredoc folds str and dstr nodes, method_call send and csend).
  */
-const mtxCountRange = (src: RbSource, s: i32, e: i32): i32 => {
+export class MtxLength {
+  max: i32;
+  comments: boolean;
+  array: boolean = false;
+  hash: boolean = false;
+  heredoc: boolean = false;
+  call: boolean = false;
+
+  constructor(max: i32, comments: boolean) {
+    this.max = max;
+    this.comments = comments;
+  }
+
+  /** Whether CountAsOne names no foldable type (`@foldable_types.empty?`). */
+  none(): boolean {
+    return !this.array && !this.hash && !this.heredoc && !this.call;
+  }
+}
+
+/**
+ * CodeLength's settings from the cop's Max, CountComments and CountAsOne
+ * values. A CountAsOne entry that is not a foldable type, where RuboCop
+ * raises `Unknown foldable type`, notes the key in the cop's `bad`, which
+ * skips the file.
+ */
+export const mtxLengthConfig = (c: RbCop, max: i32, comments: boolean, countAsOne: string[]): MtxLength => {
+  const cfg = new MtxLength(max, comments);
+  for (const t of countAsOne) {
+    if (t === "array") {
+      cfg.array = true;
+    } else if (t === "hash") {
+      cfg.hash = true;
+    } else if (t === "heredoc") {
+      cfg.heredoc = true;
+    } else if (t === "method_call") {
+      cfg.call = true;
+    } else if (c.bad.length === 0) {
+      c.bad = "CountAsOne";
+    }
+  }
+  return cfg;
+};
+
+/**
+ * `source.lines.count { |line| !irrelevant_line?(line) }` over the text
+ * [s, e): a line counts unless it is blank or, without CountComments, a
+ * comment line (/^\s*#/).
+ */
+const mtxCountRange = (src: RbSource, s: i32, e: i32, comments: boolean): i32 => {
   let cnt = 0;
   const pts = src.pts;
   // Every offset in [s, e) is read.
@@ -187,7 +240,7 @@ const mtxCountRange = (src: RbSource, s: i32, e: i32): i32 => {
       }
       i++;
     }
-    if (!blank && !comment) {
+    if (!blank && (comments || !comment)) {
       cnt = add32(cnt, 1);
     }
     if (i >= e) {
@@ -199,7 +252,8 @@ const mtxCountRange = (src: RbSource, s: i32, e: i32): i32 => {
 };
 
 /** irrelevant_line? of processed_source[i] (a 0-based index). */
-const mtxIrrelevantLine = (L: RbLayLines, i: i32): boolean => L.blank(i) || L.commentLine(i);
+const mtxIrrelevantLine = (L: RbLayLines, i: i32, comments: boolean): boolean =>
+  L.blank(i) || (!comments && L.commentLine(i));
 
 /** CodeLengthCalculator#heredoc_node?: a str/dstr/xstr heredoc. */
 const mtxHeredocNode = (src: RbSource, n: i32): boolean => rnHeredoc(src, n);
@@ -250,7 +304,7 @@ const mtxExtractBody = (src: RbSource, n: i32): i32 => {
 };
 
 /** classlike_code_length (processed_source[line_number] reads the line after, as RuboCop does). */
-const mtxClasslikeLength = (src: RbSource, L: RbLayLines, n: i32): i32 => {
+const mtxClasslikeLength = (src: RbSource, L: RbLayLines, n: i32, comments: boolean): i32 => {
   // namespace_module?
   if (mtxClasslike(src, mtxExtractBody(src, n))) {
     return 0;
@@ -270,7 +324,7 @@ const mtxClasslikeLength = (src: RbSource, L: RbLayLines, n: i32): i32 => {
   }
   let len = 0;
   for (let l = add32(first, 1); l < last; l++) {
-    if (inner.has(l) || mtxIrrelevantLine(L, l)) {
+    if (inner.has(l) || mtxIrrelevantLine(L, l, comments)) {
       continue;
     }
     len = add32(len, 1);
@@ -278,13 +332,14 @@ const mtxClasslikeLength = (src: RbSource, L: RbLayLines, n: i32): i32 => {
   return len;
 };
 
-/** CodeLengthCalculator#calculate (no foldable types): the node's code length. */
-export const mtxCodeLength = (src: RbSource, L: RbLayLines, n: i32): i32 => {
+/** CodeLengthCalculator#code_length. */
+const mtxNodeLength = (src: RbSource, L: RbLayLines, n: i32, comments: boolean): i32 => {
   if (mtxClasslike(src, n)) {
-    return mtxClasslikeLength(src, L, n);
+    return mtxClasslikeLength(src, L, n, comments);
   }
   if (mtxHeredocNode(src, n)) {
-    return add32(mtxCountRange(src, src.a.fS(src.a.map(n), F_HEREDOC_BODY), src.a.fE(src.a.map(n), F_HEREDOC_BODY)), 2);
+    const m = src.a.map(n);
+    return add32(mtxCountRange(src, src.a.fS(m, F_HEREDOC_BODY), src.a.fE(m, F_HEREDOC_BODY), comments), 2);
   }
   const body = mtxExtractBody(src, n);
   if (body === V_NIL || !src.a.isNode(body)) {
@@ -293,7 +348,7 @@ export const mtxCodeLength = (src: RbSource, L: RbLayLines, n: i32): i32 => {
   const ds: i32[] = [];
   mtxDescend(src, body, ds);
   if (!mtxNodeWithHeredoc(src, ds)) {
-    return mtxCountRange(src, src.a.exS(body), src.a.exE(body));
+    return mtxCountRange(src, src.a.exS(body), src.a.exE(body), comments);
   }
   // source_from_node_with_heredoc: whole lines from the body's first line to
   // the last line any descendant (or heredoc end) reaches.
@@ -310,22 +365,106 @@ export const mtxCodeLength = (src: RbSource, L: RbLayLines, n: i32): i32 => {
   let len = 0;
   const from = rbLine(src, src.a.exS(body)) - 1;
   for (let i = from; i < lastLine && i < L.n; i++) {
-    if (!mtxIrrelevantLine(L, i)) {
+    if (!mtxIrrelevantLine(L, i, comments)) {
       len = add32(len, 1);
     }
   }
   return len;
 };
 
+/** Whether `types.include?(n.type)`, over the normalized foldable types. */
+const mtxFoldType = (src: RbSource, cfg: MtxLength, n: i32): boolean => {
+  const t = src.a.type(n);
+  return (
+    (cfg.array && t === NT_ARRAY) ||
+    (cfg.hash && t === NT_HASH) ||
+    (cfg.heredoc && (t === NT_STR || t === NT_DSTR)) ||
+    (cfg.call && (t === NT_SEND || t === NT_CSEND))
+  );
+};
+
+/** foldable_node?: one of the foldable checks holds. */
+const mtxFoldable = (src: RbSource, cfg: MtxLength, n: i32): boolean => {
+  const t = src.a.type(n);
+  return (
+    (cfg.array && t === NT_ARRAY) ||
+    (cfg.hash && t === NT_HASH) ||
+    (cfg.heredoc && mtxHeredocNode(src, n)) ||
+    (cfg.call && (t === NT_SEND || t === NT_CSEND))
+  );
+};
+
+/**
+ * omit_length: the lines of the parentheses around a brace-less hash that is
+ * a parenthesized call's only argument.
+ */
+const mtxOmitLength = (src: RbSource, h: i32): i32 => {
+  const p = src.parent(h);
+  if (p === V_NIL) {
+    return 0;
+  }
+  // another_args?
+  if (ssxIsCall(src, p) && ssxArgs(src, p).length > 1) {
+    return 0;
+  }
+  if (!ssxIsCall(src, p) || !ssxParenthesized(src, p)) {
+    return 0;
+  }
+  let n = 0;
+  if (ssxFE(src, p, F_BEGIN) !== src.a.exS(h)) {
+    n++;
+  }
+  if (ssxFS(src, p, F_END) !== src.a.exE(h)) {
+    n++;
+  }
+  return n;
+};
+
+/**
+ * The folding loop of calculate over each_top_level_descendant: each foldable
+ * node of the types, outside nested classes and modules and not inside
+ * another node of the types, counts as one line.
+ */
+const mtxFold = (src: RbSource, L: RbLayLines, cfg: MtxLength, n: i32, length0: i32): i32 => {
+  let length = length0;
+  for (let i = 0; i < src.a.nKid(n); i++) {
+    const k = src.a.kid(n, i);
+    if (!src.a.isNode(k) || mtxClasslike(src, k)) {
+      continue;
+    }
+    if (!mtxFoldType(src, cfg, k)) {
+      length = mtxFold(src, L, cfg, k, length);
+      continue;
+    }
+    if (!mtxFoldable(src, cfg, k)) {
+      continue;
+    }
+    length = add32(sub32(length, mtxNodeLength(src, L, k, cfg.comments)), 1);
+    if (src.a.type(k) === NT_HASH && !ssxLocIs(src, k, F_END, "}")) {
+      length = sub32(length, mtxOmitLength(src, k));
+    }
+  }
+  return length;
+};
+
+/** CodeLengthCalculator#calculate: the node's code length. */
+export const mtxCodeLength = (src: RbSource, L: RbLayLines, n: i32, cfg: MtxLength): i32 => {
+  const length = mtxNodeLength(src, L, n, cfg.comments);
+  if (cfg.none()) {
+    return length;
+  }
+  return mtxFold(src, L, cfg, n, length);
+};
+
 /**
  * CodeLength#check_code_length: an offense at the node (a casgn's name) when
- * its code length exceeds max.
+ * its code length exceeds Max.
  */
-export const mtxCheckCodeLength = (c: RbCop, src: RbSource, L: RbLayLines, n: i32, max: i32): void => {
-  if (mtxLineCount(src, n) <= max) {
+export const mtxCheckCodeLength = (c: RbCop, src: RbSource, L: RbLayLines, n: i32, cfg: MtxLength): void => {
+  if (mtxLineCount(src, n) <= cfg.max) {
     return;
   }
-  if (mtxCodeLength(src, L, n) <= max) {
+  if (mtxCodeLength(src, L, n, cfg) <= cfg.max) {
     return;
   }
   if (src.a.type(n) === NT_CASGN) {

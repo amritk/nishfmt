@@ -1638,10 +1638,25 @@ export class RbTeam {
    * does, else "".
    */
   configure(sects: Map<string, RbCv> | null): string {
+    this.metricsBlockLength.c.configure(this.section(sects, "Metrics/BlockLength"));
+    this.metricsBlockLength.configure();
+    if (this.metricsBlockLength.c.bad.length !== 0) {
+      return `Metrics/BlockLength: ${this.metricsBlockLength.c.bad}`;
+    }
+    this.metricsClassLength.c.configure(this.section(sects, "Metrics/ClassLength"));
+    this.metricsClassLength.configure();
+    if (this.metricsClassLength.c.bad.length !== 0) {
+      return `Metrics/ClassLength: ${this.metricsClassLength.c.bad}`;
+    }
     this.metricsMethodLength.c.configure(this.section(sects, "Metrics/MethodLength"));
     this.metricsMethodLength.configure();
     if (this.metricsMethodLength.c.bad.length !== 0) {
       return `Metrics/MethodLength: ${this.metricsMethodLength.c.bad}`;
+    }
+    this.metricsModuleLength.c.configure(this.section(sects, "Metrics/ModuleLength"));
+    this.metricsModuleLength.configure();
+    if (this.metricsModuleLength.c.bad.length !== 0) {
+      return `Metrics/ModuleLength: ${this.metricsModuleLength.c.bad}`;
     }
     return "";
   }

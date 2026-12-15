@@ -1,5 +1,5 @@
-// Metrics/ModuleLength (detection only; CountComments: false, Max: 100,
-// CountAsOne: []).
+// Metrics/ModuleLength (detection only; CountComments, Max and
+// CountAsOne from the configuration).
 //
 // Ported from RuboCop 1.92.3 (MIT License, Copyright (c) 2012-24 Bozhidar
 // Batsov).
@@ -8,7 +8,7 @@ import { NT_BLOCK, NT_CASGN, NT_MODULE, NT_NUMBLOCK, NT_SEND, V_NIL } from "../a
 import { RbCop } from "../cop";
 import { RbSource } from "../source";
 import { RbLayLines } from "./layout_empty_help";
-import { mtxCheckCodeLength } from "./metrics_help";
+import { MtxLength, mtxCheckCodeLength, mtxLengthConfig } from "./metrics_help";
 import { ssxGlobalConst } from "./style_syntax_help";
 
 /** module_definition?: `(casgn nil? _ (any_block (send (const {nil? cbase} :Module) :new) ...))`. */
@@ -33,11 +33,19 @@ const mmoModuleCasgn = (src: RbSource, n: i32): boolean => {
 
 export class CopMetricsModuleLength {
   c: RbCop;
+  len: MtxLength;
 
   constructor() {
     this.c = new RbCop("Metrics/ModuleLength");
+    this.len = new MtxLength(100, false);
   }
   // nishfmt: detect-only
+
+  configure(): void {
+    const max = this.c.int("Max", 100);
+    const comments = this.c.bool("CountComments", false);
+    this.len = mtxLengthConfig(this.c, max, comments, this.c.strs("CountAsOne", []));
+  }
 
   run(src: RbSource): void {
     this.c.begin(src);
@@ -45,7 +53,7 @@ export class CopMetricsModuleLength {
     for (const n of src.pre) {
       const t = src.a.type(n);
       if (t === NT_MODULE || (t === NT_CASGN && mmoModuleCasgn(src, n))) {
-        mtxCheckCodeLength(this.c, src, L, n, 100);
+        mtxCheckCodeLength(this.c, src, L, n, this.len);
       }
     }
   }
