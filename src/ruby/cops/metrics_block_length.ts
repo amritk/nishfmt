@@ -33,8 +33,10 @@ export class CopMetricsBlockLength {
     if (re === null) {
       // An empty list compiles nothing, so it cannot be refused.
       fault();
+      this.patterns = [];
+    } else {
+      this.patterns = re;
     }
-    this.patterns = re === null ? [] : re;
   }
   // nishfmt: detect-only
 
