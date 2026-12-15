@@ -1638,10 +1638,50 @@ export class RbTeam {
    * does, else "".
    */
   configure(sects: Map<string, RbCv> | null): string {
+    this.metricsCyclomaticComplexity.c.configure(this.section(sects, "Metrics/CyclomaticComplexity"));
+    this.metricsCyclomaticComplexity.configure();
+    if (this.metricsCyclomaticComplexity.c.bad.length !== 0) {
+      return `Metrics/CyclomaticComplexity: ${this.metricsCyclomaticComplexity.c.bad}`;
+    }
+    this.metricsAbcSize.c.configure(this.section(sects, "Metrics/AbcSize"));
+    this.metricsAbcSize.configure();
+    if (this.metricsAbcSize.c.bad.length !== 0) {
+      return `Metrics/AbcSize: ${this.metricsAbcSize.c.bad}`;
+    }
     this.metricsMethodLength.c.configure(this.section(sects, "Metrics/MethodLength"));
     this.metricsMethodLength.configure();
     if (this.metricsMethodLength.c.bad.length !== 0) {
       return `Metrics/MethodLength: ${this.metricsMethodLength.c.bad}`;
+    }
+    this.metricsParameterLists.c.configure(this.section(sects, "Metrics/ParameterLists"));
+    this.metricsParameterLists.configure();
+    if (this.metricsParameterLists.c.bad.length !== 0) {
+      return `Metrics/ParameterLists: ${this.metricsParameterLists.c.bad}`;
+    }
+    this.metricsPerceivedComplexity.c.configure(this.section(sects, "Metrics/PerceivedComplexity"));
+    this.metricsPerceivedComplexity.configure();
+    if (this.metricsPerceivedComplexity.c.bad.length !== 0) {
+      return `Metrics/PerceivedComplexity: ${this.metricsPerceivedComplexity.c.bad}`;
+    }
+    this.namingClassAndModuleCamelCase.c.configure(this.section(sects, "Naming/ClassAndModuleCamelCase"));
+    this.namingClassAndModuleCamelCase.configure();
+    if (this.namingClassAndModuleCamelCase.c.bad.length !== 0) {
+      return `Naming/ClassAndModuleCamelCase: ${this.namingClassAndModuleCamelCase.c.bad}`;
+    }
+    this.namingFileName.c.configure(this.section(sects, "Naming/FileName"));
+    this.namingFileName.configure();
+    if (this.namingFileName.c.bad.length !== 0) {
+      return `Naming/FileName: ${this.namingFileName.c.bad}`;
+    }
+    this.namingMethodParameterName.c.configure(this.section(sects, "Naming/MethodParameterName"));
+    this.namingMethodParameterName.configure();
+    if (this.namingMethodParameterName.c.bad.length !== 0) {
+      return `Naming/MethodParameterName: ${this.namingMethodParameterName.c.bad}`;
+    }
+    this.namingVariableNumber.c.configure(this.section(sects, "Naming/VariableNumber"));
+    this.namingVariableNumber.configure();
+    if (this.namingVariableNumber.c.bad.length !== 0) {
+      return `Naming/VariableNumber: ${this.namingVariableNumber.c.bad}`;
     }
     this.styleAccessModifierDeclarations.c.configure(this.section(sects, "Style/AccessModifierDeclarations"));
     this.styleAccessModifierDeclarations.configure();

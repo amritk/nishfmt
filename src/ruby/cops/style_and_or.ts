@@ -12,8 +12,11 @@ import { ssxDescendants, ssxFE, ssxFS, ssxLocIs } from "./style_syntax_help";
 
 /**
  * ConfigurableEnforcedStyle#style: `s`, the cop's EnforcedStyle, when it is
- * one of its `styles`, else "" with the key noted in `c.bad`. (RuboCop's
- * configuration check ends its run, exit 2, on any other value.)
+ * one of its `styles`, else "" with the key noted in `c.bad`. (Under the
+ * default SupportedStyles, RuboCop's configuration check ends its run, exit
+ * 2, on any other value. SupportedStyles is ignored, RBC_NEUTRAL_KEYS: one
+ * a project overrides to leave the style out passes that check, and the
+ * cop raises at run time on the nodes that read its style.)
  */
 export const rbEnforcedStyle = (c: RbCop, s: string, styles: string[]): string => {
   if (rbIsAllowedMethod(styles, s)) {

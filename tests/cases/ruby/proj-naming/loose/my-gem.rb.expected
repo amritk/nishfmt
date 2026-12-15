@@ -1,0 +1,5 @@
+# frozen_string_literal: true
+
+# The Regex allows a dash.
+module MyGem
+end

@@ -1,0 +1,5 @@
+inherit_from: ../.rubocop.yml
+
+Naming/VariableNumber:
+  AllowedPatterns:
+    - '\A(?=wire)'
