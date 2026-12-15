@@ -1,5 +1,5 @@
-// Metrics/MethodLength (detection only; CountComments: false, Max: 10,
-// CountAsOne: [], AllowedMethods: [], AllowedPatterns: []).
+// Metrics/MethodLength (detection only; Max from the configuration, and
+// CountComments: false, CountAsOne: [], AllowedMethods: [], AllowedPatterns: []).
 //
 // Ported from RuboCop 1.92.3 (MIT License, Copyright (c) 2012-24 Bozhidar
 // Batsov).
@@ -22,11 +22,16 @@ const mmlDefineMethod = (src: RbSource, n: i32): boolean => {
 
 export class CopMetricsMethodLength {
   c: RbCop;
+  max: i32 = 10;
 
   constructor() {
     this.c = new RbCop("Metrics/MethodLength");
   }
   // nishfmt: detect-only
+
+  configure(): void {
+    this.max = this.c.int("Max", 10);
+  }
 
   run(src: RbSource): void {
     this.c.begin(src);
@@ -34,7 +39,7 @@ export class CopMetricsMethodLength {
     for (const n of src.pre) {
       const t = src.a.type(n);
       if (t === NT_DEF || t === NT_DEFS || ((t === NT_BLOCK || t === NT_NUMBLOCK) && mmlDefineMethod(src, n))) {
-        mtxCheckCodeLength(this.c, src, L, n, 10);
+        mtxCheckCodeLength(this.c, src, L, n, this.max);
       }
     }
   }

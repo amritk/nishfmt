@@ -481,6 +481,61 @@ else
   fail=$((fail + 1))
 fi
 
+# The Ruby parameters one file's configuration sets must not reach the next
+# file a worker formats: in each tests/cases/worker/ruby-params-<name>/, the
+# files named a_* go below the case's .rubocop.yml and the others below one
+# that sets only TargetRubyVersion 3.3, and all go, in name order, through
+# one worker (-j 1) in one run, which must skip none of them and exit 0, as
+# `rubocop -a` does on each: an offense a parameter's value decides would
+# fail it. Each input is its .expected, which a parameter leaked from an
+# earlier file changes (the loop over tests/cases/worker/ above, with no
+# configuration, skips them).
+for dir in "$here"/cases/worker/ruby-params-*/; do
+  [ -d "$dir" ] || continue
+  label="worker/$(basename "$dir") (configured)"
+  rm -rf "$work/rbseq" && mkdir -p "$work/rbseq/cfg" "$work/rbseq/def"
+  cp "$dir.rubocop.yml" "$work/rbseq/cfg/"
+  printf 'AllCops:\n  TargetRubyVersion: 3.3\n' > "$work/rbseq/def/.rubocop.yml"
+  files=()
+  for src in "$dir"*.rb; do
+    file=${src##*/}
+    case $file in a_*) sub=cfg ;; *) sub=def ;; esac
+    cp "$src" "$work/rbseq/$sub/"
+    files+=("$work/rbseq/$sub/$file")
+  done
+  st=0
+  "$bin" -i -j 1 "${files[@]}" > "$work/rbseq.log" 2>&1 || st=$?
+  ok=1
+  if [ "$st" -ne 0 ]; then
+    ok=0
+    echo "FAIL $label: exit status $st, not 0"
+    head -5 "$work/rbseq.log"
+  fi
+  if grep -q 'skipped [1-9]' "$work/rbseq.log"; then
+    ok=0
+    echo "FAIL $label: a file was skipped"
+    grep 'skipped' "$work/rbseq.log" | head -5
+  fi
+  for f in "${files[@]}"; do
+    file=${f##*/}
+    if ! cmp -s "$f" "$dir${file%.*}.expected"; then
+      ok=0
+      echo "FAIL $label: $file differs from ${file%.*}.expected after the files before it"
+      diff "$f" "$dir${file%.*}.expected" | head -20
+    fi
+  done
+  if [ "$ok" -eq 1 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); fi
+done
+
+# docs/ruby-config.md's tables of followed parameters name exactly the keys
+# src/ruby/cfg_accept.ts accepts.
+if node "$here/../scripts/check-ruby-config-doc.mjs"; then
+  pass=$((pass + 1))
+else
+  echo "FAIL docs/ruby-config.md: its parameter tables differ from src/ruby/cfg_accept.ts"
+  fail=$((fail + 1))
+fi
+
 # src/ruby/cfgregexp.ts against Ruby 3.3's Regexp#match?, as
 # tools/ruby/regexp/gen.rb recorded it (CI has no Ruby): the checker is built
 # with the compiler build.sh uses, and any mismatch fails the case.

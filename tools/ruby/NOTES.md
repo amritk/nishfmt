@@ -18,6 +18,8 @@ from `rubocop -a` 1.92.3.
 | `proj-string-literals-off` | Style/StringLiterals disabled (with `EnforcedStyle: double_quotes`, which it then does not lend Style/EmptyLiteral: `''`), and opted in by an `enable` directive from that line on |
 | `proj-directive-disabled-cop` | a `disable`/`enable` pair, `push`/`pop` and a lone `enable` for a cop the configuration disables: Lint/RedundantCopDisableDirective removes the `disable`, and the cop, opted in by the `enable`, corrects only after it |
 | `proj-walk` | a directory walk: AllCops `Include` merged by `inherit_mode`, `Exclude`, a hidden directory, `vendor/`, a shebang script, and `.gitignore` not read (`d.rb` is added with `git add -f`) |
+| `proj-params-max` | Metrics/MethodLength `Max: 15` (cfg_accept.ts): redundant `disable` directives at, under and over the configured Max, the cop's own `Exclude` joined to the department's (`legacy/`), and a `Metrics: Exclude` reaching each Metrics cop (`excluded/big.rb` against the same file outside it, `big.rb`) |
+| `proj-params-refused-*` | one refused setting each, left untouched with today's reason: Layout/LineLength `Max: 80`, Style/TrivialAccessors `ExactNameMatch: false`, an unsafe cop's key with `SafeAutoCorrect: true` (Style/AndOr), and a String `Max` |
 
 ### Guard cases
 
@@ -28,6 +30,31 @@ These pass on the base binary (6ada648) and hold a line the change moved:
   the guard fails (exit 1) on the head with the info check in
   `rbOffenseFails` (`src/ruby/run.ts`) removed, a one-line mutation run
   through a driver that prints `RubyEngine.failed`.
+
+These pass on main (7cbac96), the base of the parameter channel
+(`cfg_accept.ts`), and hold the line it moved:
+
+- `proj-params-refused-line-length`, `proj-params-refused-trivial-accessors`:
+  refused before and after the parameter channel; each
+  fails on the head with its key added to `cfg_accept.ts`, a one-line
+  mutation run through a one-language driver.
+- `proj-params-refused-unsafe-flipped`: Style/AndOr has no line in
+  `cfg_accept.ts` yet, so the refusal is main's. With
+  `Style/AndOr unsafe EnforcedStyle:str` added it is still refused with the
+  same reason; with that line and the kind check (`rbcFixOff` in
+  `rbcChangedParam`) removed, the reason becomes `Style/AndOr: Safe` and
+  the case fails.
+- `proj-params-refused-string-max`: main refuses `Max` whatever its value;
+  the head fails it with both type checks removed (`cvHasType` in
+  `rbcChangedParam` and in `RbCop.param`). With only the first removed,
+  the configure step's reader keeps the refusal and its reason.
+
+`worker/ruby-params-leak` is no guard (main fails it, refusing
+`a_configured.rb`), but its inputs are their references: a `Max` leaked
+from the configured file changes `b_default.rb` (its `disable` directive
+becomes redundant), and `tests/run.sh` requires that no file is skipped.
+The head fails it with `RbCop.configure` keeping the last section when
+handed none.
 
 ## Corrections that lose words
 
@@ -239,6 +266,8 @@ A configuration that asks for any of these leaves the file untouched
   (`# rubocop:enable Style/AsciiComments`, say);
 - a cop parameter other than its default (`EnforcedStyle`, `Max`, ...), but
   the quote styles above;
+- (what nishfmt follows of a cop's parameters, what it refuses, and why, is
+  in [docs/ruby-config.md](../../docs/ruby-config.md));
 - plugins (`plugins:`, `require:`), ERB in a configuration, remote
   `inherit_from`, `inherit_gem`, and Regexp `Include`/`Exclude` patterns.
 

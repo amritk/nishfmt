@@ -1,0 +1,5 @@
+AllCops:
+  TargetRubyVersion: 3.3
+Style/AndOr:
+  EnforcedStyle: always
+  SafeAutoCorrect: true

@@ -8,22 +8,19 @@
 // (AutocorrectLogic), and the TargetRubyVersion (TargetRuby).
 //
 // What nishfmt cannot follow makes `ok` false, with the reason in `why`, and
-// the file is left untouched: a TargetRubyVersion other than 3.3, a cop the
-// port does not implement that the configuration turns on, a parameter it
-// does not implement set to anything but its default (EnforcedStyle of
-// Style/StringLiterals and StringLiteralsInInterpolation is followed, see
-// rbcFollowedParam), a disabled cop whose enabled state another cop reads,
-// plugins, ERB, remote files, Regexp patterns, and YAML outside what
-// cfgval.ts reads. Settings outside the project (~/.rubocop.yml,
-// XDG_CONFIG_HOME, RUBOCOP_OPTS, RUBOCOP_TARGET_RUBY_VERSION, a `.rubocop`
-// options file) are not read, so a developer's own settings never change
-// what nishfmt writes.
+// the file is left untouched. docs/ruby-config.md lists what is followed,
+// what is ignored and what is refused, and why; the cop parameters
+// followed at any value are those of rbcFollowedParam and cfg_accept.ts.
+// Settings outside the project (~/.rubocop.yml, XDG_CONFIG_HOME,
+// RUBOCOP_OPTS, RUBOCOP_TARGET_RUBY_VERSION, a `.rubocop` options file) are
+// not read, so a developer's own settings never change what nishfmt writes.
 //
 // Ported from RuboCop 1.92.3 (MIT License, Copyright (c) 2012-24 Bozhidar
 // Batsov).
 
 import { add32 } from "../core/arr";
 import { rbSplitComma } from "./ast";
+import { rbAcceptKind, rbAcceptType } from "./cfg_accept";
 import {
   RBC_FNM_DOTMATCH,
   RBC_FNM_EXTGLOB,
@@ -56,6 +53,7 @@ import {
   cvDup,
   cvEq,
   cvGet,
+  cvHasType,
   cvIncludesStr,
   cvIs,
   cvIsStr,
@@ -123,6 +121,11 @@ export class RbFileConfig {
   noFix: Set<string>;
   /** Of those, the cops whose Severity is info: their offenses do not fail the run. */
   info: Set<string>;
+  /**
+   * Of those, each cop's resolved section (Config#for_badge), which the team
+   * hands the cop (RbCop.configure); a cop missing here reads its defaults.
+   */
+  sects: Map<string, RbCv>;
   /** Style/StringLiterals' EnforcedStyle is double_quotes (the cop's own style). */
   slDouble: boolean = false;
   /** Style/StringLiteralsInInterpolation's EnforcedStyle is double_quotes. */
@@ -144,6 +147,7 @@ export class RbFileConfig {
     this.run = new Set<string>();
     this.noFix = new Set<string>();
     this.info = new Set<string>();
+    this.sects = new Map<string, RbCv>();
     this.state = new Map<string, i32>();
   }
 
@@ -1041,7 +1045,8 @@ const rbcDiffers = (a: RbCv | null, d: RbCv | null): boolean => {
 
 /**
  * The parameters of `name` that the configuration sets to anything but the
- * default, other than those no cop reads: the first such key, or "".
+ * default, other than those no cop reads and those the cop follows: the
+ * first such key, or "".
  */
 const rbcChangedParam = (env: RbcEnv, name: string, eff: RbCv): string => {
   const d = rbcDefault(env, name);
@@ -1052,7 +1057,7 @@ const rbcChangedParam = (env: RbcEnv, name: string, eff: RbCv): string => {
     if (rbcInList(RBC_NEUTRAL_KEYS, k) || rbcFollowedParam(name, k, ei[j])) {
       continue;
     }
-    if (rbcDiffers(ei[j], cvGet(d, k))) {
+    if (rbcDiffers(ei[j], cvGet(d, k)) && !rbcAccepted(name, k, ei[j], eff)) {
       return k;
     }
   }
@@ -1067,6 +1072,19 @@ const rbcChangedParam = (env: RbcEnv, name: string, eff: RbCv): string => {
 };
 
 /**
+ * Whether the cop of section `sect` follows key `k` at value `v`
+ * (cfg_accept.ts): a cop of kind unsafe only while -a leaves it alone, and
+ * only at a value of the type the cop reads.
+ */
+const rbcAccepted = (name: string, k: string, v: RbCv, sect: RbCv): boolean => {
+  const kind = rbAcceptKind(name);
+  if (kind !== "none" && !(kind === "unsafe" && rbcFixOff(sect))) {
+    return false;
+  }
+  return cvHasType(v, rbAcceptType(name, k));
+};
+
+/**
  * A parameter the port follows at any of its values: EnforcedStyle of
  * Style/StringLiterals and Style/StringLiteralsInInterpolation, either of
  * their SupportedStyles (a String, as `style` and enforce_double_quotes?
@@ -1076,6 +1094,16 @@ const rbcFollowedParam = (name: string, k: string, v: RbCv): boolean =>
   (name === "Style/StringLiterals" || name === "Style/StringLiteralsInInterpolation") &&
   k === "EnforcedStyle" &&
   (cvIsStr(v, "single_quotes") || cvIsStr(v, "double_quotes"));
+
+/**
+ * Whether `rubocop -a` leaves the cop of section `sect` uncorrected
+ * (AutocorrectLogic#autocorrect_enabled? under safe autocorrection false):
+ * AutoCorrect false or disabled, or Safe or SafeAutoCorrect false.
+ */
+const rbcFixOff = (sect: RbCv): boolean => {
+  const ac = cvGet(sect, "AutoCorrect");
+  return cvIs(ac, false) || cvIsStr(ac, "disabled") || !rbcSafe(sect);
+};
 
 /** Fills `cfg` for the file at absolute path `file`, read with configuration `rc`. */
 const rbcDecide = (env: RbcEnv, rc: RbcResolved, file: string): void => {
@@ -1214,14 +1242,14 @@ const rbcDecide = (env: RbcEnv, rc: RbcResolved, file: string): void => {
       return;
     }
     cfg.run.add(name);
+    cfg.sects.set(name, sect);
     // Base#custom_severity: a valid Severity replaces the cop's own; only
     // info is below the default fail level (refactor).
     const sev = cvGet(sect, "Severity");
     if (sev !== null && (sev.kind === CV_STR || sev.kind === CV_SYM) && sev.s === "info") {
       cfg.info.add(name);
     }
-    const ac = cvGet(sect, "AutoCorrect");
-    if (cvIs(ac, false) || cvIsStr(ac, "disabled") || !safe) {
+    if (rbcFixOff(sect)) {
       cfg.noFix.add(name);
     }
   }
@@ -1402,8 +1430,8 @@ export const rbConfigOptIn = (cfg: RbFileConfig, name: string): i32 => {
   if (sev !== null && (sev.kind === CV_STR || sev.kind === CV_SYM) && sev.s === "info") {
     cfg.info.add(name);
   }
-  const ac = cvGet(sect, "AutoCorrect");
-  return cvIs(ac, false) || cvIsStr(ac, "disabled") || !safe ? 2 : 1;
+  cfg.sects.set(name, sect);
+  return rbcFixOff(sect) ? 2 : 1;
 };
 
 // ---- TargetFinder ---------------------------------------------------------------
