@@ -151,6 +151,12 @@ Every language checks each output against its input
 rewrites it lists, and reports a mismatch as a formatter fault; a check
 that fires on a corpus file is a nishfmt bug to fix.
 
+**`docs/ruby-config.md` states only what the code or a case shows.** The
+doc check ties its Followed parameters tables to the code; every other
+sentence about what is refused, with which message, or what RuboCop does
+names the code that decides it (`src/ruby/config.ts`, the cop's
+`configure()`) or the `tests/cases/ruby/` case that pins it.
+
 **A file the reference rejects may be formatted.** The objective is that the
 reference finds nothing to change once nishfmt has run, not that nishfmt
 refuses what the reference refuses. So a rejection that only mirrors the
