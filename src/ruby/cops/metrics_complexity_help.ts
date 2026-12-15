@@ -1,7 +1,7 @@
-// The MethodComplexity mixin (on_def/on_block with define_method, under the
-// default AllowedMethods: [] and AllowedPatterns: []) and the three scores it
+// The MethodComplexity mixin (on_def/on_block with define_method, skipping the
+// methods AllowedMethods and AllowedPatterns name) and the three scores it
 // feeds: CyclomaticComplexity's and PerceivedComplexity's complexity_score_for
-// and Utils::AbcSizeCalculator.
+// and Utils::AbcSizeCalculator, with Utils::RepeatedAttributeDiscount.
 //
 // Ported from RuboCop 1.92.3 (MIT License, Copyright (c) 2012-24 Bozhidar
 // Batsov).
@@ -22,6 +22,7 @@ import {
   NT_COMPLEX,
   NT_CONST,
   NT_CSEND,
+  NT_CVAR,
   NT_CVASGN,
   NT_DEF,
   NT_DEFINED_P,
@@ -33,17 +34,20 @@ import {
   NT_FLOAT,
   NT_FOR,
   NT_FORWARD_ARG,
+  NT_GVAR,
   NT_GVASGN,
   NT_HASH,
   NT_IF,
   NT_IN_PATTERN,
   NT_INT,
   NT_IRANGE,
+  NT_IVAR,
   NT_IVASGN,
   NT_KWARG,
   NT_KWOPTARG,
   NT_KWRESTARG,
   NT_LAMBDA,
+  NT_LVAR,
   NT_LVASGN,
   NT_MASGN,
   NT_MLHS,
@@ -58,6 +62,7 @@ import {
   NT_REGOPT,
   NT_RESCUE,
   NT_RESTARG,
+  NT_SELF,
   NT_SEND,
   NT_SHADOWARG,
   NT_SPLAT,
@@ -74,22 +79,67 @@ import {
   V_NIL,
 } from "../ast";
 import { add32, mul32, sub32 } from "../../core/arr";
+import { fault } from "../../core/fault";
+import { RbxRegexp } from "../cfgregexp";
+import { RbCop } from "../cop";
 import { RbSource } from "../source";
+import {
+  rbAllowedMethodNames,
+  rbAllowedPatternRegexps,
+  rbIsAllowedMethod,
+  rbMatchesAllowedPattern,
+} from "./allowed_help";
+import { lbhSexp } from "./lint_batch_help";
 import { MtxCsend, mtxBody, mtxDefineMethodName, mtxIterating } from "./metrics_help";
 import { scnElsif } from "./style_cond_help";
 
+/** MethodComplexity's AllowedMethods and AllowedPattern, from one cop's parameters. */
+export class McxAllowed {
+  names: string[] = [];
+  patterns: RbxRegexp[] = [];
+
+  /**
+   * Takes AllowedMethods and AllowedPatterns as `c`'s configure() read them;
+   * a pattern outside the subset cfgregexp.ts matches is noted in `c.bad`,
+   * which skips the file.
+   */
+  set(c: RbCop, methods: string[], patterns: string[]): void {
+    this.names = rbAllowedMethodNames(methods, [], []);
+    const re = rbAllowedPatternRegexps(patterns, []);
+    if (re === null) {
+      if (c.bad.length === 0) {
+        c.bad = "AllowedPatterns";
+      }
+      this.patterns = [];
+    } else {
+      this.patterns = re;
+    }
+  }
+
+  /** allowed_method?(name) || matches_allowed_pattern?(name). */
+  allows(name: string): boolean {
+    return rbIsAllowedMethod(this.names, name) || rbMatchesAllowedPattern(this.patterns, name);
+  }
+}
+
 /**
- * The nodes MethodComplexity checks, in walk order: every def/defs (none is
- * allowed by default) and every block on `define_method(:name)`.
+ * The nodes MethodComplexity checks, in walk order: every def/defs and every
+ * block on `define_method(:name)` whose name `allowed` does not allow.
  */
-export const mcxTargets = (src: RbSource): i32[] => {
+export const mcxTargets = (src: RbSource, allowed: McxAllowed): i32[] => {
+  const a = src.a;
   const out: i32[] = [];
   for (const n of src.pre) {
-    const t = src.a.type(n);
+    const t = a.type(n);
     if (t === NT_DEF || t === NT_DEFS) {
-      out.push(n);
-    } else if ((t === NT_BLOCK || t === NT_NUMBLOCK) && mtxDefineMethodName(src, n) !== null) {
-      out.push(n);
+      if (!allowed.allows(a.text(a.kid(n, t === NT_DEF ? 0 : 1)))) {
+        out.push(n);
+      }
+    } else if (t === NT_BLOCK || t === NT_NUMBLOCK) {
+      const name = mtxDefineMethodName(src, n);
+      if (name !== null && !allowed.allows(name)) {
+        out.push(n);
+      }
     }
   }
   return out;
@@ -270,15 +320,102 @@ const mcxMlhsAssignments = (src: RbSource, mlhs: i32, out: i32[]): void => {
   }
 };
 
+/**
+ * RepeatedAttributeDiscount's @known_attributes: a tree of hashes, each a map
+ * from its key to the index of the hash it holds. Hash 0 is the root, keyed
+ * by the receiver at the root of a chain (the sexp of `self`, an lvar, ivar,
+ * cvar, gvar or const node, or `nil` for none: `nil` and `(self)` share one
+ * hash); the hashes below it are keyed by method name.
+ */
+class McxAttrs {
+  maps: Map<string, i32>[] = [];
+
+  constructor() {
+    const top = new Map<string, i32>();
+    top.set("nil", 1);
+    top.set(`(${NT_SELF})`, 1);
+    this.maps.push(top);
+    this.maps.push(new Map<string, i32>());
+  }
+
+  /** The hash at index `i` (an index the tree handed out). */
+  at(i: i32): Map<string, i32> {
+    const maps = this.maps;
+    if (i >= 0 && i < maps.length) {
+      return maps[i];
+    }
+    fault();
+    return new Map<string, i32>();
+  }
+
+  /** hash[key] = {}: the new hash's index. */
+  add(h: i32, key: string): i32 {
+    const i = toI32(this.maps.length);
+    this.maps.push(new Map<string, i32>());
+    this.at(h).set(key, i);
+    return i;
+  }
+}
+
+/** attribute_call?: `(call _receiver _method)`, a send or csend with no argument. */
+const mcxAttributeCall = (src: RbSource, n: i32): boolean => {
+  const a = src.a;
+  if (!a.isNode(n)) {
+    return false;
+  }
+  const t = a.type(n);
+  return (t === NT_SEND || t === NT_CSEND) && a.nKid(n) === 2;
+};
+
+/** root_node?: nil, self, lvar, ivar, cvar, gvar or const. */
+const mcxAttrRoot = (src: RbSource, n: i32): boolean => {
+  if (n === V_NIL) {
+    return true;
+  }
+  if (!src.a.isNode(n)) {
+    return false;
+  }
+  const t = src.a.type(n);
+  return t === NT_SELF || t === NT_LVAR || t === NT_IVAR || t === NT_CVAR || t === NT_GVAR || t === NT_CONST;
+};
+
+/**
+ * find_attributes' path for `n`: the root's key, then each method name out
+ * from the root; null when `n` is not a chain of attribute calls on a root
+ * (find_attributes yields nil).
+ */
+const mcxAttrPath = (src: RbSource, n: i32): string[] | null => {
+  const a = src.a;
+  const names: string[] = [];
+  let x = n;
+  while (mcxAttributeCall(src, x)) {
+    names.push(a.text(a.kid(x, 1)));
+    x = a.kid(x, 0);
+  }
+  if (!mcxAttrRoot(src, x)) {
+    return null;
+  }
+  const out: string[] = [lbhSexp(src, x)];
+  for (let i = sub32(toI32(names.length), 1); i >= 0 && i < names.length; i--) {
+    out.push(names[i]);
+  }
+  return out;
+};
+
+/** The calculator's state for one method body. */
 /** The calculator's state for one method body. */
 export class McxAbc {
   asg: i32 = 0;
   br: i32 = 0;
   cond: i32 = 0;
   cs: MtxCsend;
+  // RepeatedAttributeDiscount's known attributes (CountRepeatedAttributes
+  // false), or null when repeated attributes are counted.
+  attrs: McxAttrs | null;
 
-  constructor() {
+  constructor(discountRepeatedAttributes: boolean) {
     this.cs = new MtxCsend();
+    this.attrs = discountRepeatedAttributes ? new McxAttrs() : null;
   }
 
   /** AbcSizeCalculator#calculate: A² + B² + C² (the cop compares its root, rounded, with Max). */
@@ -299,12 +436,19 @@ export class McxAbc {
   }
 
   private calc(src: RbSource, n: i32): void {
+    const attrs = this.attrs;
+    if (attrs !== null) {
+      this.updateRepeatedAttribute(src, attrs, n);
+    }
     if (this.assignment(src, n)) {
       this.asg = add32(this.asg, 1);
     }
     const t = src.a.type(n);
     if (t === NT_SEND || t === NT_CSEND || t === NT_YIELD) {
       // evaluate_branch_nodes
+      if (attrs !== null && this.discountRepeatedAttribute(src, attrs, n)) {
+        return;
+      }
       const m = t === NT_YIELD ? "yield" : src.a.text(src.a.kid(n, 1));
       if (m === "==" || m === "===" || m === "!=" || m === "<=" || m === ">=" || m === ">" || m === "<") {
         this.cond = add32(this.cond, 1);
@@ -321,6 +465,90 @@ export class McxAbc {
         this.cond = add32(this.cond, 1);
       }
       this.cond = add32(this.cond, 1);
+    }
+  }
+
+  /** discount_repeated_attribute?: records the chain, and answers whether all of it was known. */
+  private discountRepeatedAttribute(src: RbSource, attrs: McxAttrs, n: i32): boolean {
+    if (!mcxAttributeCall(src, n)) {
+      return false;
+    }
+    const path = mcxAttrPath(src, n);
+    if (path === null) {
+      return false;
+    }
+    let repeated = true;
+    let h = 0;
+    for (const key of path) {
+      const g = attrs.at(h).get(key);
+      if (g === undefined) {
+        repeated = false;
+        h = attrs.add(h, key);
+      } else {
+        h = g;
+      }
+    }
+    return repeated;
+  }
+
+  /**
+   * update_repeated_attribute: a variable assignment forgets what was known
+   * under the variable, a setter or shorthand assignment of `recv.foo`
+   * forgets `foo` under `recv`.
+   */
+  private updateRepeatedAttribute(src: RbSource, attrs: McxAttrs, n: i32): void {
+    const a = src.a;
+    const t = a.type(n);
+    let path: string[] | null = null;
+    let method = "";
+    let clear = false;
+    if (t === NT_LVASGN || t === NT_IVASGN || t === NT_CVASGN || t === NT_GVASGN) {
+      // VAR_SETTER_TO_GETTER: (lvasgn :x ...) => [(lvar :x), nil]
+      const g = t === NT_LVASGN ? NT_LVAR : t === NT_IVASGN ? NT_IVAR : t === NT_CVASGN ? NT_CVAR : NT_GVAR;
+      path = [`(${g} ${a.inspect(a.kid(n, 0))})`];
+      clear = true;
+    } else if (t === NT_OP_ASGN || t === NT_OR_ASGN || t === NT_AND_ASGN) {
+      // node.children.first.children: [receiver, method] of a send, csend or
+      // casgn; a variable's [name] has no receiver node, and changes nothing.
+      const k = a.kid(n, 0);
+      if (!a.isNode(k)) {
+        return;
+      }
+      const kt = a.type(k);
+      if (kt !== NT_SEND && kt !== NT_CSEND && kt !== NT_CASGN) {
+        return;
+      }
+      path = mcxAttrPath(src, a.kid(k, 0));
+      method = a.text(a.kid(k, 1));
+    } else if (mcxDispatch(t) && a.has(a.map(n), F_OPERATOR)) {
+      // setter_method?: (send recv :foo= ...) => [recv, :foo]
+      if (t !== NT_SEND && t !== NT_CSEND) {
+        fault();
+        return;
+      }
+      const m = a.text(a.kid(n, 1));
+      if (m.length === 0) {
+        fault();
+        return;
+      }
+      path = mcxAttrPath(src, a.kid(n, 0));
+      method = m.substring(0, sub32(toI32(m.length), 1));
+    }
+    if (path === null) {
+      return;
+    }
+    let h = 0;
+    for (const key of path) {
+      const g = attrs.at(h).get(key);
+      if (g === undefined) {
+        return;
+      }
+      h = g;
+    }
+    if (clear) {
+      attrs.at(h).clear();
+    } else {
+      attrs.at(h).delete(method);
     }
   }
 

@@ -1,0 +1,25 @@
+AllCops:
+  TargetRubyVersion: 3.3
+Metrics/AbcSize:
+  Max: 3
+  CountRepeatedAttributes: false
+  AllowedMethods:
+    - allowed_abc
+  AllowedPatterns:
+    - '\Apattern_'
+Metrics/CyclomaticComplexity:
+  Max: 2
+  AllowedMethods:
+    - allowed_cyclo
+  AllowedPatterns:
+    - 'cyclo_ok\z'
+Metrics/PerceivedComplexity:
+  Max: 3
+  AllowedMethods:
+    - allowed_perceived
+  AllowedPatterns:
+    - '^perc_ok'
+Metrics/ParameterLists:
+  Max: 2
+  CountKeywordArgs: false
+  MaxOptionalParameters: 1

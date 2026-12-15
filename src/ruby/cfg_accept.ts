@@ -21,6 +21,10 @@ import { add32 } from "../core/arr";
 const RB_CFG_ACCEPT: string =
   "\n" +
   "Metrics/MethodLength none Max:int\n" +
+  "Metrics/AbcSize none Max:int,CountRepeatedAttributes:bool,AllowedMethods:strs,AllowedPatterns:pats\n" +
+  "Metrics/CyclomaticComplexity none Max:int,AllowedMethods:strs,AllowedPatterns:pats\n" +
+  "Metrics/PerceivedComplexity none Max:int,AllowedMethods:strs,AllowedPatterns:pats\n" +
+  "Metrics/ParameterLists none Max:int,CountKeywordArgs:bool,MaxOptionalParameters:int\n" +
   "";
 
 /** The line of `cop` after its name, or "" when none of its keys are accepted. */

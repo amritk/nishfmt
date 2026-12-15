@@ -1638,10 +1638,30 @@ export class RbTeam {
    * does, else "".
    */
   configure(sects: Map<string, RbCv> | null): string {
+    this.metricsCyclomaticComplexity.c.configure(this.section(sects, "Metrics/CyclomaticComplexity"));
+    this.metricsCyclomaticComplexity.configure();
+    if (this.metricsCyclomaticComplexity.c.bad.length !== 0) {
+      return `Metrics/CyclomaticComplexity: ${this.metricsCyclomaticComplexity.c.bad}`;
+    }
+    this.metricsAbcSize.c.configure(this.section(sects, "Metrics/AbcSize"));
+    this.metricsAbcSize.configure();
+    if (this.metricsAbcSize.c.bad.length !== 0) {
+      return `Metrics/AbcSize: ${this.metricsAbcSize.c.bad}`;
+    }
     this.metricsMethodLength.c.configure(this.section(sects, "Metrics/MethodLength"));
     this.metricsMethodLength.configure();
     if (this.metricsMethodLength.c.bad.length !== 0) {
       return `Metrics/MethodLength: ${this.metricsMethodLength.c.bad}`;
+    }
+    this.metricsParameterLists.c.configure(this.section(sects, "Metrics/ParameterLists"));
+    this.metricsParameterLists.configure();
+    if (this.metricsParameterLists.c.bad.length !== 0) {
+      return `Metrics/ParameterLists: ${this.metricsParameterLists.c.bad}`;
+    }
+    this.metricsPerceivedComplexity.c.configure(this.section(sects, "Metrics/PerceivedComplexity"));
+    this.metricsPerceivedComplexity.configure();
+    if (this.metricsPerceivedComplexity.c.bad.length !== 0) {
+      return `Metrics/PerceivedComplexity: ${this.metricsPerceivedComplexity.c.bad}`;
     }
     return "";
   }
