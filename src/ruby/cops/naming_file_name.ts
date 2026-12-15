@@ -296,15 +296,10 @@ class NfnFind {
         return false;
       }
       if (t === NT_CLASS || t === NT_MODULE || t === NT_CASGN) {
-        const d = nfnDefinedModule(src, p, false);
-        if (d !== V_NIL) {
-          const c = d === p ? src.a.kid(p, 0) : V_NIL;
-          if (c === V_NIL) {
-            // casgn: its scope and name.
-            this.partial(src.a.text(src.a.kid(p, 1)), src.a.kid(p, 0));
-          } else {
-            this.partial(src.a.text(src.a.kid(c, 1)), src.a.kid(c, 0));
-          }
+        if (nfnDefinedModule(src, p, false) !== V_NIL) {
+          // defined_module: the casgn's own scope and name, or the class or module name's.
+          const c = t === NT_CASGN ? p : src.a.kid(p, 0);
+          this.partial(src.a.text(src.a.kid(c, 1)), src.a.kid(c, 0));
         }
       }
       p = src.parent(p);
@@ -453,10 +448,10 @@ export class CopNamingFileName {
   }
   // nishfmt: detect-only
 
-  /** Whether the cop's `key` is nil or false (or unset), which RuboCop reads as its `|| default`. */
-  private falsy(key: string): boolean {
+  /** Whether the cop's `key` is set to nil or false, which RuboCop reads as its `|| default`. */
+  private nilOrFalse(key: string): boolean {
     const v = cvGet(this.c.sect, key);
-    return v === null || v.kind === CV_NIL || (v.kind === CV_BOOL && cvIs(v, false));
+    return v !== null && (v.kind === CV_NIL || (v.kind === CV_BOOL && cvIs(v, false)));
   }
 
   private refuse(key: string): void {
@@ -470,10 +465,10 @@ export class CopNamingFileName {
     this.checkHierarchy = this.c.bool("CheckDefinitionPathHierarchy", true);
     this.ignoreExecutable = this.c.bool("IgnoreExecutableScripts", true);
     // `cop_config['CheckDefinitionPathHierarchyRoots'] || []`, and the same for AllowedAcronyms.
-    this.roots = this.falsy("CheckDefinitionPathHierarchyRoots")
+    this.roots = this.nilOrFalse("CheckDefinitionPathHierarchyRoots")
       ? []
       : this.c.strs("CheckDefinitionPathHierarchyRoots", nfnRoots());
-    this.acronyms = this.falsy("AllowedAcronyms") ? [] : this.c.strs("AllowedAcronyms", nfnAcronyms());
+    this.acronyms = this.nilOrFalse("AllowedAcronyms") ? [] : this.c.strs("AllowedAcronyms", nfnAcronyms());
     if (this.expectMatching) {
       for (const a of this.acronyms) {
         if (!nfnAscii(a)) {
@@ -484,7 +479,7 @@ export class CopNamingFileName {
     }
     // `basename.match?(regex || SNAKE_CASE)`: a String is a Regexp's source.
     this.regex = null;
-    if (!this.falsy("Regex")) {
+    if (cvGet(this.c.sect, "Regex") !== null && !this.nilOrFalse("Regex")) {
       const re = rbxCompile(this.c.str("Regex", ""));
       if (re === null) {
         this.refuse("Regex");

@@ -10,6 +10,7 @@ lib/acme/inner.rb
 lib/acme/json_view.rb
 lib/acme/point.rb
 lib/acme/sprocket.rb
+lib/acme/tools/hammer.rb
 lib/acme/widget.rb
 lib/my-gem.rb
 lib/object/thing.rb
