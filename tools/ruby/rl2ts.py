@@ -139,7 +139,15 @@ def translate(lines):
         parts = [p.strip() for p in re.split(r';(?=(?:[^"\']*["\'][^"\']*["\'])*[^"\']*$)', st) if p.strip()]
         for part in parts:
             out.extend(stmt(part, stack))
-    return out
+    # An `else` that holds only a comment in lexer.rl translates to an empty
+    # block, which Nish refuses: drop it.
+    kept = []
+    for l in out:
+        if l == '}' and kept and kept[-1] == '} else {':
+            kept[-1] = '}'
+            continue
+        kept.append(l)
+    return kept
 
 def stmt(st, stack):
     o = []

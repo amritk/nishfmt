@@ -10,10 +10,11 @@ import { Out } from "../../src/core/out";
 import { RustEngine, formatRust } from "../../src/rust/run";
 
 const rsDevOne = (path: string, print: boolean): i32 => {
-  const read = readFileBytesSync(path);
-  if (read === null) {
+  const readR = readBytesSync(path);
+  if (readR.isErr()) {
     return 2;
   }
+  const read = readR.value;
   const n = toI32(read.length);
   const src = new Array<u8>(n);
   src.set(read);

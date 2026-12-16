@@ -67,10 +67,11 @@ const ignored = (name: string, ig: Ignore): boolean => {
 };
 
 export const walk = (dir: string, out: string[], parent: Ignore, langOf: (name: string) => i32): void => {
-  const names = readdirSync(dir);
-  if (names === null) {
+  const listed = readdirSync(dir);
+  if (listed.isErr()) {
     return;
   }
+  const names = listed.value;
   const ig = new Ignore();
   for (const x of parent.names) {
     ig.names.push(x);

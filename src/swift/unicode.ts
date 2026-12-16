@@ -222,7 +222,7 @@ const swGraphemeBreak = (st: SwGraphemeState, v: i32): boolean => {
     brk = false;
   } else if (prev === SW_GCB_ZWJ && st.pict === 2 && (v & SW_UNI_EXT_PICT) !== 0) {
     brk = false;
-  } else if (prev === SW_GCB_RI && cur === SW_GCB_RI && st.ri % 2 === 1) {
+  } else if (prev === SW_GCB_RI && cur === SW_GCB_RI && st.ri % 2 !== 0) {
     brk = false;
   }
   if ((v & SW_UNI_EXT_PICT) !== 0) {

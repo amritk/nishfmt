@@ -5864,7 +5864,6 @@ export class RbLexer {
                 } else {
                   this.cs = 313;
                 }
-              } else {
               }
               p += 1;
               _goto_level = _out;
@@ -6803,7 +6802,6 @@ export class RbLexer {
                 } else {
                   this.cs = 313;
                 }
-              } else {
               }
               p += 1;
               _goto_level = _out;
@@ -6915,7 +6913,6 @@ export class RbLexer {
                 } else {
                   this.cs = 313;
                 }
-              } else {
               }
               p += 1;
               _goto_level = _out;

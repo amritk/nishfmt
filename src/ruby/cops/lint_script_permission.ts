@@ -28,7 +28,7 @@ export class CopLintScriptPermission {
     // executable?: File.stat(path).executable? (as root: any execute bit). A
     // path that is not there (stdin) counts as executable.
     const path = src.p.st.path;
-    if (src.assumeExecutable || path.length === 0 || realpathSync(path) === null || isExecutableSync(path)) {
+    if (src.assumeExecutable || path.length === 0 || realpathSync(path).isErr() || isExecutableSync(path)) {
       return;
     }
     this.c.offense(atI32(src.commS, 0), atI32(src.commE, 0));

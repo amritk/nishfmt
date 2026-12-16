@@ -3304,7 +3304,7 @@ export class Formatter {
         po.n = 0;
         const r = this.runPass(po, prof, mayRestart);
         if (getenv("FFPASS") !== null) {
-          writeFileBytesSync(`ffpass${p}.txt`, sliceU8s(po.buf, 0, po.n));
+          writeFileSync(`ffpass${p}.txt`, sliceU8s(po.buf, 0, po.n)).isOk();
         }
         if (r === PASS_RESTART) {
           restart = true;

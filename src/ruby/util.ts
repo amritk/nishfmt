@@ -22,7 +22,7 @@ export const rbDoubleQuotesRequired = (s: string): boolean => {
       while (j < k && s.charCodeAt(j) === 92) {
         j++;
       }
-      if ((j - i) % 2 === 1 && (j >= k || s.charCodeAt(j) !== 34)) {
+      if ((j - i) % 2 !== 0 && (j >= k || s.charCodeAt(j) !== 34)) {
         return true;
       }
       i = j;

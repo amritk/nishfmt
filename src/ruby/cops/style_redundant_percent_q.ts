@@ -62,7 +62,7 @@ const rbRpqQuoteAfterBackslashes = (s: string, odd: boolean): boolean => {
   let run = 0;
   for (let i = 0; i < n; i++) {
     const c = s.charCodeAt(i);
-    if (c === 34 && (run % 2 === 1) === odd) {
+    if (c === 34 && (run % 2 !== 0) === odd) {
       return true;
     }
     run = c === 92 ? add32(run, 1) : 0;
