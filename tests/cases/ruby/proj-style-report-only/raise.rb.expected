@@ -1,0 +1,20 @@
+# frozen_string_literal: true
+
+# Errors raised as objects.
+module Raising
+  def self.compact
+    raise CompactError.new('allowed')
+  end
+
+  def self.namespaced
+    # rubocop:disable Style/RaiseArgs
+    raise ::Errors::CompactError.new('reported: its const_name is Errors::CompactError')
+    # rubocop:enable Style/RaiseArgs
+  end
+
+  def self.other
+    # rubocop:disable Style/RaiseArgs
+    raise OtherError.new('reported')
+    # rubocop:enable Style/RaiseArgs
+  end
+end

@@ -18,6 +18,11 @@ from `rubocop -a` 1.92.3.
 | `proj-string-literals-off` | Style/StringLiterals disabled (with `EnforcedStyle: double_quotes`, which it then does not lend Style/EmptyLiteral: `''`), and opted in by an `enable` directive from that line on |
 | `proj-directive-disabled-cop` | a `disable`/`enable` pair, `push`/`pop` and a lone `enable` for a cop the configuration disables: Lint/RedundantCopDisableDirective removes the `disable`, and the cop, opted in by the `enable`, corrects only after it |
 | `proj-walk` | a directory walk: AllCops `Include` merged by `inherit_mode`, `Exclude`, a hidden directory, `vendor/`, a shebang script, and `.gitignore` not read (`d.rb` is added with `git add -f`) |
+| `proj-params-max` | Metrics/MethodLength `Max: 15` (cfg_accept.ts): redundant `disable` directives at, under and over the configured Max, the cop's own `Exclude` joined to the department's (`legacy/`), and a `Metrics: Exclude` reaching each Metrics cop (`excluded/big.rb` against the same file outside it, `big.rb`) |
+| `proj-params-refused-*` | one refused setting each, left untouched with today's reason: Layout/LineLength `Max: 80`, Style/TrivialAccessors `ExactNameMatch: false`, an unsafe cop's key with `SafeAutoCorrect: true` (Style/AndOr), and a String `Max` |
+| `proj-metrics-length` | every parameter of Metrics/MethodLength, BlockLength, ClassLength and ModuleLength at a value other than its default (removing any one key changes RuboCop's output): directives at and one line over each `Max` with comments counted, each `CountAsOne` type folded (a brace-less hash in parentheses on lines of their own, and one filling them, as `omit_length` counts it), `AllowedMethods` (BlockLength's replacing `refine`, and `Receiver.method` entries matched against the receiver's source without whitespace) and `AllowedPatterns`; `define_method` names RuboCop's cop cannot take, faulted: `nil` (no `value`, so the cop always raises), and a Rational and a Complex under `AllowedPatterns` (`match?` raises a TypeError); nishfmt faults on a `true`, `false` or `nil` name always, and on an Integer, Float, Rational or Complex name whenever `AllowedMethods` or `AllowedPatterns` is set, more than where RuboCop raises (under `AllowedMethods` alone it compares the number's `to_s`); and in `refused-*/`, each a directory with its own `.rubocop.yml`, an unknown `CountAsOne` type, a pattern outside the Regexp subset, and a value of the wrong type for a `bool`, `strs` and `pats` key, left untouched |
+| `proj-style-report-only` | the report-only Style cops' parameters (cfg_accept.ts) at non-default values: Style/Documentation `AllowedConstants` (a compact `Outer::Name` by its last segment), Style/AccessModifierDeclarations' three `AllowModifiersOn*` off under `group` (a later same modifier hides an offense only when its defs are found) and `EnforcedStyle: inline` in `inline/` (endless defs with a command or `do` block body are not inlinable), Style/HashEachMethods `AllowedReceivers`, Style/RaiseArgs `AllowedCompactTypes` (by `const_name`) and `EnforcedStyle: compact`, Style/AndOr `EnforcedStyle: always`; `confirmed/`, the three cops with no parameters; `refused-*`, a Boolean and a String list of the wrong type |
+| `proj-metrics-complexity` | every followed key of Metrics/AbcSize, CyclomaticComplexity, PerceivedComplexity and ParameterLists off its default: `disable` directives under, at and over each `Max` (and `MaxOptionalParameters`), on methods `AllowedMethods` and `AllowedPatterns` name (a `define_method` block among them), on repeated attributes with `CountRepeatedAttributes: false` (the discount undone by an lvar assignment, a `self.foo =` setter and a `||=`), and on keyword parameters with `CountKeywordArgs: false`; `refused-*/` hold one refused value each in their own `.rubocop.yml` (a String `CountRepeatedAttributes`, a String `AllowedMethods`, a lookbehind in `AllowedPatterns`) |
 
 ### Guard cases
 
@@ -28,6 +33,80 @@ These pass on the base binary (6ada648) and hold a line the change moved:
   the guard fails (exit 1) on the head with the info check in
   `rbOffenseFails` (`src/ruby/run.ts`) removed, a one-line mutation run
   through a driver that prints `RubyEngine.failed`.
+
+These pass on main (7cbac96), the base of the parameter channel
+(`cfg_accept.ts`), and hold the line it moved:
+
+- `proj-params-refused-line-length`, `proj-params-refused-trivial-accessors`:
+  refused before and after the parameter channel; each
+  fails on the head with its key added to `cfg_accept.ts`, a one-line
+  mutation run through a one-language driver.
+- `proj-params-refused-unsafe-flipped`: Style/AndOr has no line in
+  `cfg_accept.ts` yet, so the refusal is main's. With
+  `Style/AndOr unsafe EnforcedStyle:str` added it is still refused with the
+  same reason; with that line and the kind check (`rbcFixOff` in
+  `rbcChangedParam`) removed, the reason becomes `Style/AndOr: Safe` and
+  the case fails.
+- `proj-params-refused-string-max`: main refuses `Max` whatever its value;
+  the head fails it with both type checks removed (`cvHasType` in
+  `rbcChangedParam` and in `RbCop.param`). With only the first removed,
+  the configure step's reader keeps the refusal and its reason.
+
+`worker/ruby-params-leak` is no guard (main fails it, refusing
+`a_configured.rb`), but its inputs are their references: a `Max` leaked
+from the configured file changes `b_default.rb` (its `disable` directive
+becomes redundant), and `tests/run.sh` requires that no file is skipped.
+The head fails it with `RbCop.configure` keeping the last section when
+handed none.
+
+These pass on main (f792a47), which refuses every Metrics length key but
+MethodLength's `Max`, and hold the line the Metrics length cops' parameters
+moved: `proj-metrics-length/refused-*/s.rb`, each refused before and after
+with the same reason. Each fails on one head built with these mutations
+together (each case's configuration reaches only its own):
+`refused-count-as-one` with `mtxLengthConfig` taking an unknown type
+silently, `refused-pattern` with BlockLength's `configure` dropping a
+pattern it cannot compile, and `refused-bool`, `refused-strs` and
+`refused-pats` with `cvHasType` answering true for a non-Boolean `bool`, a
+scalar `strs` and a non-String item of `pats`. The same head fails
+`block.rb` (BlockLength's receiver read with its whitespace) and
+`modules.rb` (`omit_length` answering 0).
+These pass on main (f792a47), the base of the report-only Style cops'
+parameters, and hold the line that stage moved:
+
+- `proj-style-report-only/confirmed/chain.rb` and
+  `confirmed/legacy/chain.rb`: Style/MultilineBlockChain,
+  Lint/DuplicateRequire and Lint/BooleanSymbol with `Enabled: true` and an
+  `Exclude` (`legacy/`), accepted before and after; the excluded copy's
+  directives are redundant. Both fail on the head with `Exclude` dropped
+  from `RBC_NEUTRAL_KEYS` (`config.ts`), a one-line mutation.
+- `proj-style-report-only/refused-bool/s.rb` (`AllowModifiersOnSymbols:
+  'no'`) and `refused-strs/s.rb` (`AllowedConstants` a String, not a
+  list): main refuses the key whatever its value; the head refuses it for
+  its type. Each fails on the head with its branch of `cvHasType`
+  (`cfgval.ts`) answering true, a one-line mutation each, and passes the
+  other's.
+
+`proj-params-refused-unsafe-flipped` now refuses an accepted key:
+Style/AndOr's `EnforcedStyle` has its `unsafe` line in `cfg_accept.ts`
+(this replaces the parameter channel's note above that it has none, and
+that the refusal is main's), and the case holds the kind check. An
+`EnforcedStyle` that is no String, or none of the cop's styles, has no
+case: under the default `SupportedStyles` RuboCop's configuration check
+ends its run (exit 2), and nishfmt's skip exits 1.
+
+These pass on main (f792a47), where every changed parameter of these cops
+is refused, and hold the line the Metrics complexity stage moved:
+
+- `proj-metrics-complexity/refused-bool/s.rb`,
+  `proj-metrics-complexity/refused-strs/s.rb`: a String where the `bool`
+  and `strs` readers take true or false and a list. Each fails on the head
+  with both type checks removed (`cvHasType` in `rbcChangedParam` and in
+  `RbCop.param`), which formats the file.
+- `proj-metrics-complexity/refused-pattern/s.rb`: a lookbehind, outside
+  `cfgregexp.ts`'s subset. It fails on the head with `McxAllowed.set`
+  (`metrics_complexity_help.ts`) noting nothing in `bad`, which formats the
+  file with no pattern.
 
 ## Corrections that lose words
 
@@ -184,7 +263,8 @@ Ruby 3.3 does not print in a UTF-8 string: `src/ruby/print_table.ts`,
 generated by `genprint.rb` from Ruby's own `inspect` (Unicode 15.0.0), and a
 `\x` escape for each byte of an invalid sequence (String#valid_encoding?'s
 bounds). Both were checked against Ruby 3.3.6 for every code point and for
-11264 invalid byte sequences.
+11264 invalid byte sequences; `genprint.rb` under Ruby 3.3.14, the patched
+3.3, gives the same ranges.
 
 ## Directive comments and config-disabled cops
 
@@ -238,5 +318,90 @@ A configuration that asks for any of these leaves the file untouched
   (`# rubocop:enable Style/AsciiComments`, say);
 - a cop parameter other than its default (`EnforcedStyle`, `Max`, ...), but
   the quote styles above;
+- (what nishfmt follows of a cop's parameters, what it refuses, and why, is
+  in [docs/ruby-config.md](../../docs/ruby-config.md));
 - plugins (`plugins:`, `require:`), ERB in a configuration, remote
   `inherit_from`, `inherit_gem`, and Regexp `Include`/`Exclude` patterns.
+
+## Pattern parameters
+
+Nish has no regex, so the pattern parameters (`AllowedPatterns`,
+`IgnoredPatterns`, Naming/FileName's `Regex`) go through
+`src/ruby/cfgregexp.ts`, a subset of Ruby's Regexp written for nishfmt:
+`rbxCompile` is `Regexp.new(source)` for a source in the subset and null for
+any other, and `rbxMatch` is `match?` over a UTF-8 subject. A pattern outside
+the subset leaves the file untouched rather than guessed at. The file's
+header lists the subset; what it leaves out, and why:
+
+- `\b` and `\B`: Ruby reads `\w` as ASCII but the word boundary as Unicode
+  (`/a\b/.match?("aé")` is false), and the port carries no Unicode word table.
+- Lookaround, atomic groups, absence operators, backreferences, subexpression
+  calls, named groups, inline options and comments, `\G`, `\K`, `\p{...}`,
+  POSIX brackets, nested classes and `&&`, possessive and nested quantifiers
+  (`a*+`, `a**`), `{n}?` (Ruby reads it as `(?:a{n})?`), control and meta
+  escapes, an escaped letter or digit that is no escape listed in the header,
+  a `{` that is no interval (Ruby reads it literally), and a `-` inside a
+  class other than first or last (`[a-z-9]`, which Ruby reads literally with
+  a warning).
+- Repeat counts above 1000 and patterns past 20,000 instructions (Ruby
+  allows counts to 100,000).
+
+`src/ruby/cops/allowed_help.ts` ports the AllowedMethods and AllowedPattern
+mixins over plain lists. A subject that is not valid UTF-8, where Ruby raises
+ArgumentError, faults the file: nishfmt parses no such source.
+
+`tools/ruby/regexp/gen.rb` writes `tools/ruby/regexp/cases.txt` under Ruby 3.3
+(hand-written patterns, Ruby's errors, and 1,500 seeded random patterns from
+the subset's grammar, each against the same 141 subjects, 20 of them 20 to 80
+characters long); `tests/run.sh`
+builds `tools/ruby/regexp/check.ts` and fails on any answer that differs from
+Ruby's, any subset pattern refused, any refused pattern accepted, or any
+fault() (the module's guards are on states its invariants rule out). Regenerate
+the file after a change to the subset:
+`LC_ALL=C.UTF-8 ruby tools/ruby/regexp/gen.rb > tools/ruby/regexp/cases.txt`.
+
+## Naming parameters
+
+`proj-naming` sets every key nishfmt follows for Naming/VariableNumber,
+MethodParameterName, ClassAndModuleCamelCase and FileName off its default,
+in the case's `.rubocop.yml` and in subdirectories whose own `.rubocop.yml`
+inherits it and changes one value more (`non_integer/`, `normalcase/`,
+`flat/`, `loose/`). Each key has a `rubocop:disable` that its value makes
+needed and the default would make redundant, or the reverse, so a cop that
+ignores the key keeps or drops the wrong directive; IgnoreExecutableScripts
+shows in the exit status instead (`scripts/RunTool.rb` against
+`flat/bin/RunTool.rb`), since a directive cannot come before the `#!` line
+that FileName's global offense is on. The `refused-*/` subdirectories hold
+one refused value each: a pattern outside the subset (AllowedPatterns,
+Regex), a metacharacter in ClassAndModuleCamelCase's AllowedNames, an
+AllowedAcronyms entry past ASCII, and a value of the wrong type for `bool`,
+`str`, `strs` and `pats`.
+
+FileName reads the file's absolute path (`processed_source.file_path` is
+expanded against the working directory) for CheckDefinitionPathHierarchy,
+so a root that names a directory above the project changes the namespace:
+the case's files sit under `lib/` and `app/`, below any such directory.
+`to_module_name` and the acronyms use `String#capitalize`, Unicode's case
+mapping past ASCII: a path component of the namespace that is not ASCII
+skips the file, and an acronym that is not ASCII refuses the configuration.
+A namespace that is an expression rather than a constant (`class
+foo::Bar`) faults the file: RuboCop reads its children as a constant's, and
+raises on most of them.
+
+An `EnforcedStyle` outside `SupportedStyles` is refused, but has no case:
+RuboCop's configuration validator exits 2 on it, and nishfmt exits 1 for a
+file it skips.
+
+The case's whole-file `rubocop:disable Naming/FileName` directives end with
+a `rubocop:enable`: a redundant disable with no enable is removed as RuboCop
+removes it, but nishfmt still counts the first pass's
+Lint/MissingCopEnableDirective offense and exits 1 where RuboCop exits 0
+(on main too, f792a47, with any cop's directive).
+
+### Guard cases
+
+`proj-naming/refused-camel/plain.rb` passes on main (f792a47), which
+refuses the parent's ClassAndModuleCamelCase AllowedNames with the same
+message. It holds the refusal of a metacharacter in AllowedNames: with
+`nccLiteral` answering true for every name, a one-line mutation of the full
+binary, the file is formatted and the case fails.

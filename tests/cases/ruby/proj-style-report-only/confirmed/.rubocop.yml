@@ -1,0 +1,14 @@
+AllCops:
+  TargetRubyVersion: 3.3
+Style/MultilineBlockChain:
+  Enabled: true
+  Exclude:
+    - 'legacy/**/*'
+Lint/DuplicateRequire:
+  Enabled: true
+  Exclude:
+    - 'legacy/**/*'
+Lint/BooleanSymbol:
+  Enabled: true
+  Exclude:
+    - 'legacy/**/*'

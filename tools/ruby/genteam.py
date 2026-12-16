@@ -30,7 +30,10 @@ for f in sorted(os.listdir(cops_dir)):
         # A detection-only cop (no corrections; its offenses only tell
         # Lint/RedundantCopDisableDirective which directives are needed).
         detect = "nishfmt: detect-only" in m.group(2)
-        cops.append((rank[name], name, cls, f[:-3], detect))
+        # A cop that reads parameters through RbCop's readers does so in its
+        # own configure(), which the team's configure step calls per file.
+        conf = re.search(r"\n  configure\(\): void \{", m.group(2)) is not None
+        cops.append((rank[name], name, cls, f[:-3], detect, conf))
 cops.sort()
 
 def field(cls):
@@ -43,15 +46,15 @@ out = ['''// RuboCop::Cop::Team for `rubocop -a`: every cop inspects the source,
 //
 // Ported from RuboCop 1.92.3 (MIT License, Copyright (c) 2012-24 Bozhidar
 // Batsov).
-''', 'import { RbCop } from "./cop";']
-for _, _, cls, mod, _ in sorted(cops, key=lambda c: c[3]):
+''', 'import { RbCv } from "./cfgval";', 'import { RbCop } from "./cop";']
+for _, _, cls, mod, _, _ in sorted(cops, key=lambda c: c[3]):
     out.append(f'import {{ {cls} }} from "./cops/{mod}";')
 out.append('import { rbIncompatible } from "./registry";')
 out.append('import { RbRewriter } from "./rewriter";')
 out.append('import { RbSource } from "./source";')
 out.append('')
 out.append('export class RbTeam {')
-for _, _, cls, _, _ in cops:
+for _, _, cls, _, _, _ in cops:
     out.append(f'  {field(cls)}: {cls};')
 out.append('  // The cops\' shared state, in registry order.')
 out.append('  cops: RbCop[];')
@@ -70,9 +73,13 @@ out.append('  // merged corrections remove by design (RbCop.drop), each once.')
 out.append('  drop: i32[];')
 out.append('')
 out.append('  constructor() {')
-for _, _, cls, _, _ in cops:
+for _, _, cls, _, _, _ in cops:
     out.append(f'    this.{field(cls)} = new {cls}();')
-out.append('    this.cops = [' + ', '.join(f'this.{field(c[2])}.c' for c in cops) + '];')
+# One element a line, as biome lays out the list, so the file needs no formatting.
+out.append('    this.cops = [')
+for c in cops:
+    out.append(f'      this.{field(c[2])}.c,')
+out.append('    ];')
 out.append('    this.corrected = [];')
 out.append('    this.drop = [];')
 out.append('  }')
@@ -88,9 +95,39 @@ out.append('''
     return `,${this.only},`.indexOf(`,${name},`) >= 0;
   }
 
+  /** The section `sects` holds for cop `name`, or null (its defaults). */
+  private section(sects: Map<string, RbCv> | null, name: string): RbCv | null {
+    if (sects !== null) {
+      const g = sects.get(name);
+      if (g !== undefined) {
+        return g;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * The configure step, once per file: each cop that reads parameters gets
+   * its section of the file's configuration (`sects`, RbFileConfig.sects;
+   * null or a cop missing there: its defaults) and reads them. Answers
+   * "<cop>: <key>" for the first parameter a cop cannot read as RuboCop
+   * does, else "".
+   */
+  configure(sects: Map<string, RbCv> | null): string {''')
+for _, name, cls, _, _, conf in cops:
+    if conf:
+        f = field(cls)
+        out.append(f'''    this.{f}.c.configure(this.section(sects, "{name}"));
+    this.{f}.configure();
+    if (this.{f}.c.bad.length !== 0) {{
+      return `{name}: ${{this.{f}.c.bad}}`;
+    }}''')
+out.append('''    return "";
+  }
+
   /** One pass: the merged corrections, or null when no cop corrects anything. */
   run(src: RbSource): RbRewriter | null {''')
-for _, name, cls, _, detect in cops:
+for _, name, cls, _, detect, _ in cops:
     f = field(cls)
     cond = f'this.detect && this.on("{name}")' if detect else f'this.on("{name}")'
     out.append(f'    if ({cond}) {{\n      this.{f}.run(src);\n    }} else {{\n      this.{f}.c.begin(src);\n    }}')

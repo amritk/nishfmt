@@ -1,0 +1,9 @@
+AllCops:
+  TargetRubyVersion: 3.3
+Metrics:
+  Exclude:
+    - 'excluded/**/*'
+Metrics/MethodLength:
+  Max: 15
+  Exclude:
+    - 'legacy/**/*'

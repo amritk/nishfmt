@@ -10,13 +10,25 @@ says how to rebuild them and rerun the comparisons.
 | Language | Tool | Version | `mk.sh` finds it as |
 | --- | --- | --- | --- |
 | C++ | clang-format | 23.1.5 (23.1.6 has the same `clang/lib/Format` and formats identically; PyPI has no 23.1.6 wheel) | `clang-format` on PATH |
-| Java | google-java-format | 2.0.0, all-dependencies jar, on JDK 21 | `$GJF` |
-| Kotlin | ktfmt | 0.65, with-dependencies jar (from the GitHub release; Maven Central stops at 0.64), run with `--kotlinlang-style` | `$KTFMT` |
-| Ruby | RuboCop | 1.92.3 | `rubocop` on PATH |
+| Java | google-java-format | 2.0.0, all-dependencies jar, on JDK 21.0.13.1 or a later 21 update | `$GJF` |
+| Kotlin | ktfmt | 0.65, with-dependencies jar (from the GitHub release; Maven Central stops at 0.64), run with `--kotlinlang-style`, on JDK 21.0.13.1 or a later 21 update | `$KTFMT` |
+| Ruby | RuboCop | 1.92.3, on Ruby 3.3.14 or a later 3.3 | `rubocop` on PATH |
 | Swift | SwiftFormat | 0.64.7 | `$SWIFTFORMAT`, else `swiftformat` |
 | Rust | rustfmt | 1.11.0 (Rust 1.100.1) | `$RUSTFMT`, else `rustfmt +1.100.1` |
 | Dart | `dart format` | Dart SDK 3.14.1 (dart_style 3.1.14-wip at 5a9534fad9ff) | `$DART`, else `dart` |
-| C# | CSharpier | 1.4.0 | `$CSHARPIER`, else `csharpier` |
+| C# | CSharpier | 1.4.0, on .NET 10.0.16 or a later 10.0 | `$CSHARPIER`, else `csharpier` |
+
+The runtimes are the first patch releases without a known vulnerability (as
+of 2026-12-11): OpenJDK 21.0.13 and earlier have CVE-2026-114938, Ruby
+3.3.13 and earlier CVE-2026-132825, and .NET 10.0.15 and earlier the
+December 2026 servicing CVEs. Moving to these patches did not change what
+the tools write, checked on the whole corpus: each tool, run on the
+vulnerable and the patched runtime (Temurin 21.0.13+9 and 21.0.13.1+2, Ruby
+3.3.6 and 3.3.14, .NET 10.0.15 and 10.0.16), wrote byte-identical files and
+rejected the same ones. A later patch of the same line is expected to do the
+same; a new minor or major runtime is a different matter (JDK 23,
+for one, reads `///` as Markdown javadoc): check it the same way before
+moving to it.
 
 ## Building a corpus
 
@@ -97,11 +109,20 @@ of 10343 ([below](#c-one-run-and-the-settled-output)).
 | Swift | 6707 | 6707 |
 | Rust | 8321 | 8320 |
 | Rust, `rust2` (other configs first) | 8321 | 8321 |
-| Ruby | 1999 | 1999 |
+| Ruby | 1999 | 1993 |
 
 The 8 C++ files left are described in [C++](cpp.md#results-by-repository).
 Swift counts 6707 files where it counted 6710: rebuilt at the same commits on
 2026-11-25, SwiftFormat 0.64.7 rejects 5 of the 6712 files, not 2.
+The 6 Ruby files left each turn on, with a directive comment, a cop RuboCop
+does not enable by default (`Naming/PredicateMethod` in two,
+`Style/FileOpen`, `Lint/EmptyBlock`, `Layout/ClassStructure`,
+`Naming/InclusiveLanguage`). nishfmt does not hold those cops, so it leaves
+the files untouched ([Ruby notes](../tools/ruby/NOTES.md#what-is-not-ported)).
+The table counted 1999 before
+[#92](https://github.com/amritk/nishfmt/pull/92) taught nishfmt to read the
+cops a directive opts in; measured again on 2026-12-12, at main 9595b52 and
+with nish 0.64.0, against RuboCop on Ruby 3.3.6 and 3.3.14.
 
 On the second corpus, `repos2.txt`, every language measured on 2026-11-20
 at main 0d672fc, except C++, measured again on 2026-11-26 (against the

@@ -1,6 +1,6 @@
 {
   "name": "@amritk/nishfmt",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "One fast native formatter for C++, Java, Kotlin, Ruby, Swift, Rust, Dart and C#, matching each language's reference formatter byte for byte. Written in Nish.",
   "license": "MIT",
   "repository": {
@@ -105,11 +105,14 @@
       "src/kotlin/visitor.ts",
       "src/ruby/ast.ts",
       "src/ruby/builder.ts",
+      "src/ruby/cfg_accept.ts",
       "src/ruby/cfgpath.ts",
+      "src/ruby/cfgregexp.ts",
       "src/ruby/cfgval.ts",
       "src/ruby/config.ts",
       "src/ruby/config_table.ts",
       "src/ruby/cop.ts",
+      "src/ruby/cops/allowed_help.ts",
       "src/ruby/cops/bundler_gem_help.ts",
       "src/ruby/cops/bundler_gemspec_detect.ts",
       "src/ruby/cops/bundler_insecure_protocol_source.ts",

@@ -269,6 +269,22 @@ const rbSamePts = (a: i32[], b: i32[]): boolean => {
  * would, with the reason in `e.why`.
  */
 const rbPassCops = (e: RubyEngine, rs: RbSource): boolean => {
+  if (!rbPassCopSet(e, rs)) {
+    return false;
+  }
+  // The configure step: each cop reads its parameters from the file's
+  // configuration (RbFileConfig.sects, with the opted-in cops' sections).
+  const cfg = e.cfg;
+  const bad = e.team.configure(cfg === null ? null : cfg.sects);
+  if (bad.length !== 0) {
+    e.why = `unsupported configuration: ${bad}`;
+    return false;
+  }
+  return true;
+};
+
+/** rbPassCops' cops: the configuration's, and those its directives opt in. */
+const rbPassCopSet = (e: RubyEngine, rs: RbSource): boolean => {
   const cfg = e.cfg;
   // The quote styles the cops follow (RbFileConfig.slDouble and the rest).
   const team = e.team;

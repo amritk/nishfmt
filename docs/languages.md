@@ -133,8 +133,8 @@ the YAML in `cfgval.ts`; Ruby's `File.fnmatch` for `Include` and `Exclude`
 in `cfgpath.ts`), Team#roundup_relevant_cops (which cops run on a file, and
 which a directive opts in), TargetFinder (the files a directory holds), the
 Runner's infinite-loop error and its exit status, and Lint/ScriptPermission's
-chmod. A configuration that asks for what the port does not hold (a Ruby
-other than 3.3, a cop RuboCop does not enable by default, a parameter off
-its default) leaves the file untouched. Project cases, each a directory
+chmod. A configuration that asks for what the port does not hold leaves the file
+untouched; [ruby-config.md](ruby-config.md) lists what it follows, what
+it refuses, and why. Project cases, each a directory
 with its own `.rubocop.yml`, are in `tests/cases/ruby/proj-*`
 (`tools/ruby/genproj.sh` writes their references).

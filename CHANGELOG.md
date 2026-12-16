@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.7.0](https://github.com/amritk/nishfmt/compare/v0.6.0...v0.7.0) (2026-12-15)
+
+
+### Features
+
+* **ruby:** accept Metrics/AbcSize Max, CountRepeatedAttributes, AllowedMethods, AllowedPatterns ([29af955](https://github.com/amritk/nishfmt/commit/29af95589da48be6091fea98e4a192f88a01c8b9))
+* **ruby:** accept Metrics/BlockLength CountComments, Max, CountAsOne, AllowedMethods, AllowedPatterns ([44d8228](https://github.com/amritk/nishfmt/commit/44d822866cf8811f95fdd4f4e1f24db5102cd401))
+* **ruby:** accept Metrics/ClassLength CountComments, Max, CountAsOne ([44d8228](https://github.com/amritk/nishfmt/commit/44d822866cf8811f95fdd4f4e1f24db5102cd401))
+* **ruby:** accept Metrics/CyclomaticComplexity Max, AllowedMethods, AllowedPatterns ([29af955](https://github.com/amritk/nishfmt/commit/29af95589da48be6091fea98e4a192f88a01c8b9))
+* **ruby:** accept Metrics/MethodLength CountComments, CountAsOne, AllowedMethods, AllowedPatterns ([44d8228](https://github.com/amritk/nishfmt/commit/44d822866cf8811f95fdd4f4e1f24db5102cd401))
+* **ruby:** accept Metrics/MethodLength Max ([f792a47](https://github.com/amritk/nishfmt/commit/f792a47853368588e35cc5abb5cb5ef263de9de0))
+* **ruby:** accept Metrics/ModuleLength CountComments, Max, CountAsOne ([44d8228](https://github.com/amritk/nishfmt/commit/44d822866cf8811f95fdd4f4e1f24db5102cd401))
+* **ruby:** accept Metrics/ParameterLists Max, CountKeywordArgs, MaxOptionalParameters ([29af955](https://github.com/amritk/nishfmt/commit/29af95589da48be6091fea98e4a192f88a01c8b9))
+* **ruby:** accept Metrics/PerceivedComplexity Max, AllowedMethods, AllowedPatterns ([29af955](https://github.com/amritk/nishfmt/commit/29af95589da48be6091fea98e4a192f88a01c8b9))
+* **ruby:** accept Naming/ClassAndModuleCamelCase AllowedNames ([d2c82a1](https://github.com/amritk/nishfmt/commit/d2c82a1e1a14e709cbcfe7b659bebb44884af8cd))
+* **ruby:** accept Naming/FileName ExpectMatchingDefinition, Regex, AllowedAcronyms, CheckDefinitionPathHierarchy, CheckDefinitionPathHierarchyRoots, IgnoreExecutableScripts ([d2c82a1](https://github.com/amritk/nishfmt/commit/d2c82a1e1a14e709cbcfe7b659bebb44884af8cd))
+* **ruby:** accept Naming/MethodParameterName MinNameLength, AllowNamesEndingInNumbers, AllowedNames, ForbiddenNames ([d2c82a1](https://github.com/amritk/nishfmt/commit/d2c82a1e1a14e709cbcfe7b659bebb44884af8cd))
+* **ruby:** accept Naming/VariableNumber EnforcedStyle, CheckMethodNames, CheckSymbols, AllowedIdentifiers, AllowedPatterns ([d2c82a1](https://github.com/amritk/nishfmt/commit/d2c82a1e1a14e709cbcfe7b659bebb44884af8cd))
+* **ruby:** accept Style/AccessModifierDeclarations EnforcedStyle, AllowModifiersOnSymbols, AllowModifiersOnAttrs, AllowModifiersOnAliasMethod ([b987936](https://github.com/amritk/nishfmt/commit/b987936067032d355d22f8f49f4d402afcb01d70))
+* **ruby:** accept Style/AndOr EnforcedStyle ([b987936](https://github.com/amritk/nishfmt/commit/b987936067032d355d22f8f49f4d402afcb01d70))
+* **ruby:** accept Style/Documentation AllowedConstants ([b987936](https://github.com/amritk/nishfmt/commit/b987936067032d355d22f8f49f4d402afcb01d70))
+* **ruby:** accept Style/HashEachMethods AllowedReceivers ([b987936](https://github.com/amritk/nishfmt/commit/b987936067032d355d22f8f49f4d402afcb01d70))
+* **ruby:** accept Style/RaiseArgs EnforcedStyle, AllowedCompactTypes ([b987936](https://github.com/amritk/nishfmt/commit/b987936067032d355d22f8f49f4d402afcb01d70))
+
 ## [0.6.0](https://github.com/amritk/nishfmt/compare/v0.5.1...v0.6.0) (2026-12-09)
 
 

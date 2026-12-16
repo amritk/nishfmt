@@ -1,0 +1,17 @@
+AllCops:
+  TargetRubyVersion: 3.3
+Style/Documentation:
+  AllowedConstants:
+    - Undocumented
+Style/AccessModifierDeclarations:
+  AllowModifiersOnSymbols: false
+  AllowModifiersOnAttrs: false
+  AllowModifiersOnAliasMethod: false
+Style/HashEachMethods:
+  AllowedReceivers:
+    - Registry.store
+Style/RaiseArgs:
+  AllowedCompactTypes:
+    - CompactError
+Style/AndOr:
+  EnforcedStyle: always

@@ -32,7 +32,7 @@ pinned to one core:
 | Dart, short style (below 3.7) | `dart format` 3.14.1 | 100% of 8,218 | 23.0 s / 23.6 s | **1.41 s / 4.91 s** |
 | Swift | SwiftFormat 0.64.7, default rules | 100% of 6,707 | 208.6 s / 713.1 s | **7.78 s / 31.2 s** |
 | Rust | rustfmt 1.11.0, edition 2024, `style_edition = "2024"`, `max_width = 120` | 99.99% of 8,321 | 21.1 s / 50.3 s | **2.09 s / 7.86 s** |
-| Ruby | `rubocop -a` 1.92.3, default config, `TargetRubyVersion: 3.3` | 100% of 1,999 | 243.7 s / 254.7 s | **2.96 s / 10.8 s** |
+| Ruby | `rubocop -a` 1.92.3, default config, `TargetRubyVersion: 3.3` | 99.7% of 1,999 | 243.7 s / 254.7 s | **2.96 s / 10.8 s** |
 
 - **Identical** is the share of the corpus files the reference tool accepts
   that nishfmt formats byte for byte as it does; the exact counts, and those
@@ -130,26 +130,15 @@ reads `.rubocop.yml` (both below).
   `analysis_options.yaml` is one: it resolves only through
   `.dart_tool/package_config.json`, so run `dart pub get` first.
 - **Ruby:** `rubocop -a`, with the configuration RuboCop reads for each
-  file: the nearest `.rubocop.yml` (else the user's, else none) with its
-  `inherit_from` files and `inherit_mode`, departments, and each cop's
-  `Enabled`, `Include`, `Exclude`, `AutoCorrect`, `Safe` and `Severity`;
-  `TargetRubyVersion` (or `.ruby-version`, `.tool-versions`, `Gemfile.lock`
-  or a gemspec, as RuboCop finds it) and `NewCops`; and directive comments
-  that opt a cop in. A directory is walked as RuboCop walks it (its
-  `AllCops` `Include` and `Exclude`, hidden directories, Ruby shebangs;
-  `.gitignore` is not read). nishfmt matches RuboCop for Ruby 3.3 and the
-  cops RuboCop enables by default, with their default parameters, but for
-  the quote style: `EnforcedStyle` of `Style/StringLiterals` and
-  `Style/StringLiteralsInInterpolation` (`single_quotes` or
-  `double_quotes`) is followed, by those cops and by the cops that write
-  new string literals as `Style/StringLiterals` prefers, and
-  `Style/StringLiterals` may be disabled. A file
-  whose configuration asks for more, such as another `TargetRubyVersion`
-  (RuboCop's default with no configuration is 2.7), a pending cop that
-  `NewCops: enable` turns on, or another changed parameter like
-  `EnforcedStyle` or `Max`, is left untouched with `skipped <path> (unsupported configuration:
-  ...)`, and fails the run, as a file RuboCop would format differently.
-  `RUBOCOP_OPTS` and `RUBOCOP_TARGET_RUBY_VERSION` are ignored. Where
+  file, and directive comments that opt a cop in. nishfmt matches RuboCop
+  for Ruby 3.3 and the cops RuboCop enables by default;
+  [docs/ruby-config.md](docs/ruby-config.md) lists exactly what it follows
+  in a `.rubocop.yml`, what it ignores, and why. A directory is walked as
+  RuboCop walks it (its `AllCops` `Include` and `Exclude`, hidden
+  directories, Ruby shebangs; `.gitignore` is not read). A file whose
+  configuration asks for more is left untouched with `skipped <path>
+  (unsupported configuration: ...)`, and fails the run, as a file RuboCop
+  would format differently. Where
   `rubocop -a` reports an error, nishfmt prints the same line (`Infinite
   loop detected in ...`) and leaves the file as RuboCop does; a file that
   does not parse is left untouched with `<path>: F: Lint/Syntax: the source
@@ -210,7 +199,7 @@ nishfmt --check src/    # list the files that would change; exit 1 if any
 <!-- x-release-please-start-version -->
 ```text
 $ nishfmt --version
-nishfmt 0.6.0
+nishfmt 0.7.0
 ```
 <!-- x-release-please-end -->
 

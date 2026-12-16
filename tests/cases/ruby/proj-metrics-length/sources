@@ -1,0 +1,11 @@
+method.rb
+block.rb
+classes.rb
+modules.rb
+refused-count-as-one/s.rb
+refused-pattern/s.rb
+refused-bool/s.rb
+refused-strs/s.rb
+refused-pats/s.rb
+define_method_literal.rb
+define_method_number.rb
