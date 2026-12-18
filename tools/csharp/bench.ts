@@ -25,11 +25,12 @@ const csBenchOne = (job: CsBenchJob): CsBenchRoot => {
   for (let i = 0; i < toI32(job.path.length); i++) {
     path = path + String.fromCharCode(job.path.charCodeAt(i));
   }
-  const read = readFileBytesSync(path);
-  if (read === null) {
+  const readR = readBytesSync(path);
+  if (readR.isErr()) {
     job.ok[0] = 2;
     return root;
   }
+  const read = readR.value;
   const n = toI32(read.length);
   const src = new Array<u8>(n);
   src.set(read);

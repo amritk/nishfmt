@@ -232,7 +232,7 @@ const setRes = (res: i32[], k: i32, result: i32, bytes: i32): void => {
 
 /**
  * Whether `a[0, an)` and `b[0, bn)` hold the same bytes. A count past its
- * array's end (which Out and readFileBytesSync never give) answers false.
+ * array's end (which Out and readBytesSync never give) answers false.
  */
 const sameBytes = (a: u8[], an: i32, b: u8[], bn: i32): boolean => {
   if (an !== bn || an < 0 || an > a.length || bn > b.length) {
@@ -280,7 +280,7 @@ const runJob = (job: Job): JobRoot => {
   const faultOn = getenv("NISHFMT_TEST_FAULT");
   while (k < count && bytes < BATCH_BYTES) {
     // The engines keep what they are given, so the path is a copy the region
-    // allocates; readFileBytesSync allocates the bytes in the region itself.
+    // allocates; readBytesSync allocates the bytes in the region itself.
     // job.paths holds BATCH_FILES entries, at least the batch's count.
     const paths = job.paths;
     if (k < 0 || k >= paths.length) {
@@ -293,13 +293,13 @@ const runJob = (job: Job): JobRoot => {
     }
     // The entry's index in the worker's list, below the list's length.
     const at = toI32(toU32(base) + toU32(k));
-    const read = readFileBytesSync(path);
-    if (read === null) {
+    const read = readBytesSync(path);
+    if (read.isErr()) {
       setRes(job.res, k, 3, 0);
       k++;
       continue;
     }
-    const src: u8[] = read;
+    const src: u8[] = read.value;
     const n = toI32(src.length);
     let cap = 2147483647;
     if (n < 2147482624) {
@@ -430,7 +430,7 @@ const runJob = (job: Job): JobRoot => {
       if (job.mode === MODE_STDOUT) {
         writeBytes(out.buf, 0, out.n);
       } else if (!same && job.mode === MODE_WRITE) {
-        if (writeFileBytesSync(path, out.buf.slice(0, out.n)) < 0) {
+        if (writeFileSync(path, out.buf.slice(0, out.n)).isErr()) {
           console.error(`nishfmt: cannot write ${path}`);
         }
       } else if (!same && job.mode === MODE_CHECK) {
@@ -514,8 +514,12 @@ const langFor = (name: string): i32 => {
  * command line as Ruby; nishfmt, which takes other names as C++, takes these.
  */
 const rubyShebang = (name: string): boolean => {
-  const b = readFileBytesSync(name);
-  if (b === null || b.length < 2 || b[0] !== 35 || b[1] !== 33) {
+  const read = readBytesSync(name);
+  if (read.isErr()) {
+    return false;
+  }
+  const b = read.value;
+  if (b.length < 2 || b[0] !== 35 || b[1] !== 33) {
     return false;
   }
   let e = 0;
@@ -545,10 +549,15 @@ const langOfRuby = (name: string): i32 => (langOf(name) === LANG_RUBY ? LANG_RUB
  * bits), which no write here can keep, is left alone with an error.
  */
 const chmodX = (path: string, data: u8[], len: i32): void => {
-  const real = realpathSync(path);
-  const st: i64 = real === null ? toI64(-1) : lstatOwnerModeSync(real);
+  const resolved = realpathSync(path);
+  if (resolved.isErr()) {
+    console.error(`nishfmt: cannot chmod +x ${path}`);
+    return;
+  }
+  const real = resolved.value;
+  const st = lstatOwnerModeSync(real).unwrapOr(toI64(-1));
   const mode = toI32(st & 0xffff);
-  if (real === null || st < 0 || (mode & 0o7000) !== 0 || len < 0 || len > data.length) {
+  if (st < 0 || (mode & 0o7000) !== 0 || len < 0 || len > data.length) {
     console.error(`nishfmt: cannot chmod +x ${path}`);
     return;
   }
@@ -574,7 +583,8 @@ const rubyWalk = (dir: string, out: string[], root: Ignore): void => {
   while (d.length > 1 && d.endsWith("/")) {
     d = d.substring(0, toI32(d.length) - 1);
   }
-  const abs = dirAbsolute(d, realpathSync("."));
+  const cwd = realpathSync(".");
+  const abs = dirAbsolute(d, cwd.isOk() ? cwd.value : null);
   for (const f of t.files) {
     // f is absolute, under the directory's absolute path.
     if (f.startsWith(`${abs}/`)) {
@@ -889,7 +899,7 @@ const runWorker = (cli: Cli): i32 => {
   let at = 0;
   while (at < nf && c < nf) {
     const end = chunkEnd(at, nf, cli.jobs);
-    if (createFileExclusiveSync(`${cli.worker}.c${c}`, "", 384) >= 0) {
+    if (createFileSync(`${cli.worker}.c${c}`, "", 384).isOk()) {
       formatFiles(files, at, end, cli, stats, eng, dirs);
     }
     at = end;
@@ -1070,7 +1080,7 @@ const runRound = (run: Run, files: string[], jobs: i32): void => {
   }
   const listPath = `${run.tag}-${run.rounds}.list`;
   run.rounds = plus(run.rounds, 1);
-  if (createFileExclusiveSync(listPath, files.join("\n"), 384) < 0) {
+  if (createFileSync(listPath, files.join("\n"), 384).isErr()) {
     // No list for workers (TMPDIR not writable, say).
     formatInProcess(run, files);
     return;
@@ -1096,7 +1106,7 @@ const runRound = (run: Run, files: string[], jobs: i32): void => {
   }
   if (live === 0) {
     // No worker would start (a process limit, say): nothing was formatted.
-    unlinkSync(listPath);
+    unlinkSync(listPath).isOk();
     formatInProcess(run, files);
     return;
   }
@@ -1122,7 +1132,7 @@ const runRound = (run: Run, files: string[], jobs: i32): void => {
   const dirs: string[] = [];
   for (const log of logs) {
     readLog(log, files, done, run.stats, dirs);
-    unlinkSync(log);
+    unlinkSync(log).isOk();
   }
   const culprits: string[] = [];
   const rest: string[] = [];
@@ -1131,7 +1141,7 @@ const runRound = (run: Run, files: string[], jobs: i32): void => {
   while (at < nf && c < nf) {
     const end = chunkEnd(at, nf, jobs);
     // The marker is there when a worker claimed the chunk.
-    let first = unlinkSync(`${listPath}.c${c}`) === 0;
+    let first = unlinkSync(`${listPath}.c${c}`).isOk();
     // done and files both have nf entries, and end is at most nf.
     for (let i = at; i >= 0 && i < end && i < done.length && i < files.length; i++) {
       if (done[i] === 0) {
@@ -1146,7 +1156,7 @@ const runRound = (run: Run, files: string[], jobs: i32): void => {
     at = end;
     c++;
   }
-  unlinkSync(listPath);
+  unlinkSync(listPath).isOk();
   if (dirs.length > 0) {
     const sub: string[] = [];
     for (const d of dirs) {
@@ -1203,8 +1213,9 @@ const crashed = (run: Run, path: string): void => {
   if (run.cli.ruby || langFor(path) === LANG_RUBY) {
     stats.failed = plus(stats.failed, 1);
   }
-  const src = readFileBytesSync(path);
-  if (src !== null) {
+  const read = readBytesSync(path);
+  if (read.isOk()) {
+    const src = read.value;
     stats.bytes = plus(stats.bytes, toI64(src.length));
     if (run.cli.mode === MODE_STDOUT) {
       writeBytes(src, 0, toI32(src.length));
@@ -1256,7 +1267,7 @@ export const main = (): i32 => {
   // formatter that panics takes down only its worker (runRound). Many files
   // run with glibc's heap trimming off (withMallocTunables).
   const argv = process.argv;
-  const self = realpathSync("/proc/self/exe") ?? (argv.length > 0 ? argv[0] : "");
+  const self = realpathSync("/proc/self/exe").unwrapOr(argv.length > 0 ? argv[0] : "");
   const tmp = getenv("TMPDIR") ?? "/tmp";
   const run = new Run(cli, stats, self, `${tmp}/nishfmt-${wallClockNanos()}`);
   run.tunables = files.length >= 64;

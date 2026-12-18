@@ -12,10 +12,11 @@ export const main = (): i32 => {
       dump = true;
       continue;
     }
-    const read = readFileBytesSync(path);
-    if (read === null) {
+    const readR = readBytesSync(path);
+    if (readR.isErr()) {
       continue;
     }
+    const read = readR.value;
     const n = toI32(read.length);
     const src = new Array<u8>(n);
     src.set(read);

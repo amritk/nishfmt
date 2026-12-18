@@ -8,10 +8,11 @@ import { SwiftEngine, formatSwift } from "../../src/swift/run";
 
 export const main = (): i32 => {
   const path = process.argv[1];
-  const read = readFileBytesSync(path);
-  if (read === null) {
+  const readR = readBytesSync(path);
+  if (readR.isErr()) {
     return 2;
   }
+  const read = readR.value;
   const n = toI32(read.length);
   const src = new Array<u8>(n);
   src.set(read);

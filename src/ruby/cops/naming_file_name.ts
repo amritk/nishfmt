@@ -454,11 +454,12 @@ export class CopNamingFileName {
   private noDefinition(src: RbSource, path: string, base: string): boolean {
     if (this.checkHierarchy) {
       // processed_source.file_path is absolute (File.expand_path).
-      const cwd = realpathSync(".");
-      if (cwd === null) {
+      const cwdR = realpathSync(".");
+      if (cwdR.isErr()) {
         fault();
         return false;
       }
+      const cwd = cwdR.value;
       if (!this.found(src, rbcExpand(path, cwd))) {
         return true;
       }

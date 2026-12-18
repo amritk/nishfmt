@@ -4122,10 +4122,9 @@ class DtsCallChain {
       v.v(v.f(n, 3));
       v.visitArgumentList(v.f(n, 4), false);
       v.unnest();
-    } else if (s.kind === SEL_PREFIXED) {
-      v.tok(v.f(n, 1));
-      v.v(v.f(n, 2));
     } else {
+      // _PrefixedSelector (the period and the identifier) and _PropertySelector (the operator and
+      // the property name) write the same two parts.
       v.tok(v.f(n, 1));
       v.v(v.f(n, 2));
     }

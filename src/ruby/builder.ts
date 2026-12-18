@@ -1311,8 +1311,6 @@ export class RbBuilder {
   }
 
   blockarg(amperT: i32, nameT: i32): i32 {
-    if (nameT !== V_NIL) {
-    }
     const name = nameT !== V_NIL ? this.a.sym(this.value(nameT)) : V_NIL;
     return this.n(NT_BLOCKARG, this.a.list1(name), this.argPrefixMap(amperT, nameT));
   }

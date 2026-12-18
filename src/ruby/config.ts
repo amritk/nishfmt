@@ -843,11 +843,11 @@ const rbcTargetRubyVersion = (env: RbcEnv, rc: RbcResolved): string => {
   // GemspecFile: the one *.gemspec of the nearest directory with exactly one.
   let dir = rc.baseDir;
   for (let guard = 0; guard < 4096; guard++) {
-    const names = readdirSync(dir);
+    const listed = readdirSync(dir);
     let count = 0;
     let one = "";
-    if (names !== null) {
-      for (const n of names) {
+    if (listed.isOk()) {
+      for (const n of listed.value) {
         if (n.endsWith(".gemspec") && !n.startsWith(".")) {
           count = add32(count, 1);
           one = n;
@@ -1375,11 +1375,12 @@ const rbcResolveFor = (env: RbcEnv, dir: string): RbcResolved | null => {
 /** The configuration `rubocop -a` reads for the file at `path` (relative to the working directory, or absolute). */
 export const rbConfigFor = (path: string): RbFileConfig => {
   const cfg = new RbFileConfig();
-  const cwd0 = realpathSync(".");
-  if (cwd0 === null) {
+  const cwdR = realpathSync(".");
+  if (cwdR.isErr()) {
     cfg.refuse("the working directory cannot be read");
     return cfg;
   }
+  const cwd0 = cwdR.value;
   const env = new RbcEnv(cwd0, cfg);
   env.projectRoot = rbcProjectRoot(cwd0);
   const file = rbcExpand(path, cwd0);
@@ -1548,11 +1549,14 @@ const rbcWalkExecutable = (w: RbcWalk, file: string): boolean => {
   if (rbcExtname(file).length !== 0) {
     return false;
   }
-  const read = readFileBytesSync(file);
-  if (read === null || read.length === 0) {
+  const read = readBytesSync(file);
+  if (read.isErr()) {
     return false;
   }
-  const bytes: u8[] = read;
+  const bytes: u8[] = read.value;
+  if (bytes.length === 0) {
+    return false;
+  }
   let e = 0;
   while (e >= 0 && e < bytes.length && bytes[e] !== 10) {
     e++;
@@ -1693,7 +1697,7 @@ const rbcWalkRubyFile = (w: RbcWalk, file: string): boolean => {
 
 /** S_IFLNK in an lstat st_mode. */
 const rbcIsSymlink = (path: string): boolean => {
-  const m = lstatOwnerModeSync(path);
+  const m = lstatOwnerModeSync(path).unwrapOr(toI64(-1));
   return m >= 0 && (m & toI64(0o170000)) === toI64(0o120000);
 };
 
@@ -1706,10 +1710,11 @@ const rbcWalkDir = (w: RbcWalk, dir: string, out: string[], depth: i32): void =>
   if (depth > 256) {
     return;
   }
-  const names = readdirSync(dir);
-  if (names === null) {
+  const listed = readdirSync(dir);
+  if (listed.isErr()) {
     return;
   }
+  const names = listed.value;
   const flags = RBC_FNM_DOTMATCH | RBC_FNM_PATHNAME | RBC_FNM_EXTGLOB;
   for (const name of names) {
     const p = rbcJoin(dir, name);
@@ -1718,11 +1723,13 @@ const rbcWalkDir = (w: RbcWalk, dir: string, out: string[], depth: i32): void =>
         continue;
       }
       if (rbcIsSymlink(p)) {
-        const real = realpathSync(p);
-        const realBase = realpathSync(w.base);
-        if (real === null || realBase === null) {
+        const realR = realpathSync(p);
+        const realBaseR = realpathSync(w.base);
+        if (realR.isErr() || realBaseR.isErr()) {
           continue;
         }
+        const real = realR.value;
+        const realBase = realBaseR.value;
         if (rbcFnmatch(w.prune, `${real}/`, flags) || realBase.startsWith(real)) {
           continue;
         }
@@ -1732,8 +1739,8 @@ const rbcWalkDir = (w: RbcWalk, dir: string, out: string[], depth: i32): void =>
     }
     // FileTest.file?: a regular file, through a symbolic link too.
     const fd = fileOpen(p);
-    if (fd >= 0) {
-      fileClose(fd);
+    if (fd.isOk()) {
+      fileClose(fd.value).isOk();
       out.push(p);
     }
   }
@@ -1760,12 +1767,13 @@ export class RbTargets {
 export const rbTargetsInDir = (dir: string): RbTargets => {
   const t = new RbTargets();
   const cfg = new RbFileConfig();
-  const cwd = realpathSync(".");
-  if (cwd === null) {
+  const cwdR = realpathSync(".");
+  if (cwdR.isErr()) {
     t.ok = false;
     t.why = "the working directory cannot be read";
     return t;
   }
+  const cwd = cwdR.value;
   const env = new RbcEnv(cwd, cfg);
   env.projectRoot = rbcProjectRoot(cwd);
   let d = dir;

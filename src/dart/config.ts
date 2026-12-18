@@ -379,10 +379,8 @@ const dtJoin = (a: string, b: string): string => {
 
 /** File.exists: there, and not a directory. */
 const dtIsFile = (p: string): boolean => {
-  // statMtimeSync answers NaN for a path it cannot stat.
-  const m = statMtimeSync(p);
-  // biome-ignore lint/suspicious/noSelfCompare: the NaN test Nish documents.
-  return m === m && !isDirectorySync(p);
+  // statMtimeSync answers Err for a path it cannot stat.
+  return statMtimeSync(p).isOk() && !isDirectorySync(p);
 };
 
 // Values: what JSON and YAML read into, and what analysis options merge.
@@ -2333,10 +2331,11 @@ const dtCwd = (): string => {
   if (len1 > 0) {
     return dtcString(dtcGet(DTC_META, 3), len1 - 1);
   }
-  const cwd = realpathSync(".");
-  if (cwd === null) {
+  const cwdR = realpathSync(".");
+  if (cwdR.isErr()) {
     return "";
   }
+  const cwd = cwdR.value;
   const off = dtcKeep(cwd);
   if (off >= 0) {
     dtcSet(DTC_META, 3, off);

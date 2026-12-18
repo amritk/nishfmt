@@ -214,10 +214,9 @@ export const preserveIndentation = (lines: string[], column0: i32): string => {
     out = `${out}\n${ind}`;
     if (startCol >= 0 && toI32(l.length) >= startCol) {
       out = out + l.substring(startCol, toI32(l.length));
-    } else if (startCol < 0) {
-      // substring(-1) would throw in Java; every line is blank here, so only empty lines reach it.
-      out = out + l;
     } else {
+      // A line shorter than startCol is kept whole. With startCol < 0, substring(-1) would throw in
+      // Java; every line is blank there, so only empty lines reach it.
       out = out + l;
     }
   }
