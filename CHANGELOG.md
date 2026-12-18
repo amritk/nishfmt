@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.1](https://github.com/amritk/nishfmt/compare/v0.7.0...v0.7.1) (2026-12-18)
+
+
+### Chores
+
+* release 0.7.1 ([#124](https://github.com/amritk/nishfmt/issues/124)) ([4b7f844](https://github.com/amritk/nishfmt/commit/4b7f8442bf0005880ad6e7091c55036ba228d2c2))
+
 ## [0.7.0](https://github.com/amritk/nishfmt/compare/v0.6.0...v0.7.0) (2026-12-15)
 
 
