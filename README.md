@@ -188,6 +188,21 @@ npm ci
 npm run build                # dist/nishfmt
 ```
 
+The same Linux machine builds the Windows x86_64 executable, with mingw-w64
+(`sudo apt-get install gcc-mingw-w64-x86-64` on Debian and Ubuntu):
+
+```bash
+NISHFMT_TARGET=x86_64-w64-windows-gnu bash build.sh dist/nishfmt.exe
+```
+
+On Windows, nishfmt formats C++, Java, Kotlin, Swift, Rust and C# as it does
+elsewhere; it leaves Ruby and Dart files untouched (skipped, `Ruby is not
+formatted on Windows yet`), since it does not yet find their project
+configuration (`.rubocop.yml`; the package config and
+`analysis_options.yaml`) by Windows paths, and a Ruby file it leaves
+untouched fails the run as on other systems. RuboCop's Lint/ScriptPermission
+does nothing there, as RuboCop's does not.
+
 ## Usage
 
 ```bash
@@ -253,7 +268,8 @@ that never settles is skipped too. In C++, a `// nishfmt off` ...
 `// nishfmt on` region is left as written.
 
 Ruby follows the .rubocop.yml RuboCop reads for each file; a configuration
-nishfmt cannot follow leaves the file untouched.
+nishfmt cannot follow leaves the file untouched. On Windows, Ruby and Dart
+files are left untouched for now.
 
 Exit status: 0; 1 with --check when a file would change; 1 without --check
 when `rubocop -a` would exit 1 for a Ruby file (an offense left, an error, or

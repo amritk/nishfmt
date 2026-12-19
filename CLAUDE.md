@@ -13,6 +13,7 @@ read `.nish/docs/AI.md` (the language as rules, traps first), then
 | --- | --- |
 | `bash scripts/fetch-nish.sh` | install the pinned compiler into `.nish/` |
 | `npm run build` | compile `src/main.ts` to `dist/nishfmt` (about two minutes; on Linux profile-guided, with `pgo/nishfmt.profdata`, longer) |
+| `NISHFMT_TARGET=x86_64-w64-windows-gnu bash build.sh dist/nishfmt.exe` | the Windows executable, cross-linked on Linux against mingw-w64 (`gcc-mingw-w64-x86-64`) |
 | `bash scripts/pgo-train.sh` | train `pgo/nishfmt.profdata` on every tenth file of each corpus ([docs/benchmarks.md](docs/benchmarks.md#profile-guided-build)) |
 | `npm test` | every regression case in `tests/cases/`, against `dist/nishfmt` |
 | `npm run lint` | biome, over the sources and scripts |
@@ -83,8 +84,10 @@ to `src/main.ts`, `src/core/` or `src/gdoc/` touches every language that uses
 it, so run every gate. A file that matched its reference before must still
 match: compare `differ.txt` with the run before the change, not only the
 count. **CI** (`.github/workflows/ci.yml`) builds, lints, runs the
-regression cases and smoke-runs the binary on every push; it cannot run the
-corpus gates, which need the reference tools.
+regression cases and smoke-runs the binary on every push, and runs the
+regression cases on Windows too (`tests/run.sh` checks the Ruby and Dart
+cases as skipped there); it cannot run the corpus gates, which need the
+reference tools.
 
 **A cloud session starts without the reference tools.** Install the versions
 [docs/benchmarks.md](docs/benchmarks.md) names ("Reference tools") outside

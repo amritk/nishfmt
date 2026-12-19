@@ -17,6 +17,8 @@ from `rubocop -a` 1.92.3.
 | `proj-double-quotes` | `EnforcedStyle: double_quotes` for Style/StringLiterals and StringLiteralsInInterpolation: plain strings, escapes and `#`, multiline and continued strings, interpolation, `%q`/`%Q`, quoted symbols, heredocs, the cops whose corrections write strings (Style/EmptyLiteral's `""`, CharacterLiteral, WordArray, LiteralInInterpolation, ...), and String#inspect's `\u` escapes (`unicode.rb`) |
 | `proj-string-literals-off` | Style/StringLiterals disabled (with `EnforcedStyle: double_quotes`, which it then does not lend Style/EmptyLiteral: `''`), and opted in by an `enable` directive from that line on |
 | `proj-directive-disabled-cop` | a `disable`/`enable` pair, `push`/`pop` and a lone `enable` for a cop the configuration disables: Lint/RedundantCopDisableDirective removes the `disable`, and the cop, opted in by the `enable`, corrects only after it |
+| `proj-script-setuid` | Lint/ScriptPermission on a set-uid script (`setuid.rb.inmode`, 4644): `FileUtils.chmod('+x')` keeps the set-uid bit and adds every execute bit (`-rwsr-xr-x`); nishfmt runs `chmod a+x` (`chmodX` in `src/main.ts`) |
+| `proj-walk-links` | a directory walk past a symbolic link (`via`) to a directory the configuration excludes: RuboCop does not enter it, so `excluded/x.rb` is left as it is (`rbcIsSymlink` in `src/ruby/config.ts`) |
 | `proj-walk` | a directory walk: AllCops `Include` merged by `inherit_mode`, `Exclude`, a hidden directory, `vendor/`, a shebang script, and `.gitignore` not read (`d.rb` is added with `git add -f`) |
 | `proj-params-max` | Metrics/MethodLength `Max: 15` (cfg_accept.ts): redundant `disable` directives at, under and over the configured Max, the cop's own `Exclude` joined to the department's (`legacy/`), and a `Metrics: Exclude` reaching each Metrics cop (`excluded/big.rb` against the same file outside it, `big.rb`) |
 | `proj-params-refused-*` | one refused setting each, left untouched with today's reason: Layout/LineLength `Max: 80`, Style/TrivialAccessors `ExactNameMatch: false`, an unsafe cop's key with `SafeAutoCorrect: true` (Style/AndOr), and a String `Max` |
@@ -51,6 +53,14 @@ These pass on main (7cbac96), the base of the parameter channel
   the head fails it with both type checks removed (`cvHasType` in
   `rbcChangedParam` and in `RbCop.param`). With only the first removed,
   the configure step's reader keeps the refusal and its reason.
+
+This passes on main (85ac021), the base of the Windows build, and holds the
+line it moved (`rbcIsSymlink`, which reads a link by its real path rather
+than by lstat's mode, refused on Windows):
+
+- `proj-walk-links`: fails on the head with `rbcIsSymlink` answering
+  false, a one-line mutation (the walk then enters `via` and formats
+  `excluded/x.rb`).
 
 `worker/ruby-params-leak` is no guard (main fails it, refusing
 `a_configured.rb`), but its inputs are their references: a `Max` leaked
