@@ -57,7 +57,7 @@ export class LdhRegistry {
     this.names = [];
     this.state = new Map<string, i32>();
     this.depts = ["Bundler", "Gemspec", "Layout", "Lint", "Metrics", "Migration", "Naming", "Security", "Style"];
-    const s = ldhRegistryText();
+    const s = LDH_REGISTRY_TEXT;
     const k = toI32(s.length);
     let i = 0;
     while (i < k) {
@@ -854,8 +854,12 @@ export class LdhConfig {
   }
 }
 
-/** The text of the registry: `Name:f` words, f being e (enabled), d (disabled) or p (pending). */
-const ldhRegistryText = (): string =>
+/**
+ * The text of the registry: `Name:f` words, f being e (enabled), d (disabled)
+ * or p (pending). A constant, so its pieces are joined once, at compile time,
+ * not each time a registry is built.
+ */
+const LDH_REGISTRY_TEXT: string =
   " Bundler/DuplicatedGem:e Bundler/DuplicatedGroup:e Bundler/GemComment:d Bundler/GemFilename:e " +
   "Bundler/GemVersion:d Bundler/InsecureProtocolSource:e Bundler/OrderedGems:e " +
   "Gemspec/AddRuntimeDependency:p Gemspec/AttributeAssignment:p Gemspec/DependencyVersion:d " +

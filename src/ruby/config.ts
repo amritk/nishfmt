@@ -1168,8 +1168,14 @@ const rbcDecide = (env: RbcEnv, rc: RbcResolved, file: string): void => {
       }
     }
   }
+  // The cops nishfmt implements, as a set: rbcInList over the whole list for
+  // each of the registry's names was a sixth of a Ruby file's time.
+  const impls = new Set<string>();
+  for (const c of rbSplitComma(RB_COP_NAMES)) {
+    impls.add(c);
+  }
   for (const name of rbSplitComma(RB_REGISTRY_NAMES)) {
-    const impl = rbcInList(RB_COP_NAMES, name);
+    const impl = impls.has(name);
     // A cop the file and its department leave alone, with no Include or
     // Exclude of its own: the facts table answers without the section.
     const fact = env.facts.get(name);
