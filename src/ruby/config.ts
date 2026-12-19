@@ -1695,10 +1695,20 @@ const rbcWalkRubyFile = (w: RbcWalk, file: string): boolean => {
   return rbcWalkExecutable(w, file);
 };
 
-/** S_IFLNK in an lstat st_mode. */
-const rbcIsSymlink = (path: string): boolean => {
-  const m = lstatOwnerModeSync(path).unwrapOr(toI64(-1));
-  return m >= 0 && (m & toI64(0o170000)) === toI64(0o120000);
+/**
+ * File.symlink? for the entry `name` that readdir listed in `dir`: a symbolic
+ * link resolves anywhere but to the entry itself, so its real path is not
+ * `dir`'s real path joined with `name`. (Not lstat's S_IFLNK:
+ * lstatOwnerModeSync reaches POSIX modes, which a Windows build refuses.) A
+ * path that does not resolve is not taken for a link.
+ */
+const rbcIsSymlink = (dir: string, name: string): boolean => {
+  const realR = realpathSync(rbcJoin(dir, name));
+  const realDirR = realpathSync(dir);
+  if (realR.isErr() || realDirR.isErr()) {
+    return false;
+  }
+  return realR.value !== rbcJoin(realDirR.value, name);
 };
 
 /**
@@ -1722,7 +1732,7 @@ const rbcWalkDir = (w: RbcWalk, dir: string, out: string[], depth: i32): void =>
       if (rbcFnmatch(w.prune, `${p}/`, flags)) {
         continue;
       }
-      if (rbcIsSymlink(p)) {
+      if (rbcIsSymlink(dir, name)) {
         const realR = realpathSync(p);
         const realBaseR = realpathSync(w.base);
         if (realR.isErr() || realBaseR.isErr()) {

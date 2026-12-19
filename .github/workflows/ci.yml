@@ -75,12 +75,69 @@ jobs:
           printf 'int  main( ){return 0;}\n' > smoke.cpp
           test "$(./dist/nishfmt smoke.cpp)" = "int main() { return 0; }"
 
+  # nish cross-links the Windows executable on Linux, against mingw-w64
+  # (build.sh's NISHFMT_TARGET), and windows runs the regression cases on it.
+  windows-build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: The pinned nish, and the LLVM toolchain it links with
+        uses: amritk/workflows/actions/setup-nish@d0672b6994cc142bccf836ab1e185b9be990e832
+
+      - name: mingw-w64, the C library a Windows link takes
+        run: sudo apt-get install -y -qq gcc-mingw-w64-x86-64
+
+      - name: Build for x86_64-w64-windows-gnu
+        env:
+          NISHFMT_TARGET: x86_64-w64-windows-gnu
+        run: bash build.sh dist/nishfmt.exe
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nishfmt-windows
+          path: dist/nishfmt.exe
+          if-no-files-found: error
+
+  windows:
+    needs: [windows-build]
+    runs-on: windows-2025
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The cases are compared byte for byte: no CRLF conversion on checkout.
+      - name: Check out with the bytes git holds
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nishfmt-windows
+          path: dist
+
+      - name: Smoke-run the binary
+        run: |
+          ./dist/nishfmt.exe --version
+          ./dist/nishfmt.exe --info
+          printf 'int  main( ){return 0;}\n' > smoke.cpp
+          test "$(./dist/nishfmt.exe smoke.cpp)" = "int main() { return 0; }"
+
+      # Under Git Bash; Ruby and Dart cases are checked as skipped (tests/run.sh).
+      - name: Regression cases
+        run: bash tests/run.sh dist/nishfmt.exe
+
   # The one check to require: green only when every job above succeeded. A
   # job added to this workflow joins `needs` below.
   ci-gate:
     name: ci-gate
     if: always()
-    needs: [check]
+    needs: [check, windows-build, windows]
     runs-on: ubuntu-latest
     permissions:
       statuses: write

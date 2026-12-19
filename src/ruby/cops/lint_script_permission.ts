@@ -22,6 +22,10 @@ export class CopLintScriptPermission {
 
   run(src: RbSource): void {
     this.c.begin(src);
+    // Platform.windows?, which has no mode bits to set.
+    if (process.platform === "win32") {
+      return;
+    }
     if (src.at(0) !== 35 || src.at(1) !== 33 || src.commS.length === 0) {
       return;
     }

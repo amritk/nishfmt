@@ -64,8 +64,8 @@ does not fail a run, whether its formatter gives up or its worker dies. A
 panic's own message is on stderr, and the `formatter crashed` line names the
 file for a bug report.
 
-When there can be no workers, because the list cannot be written (`TMPDIR`
-is not writable) or no worker process will start, the parent formats the
+When there can be no workers, because the list cannot be written (`TMPDIR`,
+or on Windows `TEMP`, is not writable) or no worker process will start, the parent formats the
 files itself, as it did for few files before, and a dying process then
 ends the run.
 

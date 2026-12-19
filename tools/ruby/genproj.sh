@@ -11,8 +11,9 @@
 # loop detected" lines, if any, to <f>.err with the copy's path as $PROJ (an
 # <f>.err written by hand stays otherwise), and the file's mode (as `ls -l`
 # prints it) to <f>.mode when RuboCop changed it (Lint/ScriptPermission's
-# chmod +x). A case with a `walk` file runs `rubocop -a .` once instead: walk
-# holds its status, and each source gets its .expected (and .mode).
+# chmod +x). An <f>.inmode holds the octal mode the copy's <f> is given first.
+# A case with a `walk` file runs `rubocop -a .` once instead: walk holds its
+# status, and each source gets its .expected (and .mode).
 set -euo pipefail
 case_dir=$(cd "$1" && pwd)
 work=$(mktemp -d)
@@ -20,14 +21,27 @@ trap 'rm -rf "$work"' EXIT
 export LC_ALL=C.UTF-8
 fresh() {
   rm -rf "$work/p" && mkdir "$work/p"
-  (cd "$case_dir" && tar cf - --exclude='*.expected' --exclude='*.status' --exclude='*.err' --exclude='*.untouched' --exclude='*.mode' .) | (cd "$work/p" && tar xf -)
+  (cd "$case_dir" && tar cf - --exclude='*.expected' --exclude='*.status' --exclude='*.err' --exclude='*.untouched' --exclude='*.mode' --exclude='*.inmode' .) | (cd "$work/p" && tar xf -)
+  local m
+  while IFS= read -r m; do
+    m=${m#./}
+    chmod "$(cat "$case_dir/$m")" "$work/p/${m%.inmode}"
+  done < <(cd "$case_dir" && find . -name '*.inmode' -type f)
   real=$(cd "$work/p" && pwd -P)
 }
 mode_of() { ls -l "$1" | cut -c1-10; }
-# keep_mode <f>: <f>.mode when the copy's mode differs from the case's.
+# mode_in <f>: the copy's mode before RuboCop ran: the case's, or its .inmode's.
+mode_in() {
+  if [ -f "$case_dir/$1.inmode" ]; then
+    touch "$work/m" && chmod "$(cat "$case_dir/$1.inmode")" "$work/m" && mode_of "$work/m"
+  else
+    mode_of "$case_dir/$1"
+  fi
+}
+# keep_mode <f>: <f>.mode when the copy's mode differs from the one it started with.
 keep_mode() {
   rm -f "$case_dir/$1.mode"
-  if [ "$(mode_of "$work/p/$1")" != "$(mode_of "$case_dir/$1")" ]; then
+  if [ "$(mode_of "$work/p/$1")" != "$(mode_in "$1")" ]; then
     mode_of "$work/p/$1" > "$case_dir/$1.mode"
   fi
 }

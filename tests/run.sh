@@ -9,6 +9,11 @@
 # (a file the reference tool rejects) must be skipped and left untouched, and
 # each tests/cases/<lang>/fault_* (a file a formatter is known to write wrong
 # code for) reported as a formatter fault and left untouched.
+#
+# On Windows (Git Bash, with nishfmt.exe as the binary), where nishfmt leaves
+# Ruby and Dart files untouched (src/main.ts), each Ruby and Dart case must
+# be skipped as such instead (win_left), and the sections that need a Ruby or
+# Dart project, or the nish compiler, are left out.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 bin=${1:-$here/../dist/nishfmt}
@@ -16,6 +21,32 @@ bin=$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 fail=0 pass=0
+windows=0
+case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) windows=1 ;; esac
+# nishfmt.exe takes and prints C:/ paths: the scratch directory is named so,
+# for the messages the cases compare.
+[ "$windows" -eq 1 ] && work=$(cygpath -m "$work")
+
+# win_left <src> <label>: on Windows, the Ruby or Dart case <src> is skipped
+# as a file nishfmt does not format there yet, and left as it is.
+win_left() {
+  local file=${1##*/} lang=Dart msg
+  case $2 in ruby/* | worker/ruby*) lang=Ruby ;; esac
+  rm -rf "$work/win" && mkdir "$work/win"
+  cp "$1" "$work/win/$file"
+  msg=$("$bin" -i "$work/win/$file" 2>&1)
+  case $msg in
+    *"nishfmt: skipped $work/win/$file ($lang is not formatted on Windows yet)"*)
+      if cmp -s "$work/win/$file" "$1"; then
+        pass=$((pass + 1))
+        return
+      fi
+      ;;
+  esac
+  echo "FAIL $2: not skipped and left untouched on Windows"
+  printf '%s\n' "$msg" | head -3
+  fail=$((fail + 1))
+}
 # A Ruby file copied to the scratch directory reads the configuration of
 # tests/cases/ruby/.rubocop.yml, as it did in its case directory.
 cp "$here/cases/ruby/.rubocop.yml" "$work/.rubocop.yml"
@@ -64,6 +95,9 @@ for src in "$here"/cases/*/*; do
   expected="$dir/$name.expected"
   [ -f "$expected" ] || continue
   label="$(basename "$dir")/$name"
+  if [ "$windows" -eq 1 ]; then
+    case $label in ruby/* | dart/*) win_left "$src" "$label"; continue ;; esac
+  fi
   st=0
   "$bin" "$src" > "$work/out" || st=$?
   ok_st=0
@@ -95,6 +129,7 @@ done
 # answer from the cache.
 for pkg in "$here"/cases/dart/pkg-*/; do
   [ -d "$pkg" ] || continue
+  [ "$windows" -eq 1 ] && continue
   pname=$(basename "$pkg")
   rm -rf "$work/pkg" && cp -r "$pkg" "$work/pkg"
   while IFS= read -r rel; do
@@ -158,13 +193,20 @@ done
 # the reason that file holds; the exit status must be <f>.status's; the
 # "Infinite loop detected" lines printed must be <f>.err's (none without
 # one), `$PROJ` standing for the copy's real path; and with an <f>.mode, the
-# file's mode must be that one. A case with a `walk` file runs `nishfmt -i .`
-# once instead: each source must become its .expected, every other file must
-# be left as it is, and the exit status must be walk's.
+# file's mode must be that one. An <f>.inmode holds the octal mode the copy's
+# <f> is given first (one git cannot hold, such as a set-id bit). A case with
+# a `walk` file runs `nishfmt -i .` once instead: each source must become its
+# .expected, every other file must be left as it is, and the exit status must
+# be walk's.
 rbproj_fresh() {
   rm -rf "$work/proj" && mkdir "$work/proj"
   (cd "$1" && tar cf - --exclude='*.expected' --exclude='*.status' --exclude='*.err' \
-    --exclude='*.untouched' --exclude='*.mode' .) | (cd "$work/proj" && tar xf -)
+    --exclude='*.untouched' --exclude='*.mode' --exclude='*.inmode' .) | (cd "$work/proj" && tar xf -)
+  local m
+  while IFS= read -r m; do
+    m=${m#./}
+    chmod "$(cat "$1/$m")" "$work/proj/${m%.inmode}"
+  done < <(cd "$1" && find . -name '*.inmode' -type f)
 }
 # rbproj_mode <f> <label>: the copy's <f> has the mode of <f>.mode, if any.
 rbproj_mode() {
@@ -177,6 +219,7 @@ rbproj_mode() {
 }
 for case_dir in "$here"/cases/ruby/proj-*/; do
   [ -d "$case_dir" ] || continue
+  [ "$windows" -eq 1 ] && continue
   case_dir=${case_dir%/}
   pname=$(basename "$case_dir")
   if [ -f "$case_dir/walk" ]; then
@@ -231,6 +274,7 @@ done
 for dir in "$here"/cases/worker/*/; do
   [ -d "$dir" ] || continue
   label="worker/$(basename "$dir")"
+  case $windows/$label in 1/worker/ruby* | 1/worker/dart*) continue ;; esac
   rm -rf "$work/seq" && mkdir "$work/seq"
   files=()
   for src in "$dir"*; do
@@ -277,6 +321,9 @@ for src in "$here"/cases/*/skip_*; do
   file=${src##*/}
   label=${src#"$here"/cases/}
   label=${label%.*}
+  if [ "$windows" -eq 1 ]; then
+    case $label in ruby/* | dart/*) win_left "$src" "$label"; continue ;; esac
+  fi
   cp "$src" "$work/$file"
   msg=$("$bin" -i "$work/$file" 2>&1)
   # (A case named for a file that never settles must say so, and one named
@@ -309,6 +356,9 @@ for src in "$here"/cases/*/fault_*; do
   file=${src##*/}
   label=${src#"$here"/cases/}
   label=${label%.*}
+  if [ "$windows" -eq 1 ]; then
+    case $label in ruby/* | dart/*) win_left "$src" "$label"; continue ;; esac
+  fi
   cp "$src" "$work/$file"
   msg=$("$bin" -i "$work/$file" 2>&1)
   case $msg in
@@ -333,6 +383,34 @@ if cmp -s "$work/walk/io.example.json/T.kt" "$here/cases/kotlin/type_two_modifie
   pass=$((pass + 1))
 else
   echo "FAIL walk-dotted-dir: a file under io.example.json/ was not formatted"
+  fail=$((fail + 1))
+fi
+
+# --info prints a header and one row per language --help lists, each with
+# the reference tool and version --help gives it.
+info=$("$bin" --info 2>&1)
+st=$?
+ok=1
+[ "$st" -eq 0 ] || { ok=0; echo "FAIL info: exit status $st"; }
+langs=0
+while IFS= read -r line; do
+  langs=$((langs + 1))
+  lang=${line#  }
+  lang=${lang%% (*}
+  ref=$(printf '%s\n' "$line" | sed -E 's/^  [^)]*\) +//; s/,.*//')
+  want=$(printf '%-10s%-26s' "$lang" "$ref")
+  found=0
+  while IFS= read -r row; do
+    [[ $row == "$want"?* ]] && found=1
+  done <<< "$info"
+  [ "$found" -eq 1 ] || { ok=0; echo "FAIL info: no row \"$want...\""; }
+done < <("$bin" --help | grep -E '^  [A-Z][^ ]* \(')
+[ "$langs" -eq 8 ] || { ok=0; echo "FAIL info: --help lists $langs languages, not 8"; }
+[ "$(printf '%s\n' "$info" | wc -l | tr -d ' ')" -eq 9 ] || { ok=0; echo "FAIL info: not a header and 8 rows"; }
+if [ "$ok" -eq 1 ]; then
+  pass=$((pass + 1))
+else
+  printf '%s\n' "$info" | head -10
   fail=$((fail + 1))
 fi
 
@@ -492,6 +570,7 @@ fi
 # configuration, skips them).
 for dir in "$here"/cases/worker/ruby-params-*/; do
   [ -d "$dir" ] || continue
+  [ "$windows" -eq 1 ] && continue
   label="worker/$(basename "$dir") (configured)"
   rm -rf "$work/rbseq" && mkdir -p "$work/rbseq/cfg" "$work/rbseq/def"
   cp "$dir.rubocop.yml" "$work/rbseq/cfg/"
@@ -543,7 +622,9 @@ nish=${NISH:-}
 if [ -z "$nish" ]; then
   if [ -x "$here/../.nish/bin/nish" ]; then nish=$here/../.nish/bin/nish; else nish=nish; fi
 fi
-if ! (cd "$here/.." && "$nish" tools/ruby/regexp/check.ts --allow-panics --link "$work/rxcheck") > "$work/rxbuild" 2>&1; then
+if [ "$windows" -eq 1 ]; then
+  : # no nish compiler on the Windows runner
+elif ! (cd "$here/.." && "$nish" tools/ruby/regexp/check.ts --allow-panics --link "$work/rxcheck") > "$work/rxbuild" 2>&1; then
   echo "FAIL ruby regexp oracle: the checker does not build"
   tail -20 "$work/rxbuild"
   fail=$((fail + 1))

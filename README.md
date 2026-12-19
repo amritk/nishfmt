@@ -188,6 +188,21 @@ npm ci
 npm run build                # dist/nishfmt
 ```
 
+The same Linux machine builds the Windows x86_64 executable, with mingw-w64
+(`sudo apt-get install gcc-mingw-w64-x86-64` on Debian and Ubuntu):
+
+```bash
+NISHFMT_TARGET=x86_64-w64-windows-gnu bash build.sh dist/nishfmt.exe
+```
+
+On Windows, nishfmt formats C++, Java, Kotlin, Swift, Rust and C# as it does
+elsewhere; it leaves Ruby and Dart files untouched (skipped, `Ruby is not
+formatted on Windows yet`), since it does not yet find their project
+configuration (`.rubocop.yml`; the package config and
+`analysis_options.yaml`) by Windows paths, and a Ruby file it leaves
+untouched fails the run as on other systems. RuboCop's Lint/ScriptPermission
+does nothing there, as RuboCop's does not.
+
 ## Usage
 
 ```bash
@@ -203,6 +218,22 @@ nishfmt 0.7.1
 ```
 <!-- x-release-please-end -->
 
+`--info` names the reference tool and version each language matches, and
+the settings it runs at (see [Settings](#settings)):
+
+```text
+$ nishfmt --info
+language  reference                 settings
+C++       clang-format 23.1.5       LLVM style, ColumnLimit 120 (--width), IndentWidth 2 (--indent)
+Java      google-java-format 2.0.0  Google style, as on JDK 21
+Kotlin    ktfmt 0.65                --kotlinlang-style
+Ruby      RuboCop 1.92.3            rubocop -a, with the .rubocop.yml RuboCop reads
+Swift     SwiftFormat 0.64.7        default rules
+Rust      rustfmt 1.11.0            edition 2024, style_edition 2024, max_width 120
+Dart      dart format 3.14.1        language version and page width from the project
+C#        CSharpier 1.4.0           default options, end_of_line crlf
+```
+
 ```text
 $ nishfmt --help
 usage: nishfmt [options] <file-or-dir>...
@@ -211,7 +242,7 @@ Formats each file to match its language's reference formatter:
   C++ (.cpp .cc .cxx .hpp .hh .hxx .h)  clang-format 23.1.5, LLVM style
   Java (.java)                        google-java-format 2.0.0
   Kotlin (.kt .kts)                   ktfmt 0.65, kotlinlang style
-  Ruby (.rb, Gemfile, .gemspec, ...)  rubocop -a 1.92.3
+  Ruby (.rb, Gemfile, .gemspec, ...)  RuboCop 1.92.3, rubocop -a
   Swift (.swift)                      SwiftFormat 0.64.7
   Rust (.rs)                          rustfmt 1.11.0, edition 2024, max_width 120
   Dart (.dart)                        dart format 3.14.1
@@ -227,6 +258,7 @@ A single file with no mode prints the result to stdout.
   -q, --quiet     no summary
   -h, --help      this text
   -v, --version   print the version
+  --info          print each language's reference tool, version and settings
 
 A file nishfmt cannot format exactly as the reference tool would (one that
 does not parse, say, or one its formatter crashes or faults on) is left
@@ -236,7 +268,8 @@ that never settles is skipped too. In C++, a `// nishfmt off` ...
 `// nishfmt on` region is left as written.
 
 Ruby follows the .rubocop.yml RuboCop reads for each file; a configuration
-nishfmt cannot follow leaves the file untouched.
+nishfmt cannot follow leaves the file untouched. On Windows, Ruby and Dart
+files are left untouched for now.
 
 Exit status: 0; 1 with --check when a file would change; 1 without --check
 when `rubocop -a` would exit 1 for a Ruby file (an offense left, an error, or

@@ -121,19 +121,64 @@ const NISHFMT_VERSION: string = "0.7.1"; // x-release-please-version
 
 const ms = (x: i64): i64 => x / toI64(1000000);
 
+/**
+ * The reference tool and version each language matches, which `--help` and
+ * `--info` print (docs/benchmarks.md, "Reference tools", says how each is
+ * installed and run). An upgrade changes its line here.
+ */
+const REF_CPP: string = "clang-format 23.1.5";
+const REF_JAVA: string = "google-java-format 2.0.0";
+const REF_KOTLIN: string = "ktfmt 0.65";
+const REF_RUBY: string = "RuboCop 1.92.3";
+const REF_SWIFT: string = "SwiftFormat 0.64.7";
+const REF_RUST: string = "rustfmt 1.11.0";
+const REF_DART: string = "dart format 3.14.1";
+const REF_CSHARP: string = "CSharpier 1.4.0";
+
+/** `s` with spaces after it up to `n` bytes, and at least one. */
+const padTo = (s: string, n: i32): string => {
+  let out = `${s} `;
+  while (toI32(out.length) < n) {
+    out = `${out} `;
+  }
+  return out;
+};
+
+/** One `--info` row: the language, its reference tool and the settings it runs with. */
+const infoRow = (lang: string, ref: string, settings: string): string =>
+  `${padTo(lang, 10)}${padTo(ref, 26)}${settings}`;
+
+/**
+ * What `--info` prints: each language's reference tool, its version, and the
+ * settings nishfmt matches it at (README.md's "Settings" has the whole of
+ * each).
+ */
+const info = (): string =>
+  [
+    infoRow("language", "reference", "settings"),
+    infoRow("C++", REF_CPP, "LLVM style, ColumnLimit 120 (--width), IndentWidth 2 (--indent)"),
+    infoRow("Java", REF_JAVA, "Google style, as on JDK 21"),
+    infoRow("Kotlin", REF_KOTLIN, "--kotlinlang-style"),
+    infoRow("Ruby", REF_RUBY, "rubocop -a, with the .rubocop.yml RuboCop reads"),
+    infoRow("Swift", REF_SWIFT, "default rules"),
+    infoRow("Rust", REF_RUST, "edition 2024, style_edition 2024, max_width 120"),
+    infoRow("Dart", REF_DART, "language version and page width from the project"),
+    infoRow("C#", REF_CSHARP, "default options, end_of_line crlf"),
+  ].join("\n");
+
 const usage = (): string =>
   [
     "usage: nishfmt [options] <file-or-dir>...",
     "",
     "Formats each file to match its language's reference formatter:",
-    "  C++ (.cpp .cc .cxx .hpp .hh .hxx .h)  clang-format 23.1.5, LLVM style",
-    "  Java (.java)                        google-java-format 2.0.0",
-    "  Kotlin (.kt .kts)                   ktfmt 0.65, kotlinlang style",
-    "  Ruby (.rb, Gemfile, .gemspec, ...)  rubocop -a 1.92.3",
-    "  Swift (.swift)                      SwiftFormat 0.64.7",
-    "  Rust (.rs)                          rustfmt 1.11.0, edition 2024, max_width 120",
-    "  Dart (.dart)                        dart format 3.14.1",
-    "  C# (.cs)                            CSharpier 1.4.0",
+    `  C++ (.cpp .cc .cxx .hpp .hh .hxx .h)  ${REF_CPP}, LLVM style`,
+    `  Java (.java)                        ${REF_JAVA}`,
+    `  Kotlin (.kt .kts)                   ${REF_KOTLIN}, kotlinlang style`,
+    `  Ruby (.rb, Gemfile, .gemspec, ...)  ${REF_RUBY}, rubocop -a`,
+    `  Swift (.swift)                      ${REF_SWIFT}`,
+    `  Rust (.rs)                          ${REF_RUST}, edition 2024, max_width 120`,
+    `  Dart (.dart)                        ${REF_DART}`,
+    `  C# (.cs)                            ${REF_CSHARP}`,
     "",
     "A single file with no mode prints the result to stdout.",
     "",
@@ -145,6 +190,7 @@ const usage = (): string =>
     "  -q, --quiet     no summary",
     "  -h, --help      this text",
     "  -v, --version   print the version",
+    "  --info          print each language's reference tool, version and settings",
     "",
     "A file nishfmt cannot format exactly as the reference tool would (one that",
     "does not parse, say, or one its formatter crashes or faults on) is left",
@@ -154,7 +200,8 @@ const usage = (): string =>
     "`// nishfmt on` region is left as written.",
     "",
     "Ruby follows the .rubocop.yml RuboCop reads for each file; a configuration",
-    "nishfmt cannot follow leaves the file untouched.",
+    "nishfmt cannot follow leaves the file untouched. On Windows, Ruby and Dart",
+    "files are left untouched for now.",
     "",
     "Exit status: 0; 1 with --check when a file would change; 1 without --check",
     "when `rubocop -a` would exit 1 for a Ruby file (an offense left, an error, or",
@@ -358,6 +405,13 @@ const runJob = (job: Job): JobRoot => {
         engines.java = fresh;
         ok = formatJava(fresh, path, src, n, out);
       }
+    } else if ((job.lang === LANG_RUBY || job.lang === LANG_DART) && onWindows()) {
+      // Ruby and Dart follow the project around each file (.rubocop.yml; the
+      // package config and analysis_options.yaml), which their ports find by
+      // POSIX paths alone, so on Windows the file is left as it is, and a
+      // Ruby file counts as one rubocop -a fails on.
+      why = `${job.lang === LANG_RUBY ? "Ruby" : "Dart"} is not formatted on Windows yet`;
+      fails = job.lang === LANG_RUBY;
     } else if (job.lang === LANG_RUBY) {
       const r = new RubyEngine();
       r.debug = getenv("FFDEBUG") !== null;
@@ -437,7 +491,7 @@ const runJob = (job: Job): JobRoot => {
         console.log(path);
       }
       if (chmod && job.mode === MODE_WRITE) {
-        chmodX(path, same ? src : out.buf, same ? n : out.n);
+        chmodX(path);
       }
       logEntry(job.log, at, 1, same ? 0 : 1, 0, n, 0, fails ? 1 : 0);
     }
@@ -542,26 +596,20 @@ const langOfWalk = (name: string): i32 => {
 /** The walk's Ruby names alone, for a directory whose RuboCop configuration nishfmt cannot read. */
 const langOfRuby = (name: string): i32 => (langOf(name) === LANG_RUBY ? LANG_RUBY : 0);
 
+/** Whether nishfmt runs on Windows (RuboCop's Platform.windows?). */
+const onWindows = (): boolean => process.platform === "win32";
+
 /**
  * FileUtils.chmod('+x', path), which Lint/ScriptPermission's correction runs:
- * the file's mode with every execute bit, written with `len` bytes of
- * `data`, the text nishfmt leaves in it. A mode past 0o777 (set-id or sticky
- * bits), which no write here can keep, is left alone with an error.
+ * the file's mode (set-id and sticky bits too) with the execute bit of user,
+ * group and others, whatever the umask, which is what `chmod a+x` does. The
+ * cop never fires on Windows, which has no mode bits. (chmod(1) rather than
+ * reading the mode: lstatOwnerModeSync reaches POSIX modes, which a Windows
+ * build refuses.)
  */
-const chmodX = (path: string, data: u8[], len: i32): void => {
+const chmodX = (path: string): void => {
   const resolved = realpathSync(path);
-  if (resolved.isErr()) {
-    console.error(`nishfmt: cannot chmod +x ${path}`);
-    return;
-  }
-  const real = resolved.value;
-  const st = lstatOwnerModeSync(real).unwrapOr(toI64(-1));
-  const mode = toI32(st & 0xffff);
-  if (st < 0 || (mode & 0o7000) !== 0 || len < 0 || len > data.length) {
-    console.error(`nishfmt: cannot chmod +x ${path}`);
-    return;
-  }
-  if (writeFileSync(real, String.fromBytes(data, 0, len), (mode & 0o777) | 0o111).isErr()) {
+  if (resolved.isErr() || spawnSync(["/bin/chmod", "a+x", "--", resolved.value]) !== 0) {
     console.error(`nishfmt: cannot chmod +x ${path}`);
   }
 };
@@ -574,6 +622,11 @@ const chmodX = (path: string, data: u8[], len: i32): void => {
  * configuration it cannot follow.
  */
 const rubyWalk = (dir: string, out: string[], root: Ignore): void => {
+  // On Windows the configuration is not read: each Ruby file is skipped.
+  if (onWindows()) {
+    walk(dir, out, root, langOfRuby);
+    return;
+  }
   const t = rbTargetsInDir(dir);
   if (!t.ok) {
     walk(dir, out, root, langOfRuby);
@@ -800,6 +853,9 @@ const parseArgs = (cli: Cli): i32 => {
       return 0;
     } else if (a === "-v" || a === "--version") {
       console.log(`nishfmt ${NISHFMT_VERSION}`);
+      return 0;
+    } else if (a === "--info") {
+      console.log(info());
       return 0;
     } else if (a === "--width" || a === "--indent" || a === "-j") {
       if (next >= toI32(argv.length)) {
@@ -1268,7 +1324,8 @@ export const main = (): i32 => {
   // run with glibc's heap trimming off (withMallocTunables).
   const argv = process.argv;
   const self = realpathSync("/proc/self/exe").unwrapOr(argv.length > 0 ? argv[0] : "");
-  const tmp = getenv("TMPDIR") ?? "/tmp";
+  // Windows names its temporary directory in TEMP (or TMP), and has no /tmp.
+  const tmp = onWindows() ? (getenv("TEMP") ?? getenv("TMP") ?? ".") : (getenv("TMPDIR") ?? "/tmp");
   const run = new Run(cli, stats, self, `${tmp}/nishfmt-${wallClockNanos()}`);
   run.tunables = files.length >= 64;
   runRound(run, files, jobs);
