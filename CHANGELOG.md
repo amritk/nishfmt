@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/amritk/nishfmt/compare/v0.7.1...v0.8.0) (2026-12-19)
+
+
+### Features
+
+* **cli:** print each reference tool and version with --info ([#126](https://github.com/amritk/nishfmt/issues/126)) ([d52a3ab](https://github.com/amritk/nishfmt/commit/d52a3ab1fe02083d4554bf437b73a579e947d8be))
+
 ## [0.7.1](https://github.com/amritk/nishfmt/compare/v0.7.0...v0.7.1) (2026-12-18)
 
 
