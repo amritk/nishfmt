@@ -336,6 +336,34 @@ else
   fail=$((fail + 1))
 fi
 
+# --info prints a header and one row per language --help lists, each with
+# the reference tool and version --help gives it.
+info=$("$bin" --info 2>&1)
+st=$?
+ok=1
+[ "$st" -eq 0 ] || { ok=0; echo "FAIL info: exit status $st"; }
+langs=0
+while IFS= read -r line; do
+  langs=$((langs + 1))
+  lang=${line#  }
+  lang=${lang%% (*}
+  ref=$(printf '%s\n' "$line" | sed -E 's/^  [^)]*\) +//; s/,.*//')
+  want=$(printf '%-10s%-26s' "$lang" "$ref")
+  found=0
+  while IFS= read -r row; do
+    [[ $row == "$want"?* ]] && found=1
+  done <<< "$info"
+  [ "$found" -eq 1 ] || { ok=0; echo "FAIL info: no row \"$want...\""; }
+done < <("$bin" --help | grep -E '^  [A-Z][^ ]* \(')
+[ "$langs" -eq 8 ] || { ok=0; echo "FAIL info: --help lists $langs languages, not 8"; }
+[ "$(printf '%s\n' "$info" | wc -l | tr -d ' ')" -eq 9 ] || { ok=0; echo "FAIL info: not a header and 8 rows"; }
+if [ "$ok" -eq 1 ]; then
+  pass=$((pass + 1))
+else
+  printf '%s\n' "$info" | head -10
+  fail=$((fail + 1))
+fi
+
 # `// nishfmt off` keeps a region verbatim (clang-format has no such pragma).
 printf 'int   a=1;\n// nishfmt off\nint   b =  2 ;\n// nishfmt on\nint   c=3;\n' > "$work/off.cpp"
 printf 'int a = 1;\n// nishfmt off\nint   b =  2 ;\n// nishfmt on\nint c = 3;\n' > "$work/off.expected"

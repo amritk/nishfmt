@@ -121,19 +121,64 @@ const NISHFMT_VERSION: string = "0.7.1"; // x-release-please-version
 
 const ms = (x: i64): i64 => x / toI64(1000000);
 
+/**
+ * The reference tool and version each language matches, which `--help` and
+ * `--info` print (docs/benchmarks.md, "Reference tools", says how each is
+ * installed and run). An upgrade changes its line here.
+ */
+const REF_CPP: string = "clang-format 23.1.5";
+const REF_JAVA: string = "google-java-format 2.0.0";
+const REF_KOTLIN: string = "ktfmt 0.65";
+const REF_RUBY: string = "RuboCop 1.92.3";
+const REF_SWIFT: string = "SwiftFormat 0.64.7";
+const REF_RUST: string = "rustfmt 1.11.0";
+const REF_DART: string = "dart format 3.14.1";
+const REF_CSHARP: string = "CSharpier 1.4.0";
+
+/** `s` with spaces after it up to `n` bytes, and at least one. */
+const padTo = (s: string, n: i32): string => {
+  let out = `${s} `;
+  while (toI32(out.length) < n) {
+    out = `${out} `;
+  }
+  return out;
+};
+
+/** One `--info` row: the language, its reference tool and the settings it runs with. */
+const infoRow = (lang: string, ref: string, settings: string): string =>
+  `${padTo(lang, 10)}${padTo(ref, 26)}${settings}`;
+
+/**
+ * What `--info` prints: each language's reference tool, its version, and the
+ * settings nishfmt matches it at (README.md's "Settings" has the whole of
+ * each).
+ */
+const info = (): string =>
+  [
+    infoRow("language", "reference", "settings"),
+    infoRow("C++", REF_CPP, "LLVM style, ColumnLimit 120 (--width), IndentWidth 2 (--indent)"),
+    infoRow("Java", REF_JAVA, "Google style, as on JDK 21"),
+    infoRow("Kotlin", REF_KOTLIN, "--kotlinlang-style"),
+    infoRow("Ruby", REF_RUBY, "rubocop -a, with the .rubocop.yml RuboCop reads"),
+    infoRow("Swift", REF_SWIFT, "default rules"),
+    infoRow("Rust", REF_RUST, "edition 2024, style_edition 2024, max_width 120"),
+    infoRow("Dart", REF_DART, "language version and page width from the project"),
+    infoRow("C#", REF_CSHARP, "default options, end_of_line crlf"),
+  ].join("\n");
+
 const usage = (): string =>
   [
     "usage: nishfmt [options] <file-or-dir>...",
     "",
     "Formats each file to match its language's reference formatter:",
-    "  C++ (.cpp .cc .cxx .hpp .hh .hxx .h)  clang-format 23.1.5, LLVM style",
-    "  Java (.java)                        google-java-format 2.0.0",
-    "  Kotlin (.kt .kts)                   ktfmt 0.65, kotlinlang style",
-    "  Ruby (.rb, Gemfile, .gemspec, ...)  rubocop -a 1.92.3",
-    "  Swift (.swift)                      SwiftFormat 0.64.7",
-    "  Rust (.rs)                          rustfmt 1.11.0, edition 2024, max_width 120",
-    "  Dart (.dart)                        dart format 3.14.1",
-    "  C# (.cs)                            CSharpier 1.4.0",
+    `  C++ (.cpp .cc .cxx .hpp .hh .hxx .h)  ${REF_CPP}, LLVM style`,
+    `  Java (.java)                        ${REF_JAVA}`,
+    `  Kotlin (.kt .kts)                   ${REF_KOTLIN}, kotlinlang style`,
+    `  Ruby (.rb, Gemfile, .gemspec, ...)  ${REF_RUBY}, rubocop -a`,
+    `  Swift (.swift)                      ${REF_SWIFT}`,
+    `  Rust (.rs)                          ${REF_RUST}, edition 2024, max_width 120`,
+    `  Dart (.dart)                        ${REF_DART}`,
+    `  C# (.cs)                            ${REF_CSHARP}`,
     "",
     "A single file with no mode prints the result to stdout.",
     "",
@@ -145,6 +190,7 @@ const usage = (): string =>
     "  -q, --quiet     no summary",
     "  -h, --help      this text",
     "  -v, --version   print the version",
+    "  --info          print each language's reference tool, version and settings",
     "",
     "A file nishfmt cannot format exactly as the reference tool would (one that",
     "does not parse, say, or one its formatter crashes or faults on) is left",
@@ -800,6 +846,9 @@ const parseArgs = (cli: Cli): i32 => {
       return 0;
     } else if (a === "-v" || a === "--version") {
       console.log(`nishfmt ${NISHFMT_VERSION}`);
+      return 0;
+    } else if (a === "--info") {
+      console.log(info());
       return 0;
     } else if (a === "--width" || a === "--indent" || a === "-j") {
       if (next >= toI32(argv.length)) {
