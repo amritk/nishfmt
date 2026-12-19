@@ -42,14 +42,14 @@ permissions: {}
 
 jobs:
   release-please:
-    uses: amritk/workflows/.github/workflows/release-please.yml@29835594f7cddc57530ecc2f1aa3b96bcf3214e7
+    uses: amritk/workflows/.github/workflows/release-please.yml@cd80ba4d6ab4ee0fb06de87a7cb861844a5d409f
     permissions:
       contents: write
       pull-requests: write
       issues: write
       actions: write
   release:
-    uses: amritk/workflows/.github/workflows/release.yml@29835594f7cddc57530ecc2f1aa3b96bcf3214e7
+    uses: amritk/workflows/.github/workflows/release.yml@cd80ba4d6ab4ee0fb06de87a7cb861844a5d409f
     permissions:
       contents: write
       id-token: write
