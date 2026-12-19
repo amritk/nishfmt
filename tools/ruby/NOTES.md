@@ -17,7 +17,7 @@ from `rubocop -a` 1.92.3.
 | `proj-double-quotes` | `EnforcedStyle: double_quotes` for Style/StringLiterals and StringLiteralsInInterpolation: plain strings, escapes and `#`, multiline and continued strings, interpolation, `%q`/`%Q`, quoted symbols, heredocs, the cops whose corrections write strings (Style/EmptyLiteral's `""`, CharacterLiteral, WordArray, LiteralInInterpolation, ...), and String#inspect's `\u` escapes (`unicode.rb`) |
 | `proj-string-literals-off` | Style/StringLiterals disabled (with `EnforcedStyle: double_quotes`, which it then does not lend Style/EmptyLiteral: `''`), and opted in by an `enable` directive from that line on |
 | `proj-directive-disabled-cop` | a `disable`/`enable` pair, `push`/`pop` and a lone `enable` for a cop the configuration disables: Lint/RedundantCopDisableDirective removes the `disable`, and the cop, opted in by the `enable`, corrects only after it |
-| `proj-script-setuid` | Lint/ScriptPermission on a set-uid script (`setuid.rb.inmode`, 4644): `FileUtils.chmod('+x')` keeps the set-uid bit and adds every execute bit (`-rwsr-xr-x`); nishfmt runs `chmod a+x` (`chmodX` in `src/main.ts`) |
+| `proj-script-setuid` | Lint/ScriptPermission on a set-uid script (`setuid.rb.inmode`, 4644) whose text needs no change, so the mode is the whole difference: `FileUtils.chmod('+x')` keeps the set-uid bit and adds every execute bit (`-rwsr-xr-x`), and the offense is left (exit 1); nishfmt runs `chmod a+x` (`chmodX` in `src/main.ts`). Main's binary refused a set-id mode and left `-rwSr--r--`. A script whose text changes is no case: see "Set-id files" below |
 | `proj-walk-links` | a directory walk past a symbolic link (`via`) to a directory the configuration excludes: RuboCop does not enter it, so `excluded/x.rb` is left as it is (`rbcIsSymlink` in `src/ruby/config.ts`) |
 | `proj-walk` | a directory walk: AllCops `Include` merged by `inherit_mode`, `Exclude`, a hidden directory, `vendor/`, a shebang script, and `.gitignore` not read (`d.rb` is added with `git add -f`) |
 | `proj-params-max` | Metrics/MethodLength `Max: 15` (cfg_accept.ts): redundant `disable` directives at, under and over the configured Max, the cop's own `Exclude` joined to the department's (`legacy/`), and a `Metrics: Exclude` reaching each Metrics cop (`excluded/big.rb` against the same file outside it, `big.rb`) |
@@ -25,6 +25,19 @@ from `rubocop -a` 1.92.3.
 | `proj-metrics-length` | every parameter of Metrics/MethodLength, BlockLength, ClassLength and ModuleLength at a value other than its default (removing any one key changes RuboCop's output): directives at and one line over each `Max` with comments counted, each `CountAsOne` type folded (a brace-less hash in parentheses on lines of their own, and one filling them, as `omit_length` counts it), `AllowedMethods` (BlockLength's replacing `refine`, and `Receiver.method` entries matched against the receiver's source without whitespace) and `AllowedPatterns`; `define_method` names RuboCop's cop cannot take, faulted: `nil` (no `value`, so the cop always raises), and a Rational and a Complex under `AllowedPatterns` (`match?` raises a TypeError); nishfmt faults on a `true`, `false` or `nil` name always, and on an Integer, Float, Rational or Complex name whenever `AllowedMethods` or `AllowedPatterns` is set, more than where RuboCop raises (under `AllowedMethods` alone it compares the number's `to_s`); and in `refused-*/`, each a directory with its own `.rubocop.yml`, an unknown `CountAsOne` type, a pattern outside the Regexp subset, and a value of the wrong type for a `bool`, `strs` and `pats` key, left untouched |
 | `proj-style-report-only` | the report-only Style cops' parameters (cfg_accept.ts) at non-default values: Style/Documentation `AllowedConstants` (a compact `Outer::Name` by its last segment), Style/AccessModifierDeclarations' three `AllowModifiersOn*` off under `group` (a later same modifier hides an offense only when its defs are found) and `EnforcedStyle: inline` in `inline/` (endless defs with a command or `do` block body are not inlinable), Style/HashEachMethods `AllowedReceivers`, Style/RaiseArgs `AllowedCompactTypes` (by `const_name`) and `EnforcedStyle: compact`, Style/AndOr `EnforcedStyle: always`; `confirmed/`, the three cops with no parameters; `refused-*`, a Boolean and a String list of the wrong type |
 | `proj-metrics-complexity` | every followed key of Metrics/AbcSize, CyclomaticComplexity, PerceivedComplexity and ParameterLists off its default: `disable` directives under, at and over each `Max` (and `MaxOptionalParameters`), on methods `AllowedMethods` and `AllowedPatterns` name (a `define_method` block among them), on repeated attributes with `CountRepeatedAttributes: false` (the discount undone by an lvar assignment, a `self.foo =` setter and a `||=`), and on keyword parameters with `CountKeywordArgs: false`; `refused-*/` hold one refused value each in their own `.rubocop.yml` (a String `CountRepeatedAttributes`, a String `AllowedMethods`, a lookbehind in `AllowedPatterns`) |
+
+### Set-id files
+
+RuboCop 1.92.3 writes a corrected file to a temporary file beside it,
+`chmod`s that to the original's mode, set-id bits included, and renames it
+over the original (traced: `chmod(tmp, 0104755)`, then `rename`). nishfmt
+writes the file in place, and the kernel clears a set-uid bit (and a
+set-gid bit with group execute) when a process without `CAP_FSETID`
+writes the file. So, run as a user other than root, nishfmt clears the
+set-id bits of a Ruby file it rewrites where RuboCop keeps them; as root,
+both keep them. Not ported: keeping them would mean reading the mode, and
+nish's only call that does (`lstatOwnerModeSync`) is refused for Windows.
+Main's binary wrote in place too.
 
 ### Guard cases
 
