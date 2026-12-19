@@ -62,7 +62,10 @@
 // - a macro 2.0 definition with one branch, `macro m(args) { body }`, is
 //   its braced form `macro m { (args) => { body } }`, which rustc makes of
 //   it (parse_item_decl_macro) and rustfmt writes as it (rewrite_macro_def),
-//   the branch's body in braces whatever its delimiters.
+//   the branch's body in braces whatever its delimiters;
+// - a `macro_rules!` rule's body `( .. )` or `[ .. ]` is `{ .. }`, which
+//   rustfmt writes for every rule it formats (MacroBranch::rewrite), and
+//   which rustc expands the same.
 //
 // And in the tokens themselves: a float after `.` (`x.0.1`) is the tuple
 // indexes rustc reads it as (`x.0 .1`); a quoted literal leaves out the
@@ -2771,6 +2774,16 @@ class RsCodeWalk {
           } else {
             this.emitGroup(i, i === matchOpen ? GK_MATCH : i === rulesOpen ? GK_RULES : GK_BLOCK);
           }
+        } else if (
+          gk === GK_RULES &&
+          sub32(i, 2) >= a &&
+          this.kAt(sub32(i, 1)) === 62 &&
+          this.kAt(sub32(i, 2)) === 61
+        ) {
+          // A rule's body `( .. )` or `[ .. ]` is `{ .. }`, as rustfmt writes it.
+          this.emitHash(this.punctHash(123), i);
+          this.walk(add32(i, 1), q, GK_BLOCK, i);
+          this.emitHash(this.punctHash(125), q);
         } else {
           this.emitGroup(i, k === 40 ? GK_PAREN : GK_BRACKET);
         }

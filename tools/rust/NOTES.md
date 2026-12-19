@@ -212,7 +212,8 @@ and a `macro_rules!` body's last rule; nested parentheses, parentheses
 around a receiver ending in `.` or `..` and around a bound that starts a
 bare trait object; `#[derive]` merging; `extern` as `extern "C"`, and an
 ABI string as the plain string of its value; a one-branch macro 2.0 as
-its braced form;
+its braced form; a `macro_rules!` rule's `( .. )` or `[ .. ]` body as
+`{ .. }`;
 `pub(in crate)` as `pub(crate)`; `<>`, `::<>` and the `::` of `::<` and
 `::(`; `~const` as `[const]`; `r#` on a name that is not reserved; a tuple
 index float `x.0.1` as `x.0 .1`; the indentation after a `\` line
@@ -262,6 +263,7 @@ mutation removing it, run on the dev driver:
 | `extern` as `extern "C"` | `samecode_extern_abi` |
 | an ABI string by its value | `raw_derive_abi_escapes`, `abi_string_kept_unplain` |
 | a one-branch macro 2.0 in its braced form | `macros2` |
+| a `macro_rules!` rule's `( .. )` or `[ .. ]` body as `{ .. }` | `macro_rules_paren_bodies` |
 | `pub(in crate)` as `pub(crate)` | `samecode_pub_in` |
 | `<>` | `samecode_empty_generics` |
 | the `::` of `::<` | `generic_arg_constraints` |
