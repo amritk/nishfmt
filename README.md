@@ -154,8 +154,9 @@ nishfmt differ from that formatter there.
 
 ## Install
 
-nishfmt is one native binary, for Linux and macOS on x86_64 and arm64. Install
-it with the script each release attaches:
+nishfmt is one native binary, for Linux and macOS on x86_64 and arm64, and
+Windows on x86_64. On Linux and macOS, install it with the script each
+release attaches:
 
 ```bash
 curl -fsSL https://github.com/amritk/nishfmt/releases/latest/download/install.sh | sh
@@ -169,15 +170,17 @@ again to upgrade. `sh install.sh --help` has the options: a version to
 install (`sh -s 0.3.0` after the pipe), `--dir` (or `NISHFMT_INSTALL`),
 `--no-modify-path` and `--uninstall`.
 
-Or install it from npm, which picks the binary for your machine:
+Or install it from npm, which picks the binary for your machine, Windows
+included:
 
 ```bash
 npm install -g @amritk/nishfmt
 ```
 
 Each [release](https://github.com/amritk/nishfmt/releases) also attaches the
-tarballs themselves, with `SHA256SUMS` and signed build provenance: unpack one
-and put its `bin/nishfmt` on your `PATH`.
+tarballs themselves (a zip for Windows), with `SHA256SUMS` and signed build
+provenance: unpack one and put its `bin/nishfmt` (`bin\nishfmt.exe`) on your
+`PATH`.
 
 To build from source you need clang and lld from LLVM 15 or newer (CI uses
 18) and Node 22 for the scripts:
