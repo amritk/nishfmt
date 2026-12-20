@@ -56,7 +56,7 @@ jobs:
         run: node scripts/no-panic-list.mjs
 
       - name: The pinned nish, and the LLVM toolchain it links with
-        uses: amritk/workflows/actions/setup-nish@d0672b6994cc142bccf836ab1e185b9be990e832
+        uses: amritk/workflows/actions/setup-nish@cd80ba4d6ab4ee0fb06de87a7cb861844a5d409f
 
       # Plain: the profile-guided link takes about 18 minutes here, against
       # 3. The release builds with the profile and runs the regression cases
@@ -85,7 +85,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: The pinned nish, and the LLVM toolchain it links with
-        uses: amritk/workflows/actions/setup-nish@d0672b6994cc142bccf836ab1e185b9be990e832
+        uses: amritk/workflows/actions/setup-nish@cd80ba4d6ab4ee0fb06de87a7cb861844a5d409f
 
       - name: mingw-w64, the C library a Windows link takes
         run: sudo apt-get install -y -qq gcc-mingw-w64-x86-64
