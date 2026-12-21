@@ -1,0 +1,5 @@
+# dart2 (repos.txt): 10313 files the reference accepts; those nishfmt writes differently follow
+./cfug_dio/dio/lib/src/multipart_file.dart
+./cfug_dio/plugins/web_adapter/lib/src/multipart_file_impl.dart
+./dart-lang_http/pkgs/http_profile/lib/src/http_client_request_profile.dart
+./felangel_bloc/packages/hydrated_bloc/test/cubits/freezed_cubit.freezed.dart

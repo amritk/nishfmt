@@ -219,9 +219,12 @@ version it prints, and RuboCop with every gem it loads at a fixed version
 (its own version leaves `rubocop-ast` and `parser` free). The runtimes come
 from the machine; CI installs the latest JDK 21, Ruby 3.3 and .NET 10
 patches. The job caches the built corpora under `gate.sh key <lang>`, a hash
-of the language's repository lines, `fetch.sh`, `mk.sh`, `tools.sh`,
-`gate.sh` and its derived corpora's scripts, so changing any of them
-rebuilds that language's references on the next run.
+of the language's repository lines, `fetch.sh`, `mk.sh`, `tools.sh`, the
+part of `gate.sh` between `build: begin` and `build: end`, and its derived
+corpora's scripts, so changing any of them rebuilds that language's
+references on the next run. A cold build on a 4-core machine took from about
+3 minutes (C#, Rust) to about 14 (C++, Kotlin), as measured for this
+gate's first records.
 
 ## Timing
 

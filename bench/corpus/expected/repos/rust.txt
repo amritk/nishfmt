@@ -1,0 +1,2 @@
+# rust (repos.txt): 8321 files the reference accepts; those nishfmt writes differently follow
+./rust-lang_cargo/tests/testsuite/script/rustc_fixtures/content-contains-whitespace.rs

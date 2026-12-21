@@ -28,6 +28,8 @@ expected=$here/expected
 
 die() { echo "gate.sh: $*" >&2; exit 2; }
 
+# build: begin. `key` hashes the lines from here to "build: end", the part
+# of this file that decides what a corpus holds.
 # The corpora of the first list for a language, and the script each derived one is built by.
 corpora() {
   case $1 in
@@ -56,7 +58,8 @@ key() {
     awk -v l="$lang" '$1==l' "$here/repos.txt"
     echo --
     awk -v l="$lang" '$1==l' "$here/repos2.txt"
-    cat "$here/fetch.sh" "$here/mk.sh" "$here/tools.sh" "$here/gate.sh"
+    cat "$here/fetch.sh" "$here/mk.sh" "$here/tools.sh"
+    sed -n '/^# build: begin/,/^# build: end/p' "$here/gate.sh"
     for c in $(corpora "$lang"); do
       [ -z "$(builder "$c")" ] || cat "$root/$(builder "$c")"
     done
@@ -81,6 +84,7 @@ build() {
   REPOLIST=$here/repos2.txt REPOS=$REPOS2 bash "$here/fetch.sh" "$lang" || die "fetch of repos2.txt failed"
   REPOLIST=$here/repos2.txt REPOS=$REPOS2 CORPUS=$CORPUS2 bash "$here/mk.sh" "$lang" || die "mk.sh $lang (repos2) failed"
 }
+# build: end
 
 # total <corpus dir>: the files the reference accepts, as cmp.sh counts them.
 total() {
@@ -119,7 +123,7 @@ check_one() {
       local ref=$d/ref
       [ -z "$kind" ] || ref=$d/ref-settled
       diff "$want" "$got" | sed -n 's/^> \(\..*\)/\1/p' | head -5 | while IFS= read -r p; do
-        echo "--- $p"
+        echo "--- $p (- nishfmt, + reference)"
         diff -u "$w/out/$p" "$ref/$p" | sed -n '3,40p'
       done
     fi
