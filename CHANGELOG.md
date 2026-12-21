@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.8.0](https://github.com/amritk/nishfmt/compare/v0.7.1...v0.8.0) (2026-12-21)
+
+
+### Features
+
+* **cli:** print each reference tool and version with --info ([#126](https://github.com/amritk/nishfmt/issues/126)) ([d52a3ab](https://github.com/amritk/nishfmt/commit/d52a3ab1fe02083d4554bf437b73a579e947d8be))
+
+
+### Bug Fixes
+
+* **rust:** allow a macro_rules! rule body in ( ) or [ ] to become braces ([#129](https://github.com/amritk/nishfmt/issues/129)) ([e2fe69e](https://github.com/amritk/nishfmt/commit/e2fe69e9b2bd79004054c540213287175c44c244))
+
+
+### Performance
+
+* **ruby:** look up implemented cops in a set, and fold the registry text at compile time ([#131](https://github.com/amritk/nishfmt/issues/131)) ([fc47241](https://github.com/amritk/nishfmt/commit/fc4724164cf603feae195a0ddc05ed6ce98aac68))
+* **ruby:** share one engine, and each directory's configuration, across a batch ([#133](https://github.com/amritk/nishfmt/issues/133)) ([0be0660](https://github.com/amritk/nishfmt/commit/0be0660fad3417e94738f9fdfae75b601eb8639c))
+
 ## [0.7.1](https://github.com/amritk/nishfmt/compare/v0.7.0...v0.7.1) (2026-12-18)
 
 
