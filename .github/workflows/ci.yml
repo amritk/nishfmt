@@ -75,6 +75,102 @@ jobs:
           printf 'int  main( ){return 0;}\n' > smoke.cpp
           test "$(./dist/nishfmt smoke.cpp)" = "int main() { return 0; }"
 
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nishfmt-linux
+          path: dist/nishfmt
+          if-no-files-found: error
+
+  # The corpus gate (docs/benchmarks.md, "The corpus gate"): the binary
+  # `check` built, run on every corpus of one language, must write exactly
+  # the files bench/corpus/expected/ records as differing from the reference.
+  # The corpora come from the cache, keyed by what they are built from; on a
+  # miss this job installs the pinned reference tools and builds them, which
+  # takes from minutes (Swift) to about an hour (Dart, seven corpora).
+  corpus:
+    name: corpus (${{ matrix.lang }})
+    needs: [check]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        lang: [cpp, java, kt, rb, swift, rust, dart, cs]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nishfmt-linux
+          path: dist
+
+      - name: The corpora's cache key
+        id: key
+        run: |
+          chmod +x dist/nishfmt
+          echo "key=corpus-${{ matrix.lang }}-$(bash bench/corpus/gate.sh key ${{ matrix.lang }})" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the corpora
+        id: cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          key: ${{ steps.key.outputs.key }}
+          path: |
+            bench/work/corpus/${{ matrix.lang }}*
+            bench/work/corpus2/${{ matrix.lang }}
+
+      - name: JDK 21 (google-java-format, ktfmt)
+        if: steps.cache.outputs.cache-hit != 'true' && (matrix.lang == 'java' || matrix.lang == 'kt')
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          check-latest: true
+
+      - name: Ruby 3.3 (RuboCop)
+        if: steps.cache.outputs.cache-hit != 'true' && matrix.lang == 'rb'
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: "3.3"
+
+      - name: .NET 10 (CSharpier)
+        if: steps.cache.outputs.cache-hit != 'true' && matrix.lang == 'cs'
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build the corpora with the pinned reference tools
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          bash bench/corpus/tools.sh ${{ matrix.lang }}
+          bash bench/corpus/gate.sh build ${{ matrix.lang }}
+          rm -rf bench/work/repos bench/work/repos2
+
+      - name: Save the corpora
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          key: ${{ steps.key.outputs.key }}
+          path: |
+            bench/work/corpus/${{ matrix.lang }}*
+            bench/work/corpus2/${{ matrix.lang }}
+
+      - name: Every file matches as it did
+        run: bash bench/corpus/gate.sh check dist/nishfmt ${{ matrix.lang }}
+
+      - name: Keep what differs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: corpus-${{ matrix.lang }}
+          path: |
+            bench/work/out*/*/differ*.txt
+            bench/work/out*/*/gate*.txt
+            bench/work/out*/*/all.diff
+          if-no-files-found: ignore
+
   # nish cross-links the Windows executable on Linux, against mingw-w64
   # (build.sh's NISHFMT_TARGET), and windows runs the regression cases on it.
   windows-build:
@@ -137,7 +233,7 @@ jobs:
   ci-gate:
     name: ci-gate
     if: always()
-    needs: [check, windows-build, windows]
+    needs: [check, corpus, windows-build, windows]
     runs-on: ubuntu-latest
     permissions:
       statuses: write

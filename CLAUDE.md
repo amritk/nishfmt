@@ -19,7 +19,8 @@ read `.nish/docs/AI.md` (the language as rules, traps first), then
 | `npm run lint` | biome, over the sources and scripts |
 | `.nish/bin/nish tools/dev/<lang>.ts --allow-panics --link dist/<lang>dev` | one language's formatter alone, in seconds |
 | `node scripts/no-panic-list.mjs` | check that `nish.noPanic` lists every module but `src/main.ts` (`--write` updates it) |
-| `bash bench/corpus/cmp.sh dist/nishfmt <lang>` | the corpus gate for one language ([docs/benchmarks.md](docs/benchmarks.md)) |
+| `bash bench/corpus/cmp.sh dist/nishfmt <lang>` | compare one language's corpus, listing the files that differ ([docs/benchmarks.md](docs/benchmarks.md)) |
+| `bash bench/corpus/gate.sh check dist/nishfmt <lang>` | the corpus gate for one language, against `bench/corpus/expected/` ([docs/benchmarks.md](docs/benchmarks.md#the-corpus-gate)) |
 
 ## Layout
 
@@ -79,24 +80,24 @@ that happens to fit the corpus.
 ## Definition of done
 
 Before pushing: `npm run build`, `npm test`, `npm run lint`, and the corpus
-gate (`bench/corpus/cmp.sh`) for every language the change touches. A change
-to `src/main.ts`, `src/core/` or `src/gdoc/` touches every language that uses
-it, so run every gate. A file that matched its reference before must still
-match: compare `differ.txt` with the run before the change, not only the
-count. **CI** (`.github/workflows/ci.yml`) builds, lints, runs the
-regression cases and smoke-runs the binary on every push, and runs the
+gate (`bench/corpus/gate.sh check`) for every language the change touches. A
+change to `src/main.ts`, `src/core/` or `src/gdoc/` touches every language
+that uses it, so run every gate. A file that matched its reference before
+must still match: the gate compares the files that differ with
+`bench/corpus/expected/`, not only their count, and a change that moves them
+on purpose commits the new lists (`--update`) with the reason in its PR.
+**CI** (`.github/workflows/ci.yml`) builds, lints, runs the regression cases
+and smoke-runs the binary on every push, runs the corpus gate for every
+language (its `corpus` job, with the references cached), and runs the
 regression cases on Windows too (`tests/run.sh` checks the Ruby and Dart
-cases as skipped there); it cannot run the corpus gates, which need the
-reference tools.
+cases as skipped there).
 
-**A cloud session starts without the reference tools.** Install the versions
-[docs/benchmarks.md](docs/benchmarks.md) names ("Reference tools") outside
-the checkout before running a gate: `pip install clang-format==23.1.5`,
-`rustup toolchain install 1.100.1 --component rustfmt`, the Dart SDK 3.14.1
-zip from storage.googleapis.com/dart-archive, SwiftFormat 0.64.7's
-`swiftformat_linux.zip` from its GitHub release, `gem install rubocop -v
-1.92.3`, on the runtimes that page names (JDK 21.0.13.1, Ruby 3.3.14 and .NET
-10.0.16 or later patches: the earlier ones have known CVEs). A PR names the base binary it compared against by the main SHA it
+**A cloud session starts without the reference tools.**
+`bash bench/corpus/tools.sh <lang>...` installs the versions
+[docs/benchmarks.md](docs/benchmarks.md) names ("Reference tools") into
+`bench/work/tools`, checked by hash and by the version each prints, on the
+runtimes that page names (JDK 21.0.13.1, Ruby 3.3.14 and .NET 10.0.16 or
+later patches: the earlier ones have known CVEs), which it does not install. A PR names the base binary it compared against by the main SHA it
 was built from.
 
 **Read a check's exit status, never its piped tail.** `npm run lint | tail`

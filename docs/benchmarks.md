@@ -189,6 +189,40 @@ differ are in `bench/work/out/<lang>/differ.txt` (or `$WORK/<lang>`) and
 their diffs in `all.diff`. Every change to a formatter is checked against
 every corpus: a file that matched before must still match.
 
+## The corpus gate
+
+CI's `corpus` job runs that check on every push, one job per language, and
+`ci-gate` waits for it. `bench/corpus/gate.sh` drives it:
+
+```bash
+bash bench/corpus/tools.sh rust             # the pinned reference tools, into bench/work/tools
+bash bench/corpus/gate.sh build rust        # fetch, then every corpus of the language
+bash bench/corpus/gate.sh check dist/nishfmt rust
+```
+
+A language's corpora are its corpus of each repository list and, from the
+first, the harder ones [above](#building-a-corpus) (`rust2`, `dart2` to
+`dart6`, `cs2`). `bench/corpus/expected/repos/<corpus>.txt` (and
+`repos2/`) records how many files the reference accepts and which of them
+nishfmt writes differently; for C++, `cpp.txt` is against one clang-format
+run and `cpp.settled.txt` against the settled output. `check` fails when
+either moves, in either direction: a file that now differs is a regression,
+and one that now matches is recorded so it cannot slip back. When the change
+is meant, `gate.sh check dist/nishfmt <lang> --update` rewrites the files to
+commit; a failed CI job also uploads them, as `gate.txt` (and
+`gate-settled.txt`) in each corpus's directory of its `corpus-<lang>`
+artifact, beside `differ.txt` and `all.diff`.
+
+`tools.sh` installs each tool at the version the table at the top names and
+checks it: the downloads against their SHA-256, each tool against the
+version it prints, and RuboCop with every gem it loads at a fixed version
+(its own version leaves `rubocop-ast` and `parser` free). The runtimes come
+from the machine; CI installs the latest JDK 21, Ruby 3.3 and .NET 10
+patches. The job caches the built corpora under `gate.sh key <lang>`, a hash
+of the language's repository lines, `fetch.sh`, `mk.sh`, `tools.sh`,
+`gate.sh` and its derived corpora's scripts, so changing any of them
+rebuilds that language's references on the next run.
+
 ## Timing
 
 The README's times are for formatting the whole of `raw/` in place, on a
