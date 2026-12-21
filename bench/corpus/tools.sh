@@ -10,13 +10,14 @@
 # .NET 10 (cs), rustup (rust) and Python 3 (cpp), at the patch levels that
 # page names. Each download is checked against its SHA-256, and each tool
 # against the version it prints, so a corpus built with the wrong one fails
-# here rather than in a comparison. gate.sh hashes this file into the corpus
-# cache key: a version changed here rebuilds every reference.
+# here rather than in a comparison. gate.sh hashes the versions below into
+# the corpus cache key: a version changed there rebuilds every reference.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 TOOLS=${TOOLS:-$here/../work/tools}
 mkdir -p "$TOOLS/bin" && TOOLS=$(cd "$TOOLS" && pwd)
 
+# versions: begin. gate.sh hashes these lines into the corpus cache key.
 CLANG_FORMAT=23.1.5
 GJF=2.0.0
 GJF_SHA256=c78feb48c549fa7114b7ea11db3b456808f7b371ffe84e6643a44dd2f9588639
@@ -34,6 +35,7 @@ RUSTFMT=1.11.0
 DART=3.14.1
 DART_SHA256=759bed01e0aeb50e1a0b0a19474ba5c80c6087ce1d37b3214e475c81a44430e8
 CSHARPIER=1.4.0
+# versions: end
 
 say() { echo "tools.sh: $*" >&2; }
 die() { say "$*"; exit 1; }
@@ -113,7 +115,8 @@ for lang in "$@"; do
       env_line "export DART=\"$TOOLS/dart-sdk/bin/dart\""
       want "Dart SDK version: $DART" "$TOOLS/dart-sdk/bin/dart" --version ;;
     cs)
-      want "10.0." dotnet --version
+      # The SDK may be a newer one (the runner image ships 11); CSharpier runs on the 10 runtime.
+      want "Microsoft.NETCore.App 10.0." sh -c "dotnet --list-runtimes | grep '^Microsoft.NETCore.App 10\\.0\\.' | tail -1"
       [ -x "$TOOLS/bin/csharpier" ] ||
         dotnet tool install csharpier --version "$CSHARPIER" --tool-path "$TOOLS/bin" >&2
       env_line "export CSHARPIER=\"$TOOLS/bin/csharpier\""

@@ -58,7 +58,8 @@ key() {
     awk -v l="$lang" '$1==l' "$here/repos.txt"
     echo --
     awk -v l="$lang" '$1==l' "$here/repos2.txt"
-    cat "$here/fetch.sh" "$here/mk.sh" "$here/tools.sh"
+    cat "$here/fetch.sh" "$here/mk.sh"
+    sed -n '/^# versions: begin/,/^# versions: end/p' "$here/tools.sh"
     sed -n '/^# build: begin/,/^# build: end/p' "$here/gate.sh"
     for c in $(corpora "$lang"); do
       [ -z "$(builder "$c")" ] || cat "$root/$(builder "$c")"
