@@ -106,14 +106,21 @@ of 10343 ([below](#c-one-run-and-the-settled-output)).
 | Dart, `dart4` (3.7, 3.8, 3.12) | 8663 | 8663 |
 | Dart, `dart5` (a package at 3.8) | 8571 | 8571 |
 | Dart, `dart6` (every version) | 7849 | 7849 |
-| Swift | 6707 | 6707 |
+| Swift | 6710 | 6708 |
 | Rust | 8321 | 8320 |
 | Rust, `rust2` (other configs first) | 8321 | 8321 |
 | Ruby | 1999 | 1993 |
 
 The 8 C++ files left are described in [C++](cpp.md#results-by-repository).
-Swift counts 6707 files where it counted 6710: rebuilt at the same commits on
-2026-11-25, SwiftFormat 0.64.7 rejects 5 of the 6712 files, not 2.
+SwiftFormat 0.64.7 rejects 2 of the 6712 Swift files. It also gives each
+rule 1 s and 1 ms a token, which its command line cannot change, so a busy
+machine sees some files time out (three concurrent runs here lost 40 to 46
+files each; a rebuild on 2026-11-25 counted 6707, likely the same cause).
+`mk.sh swift` now formats each file that timed out again alone, up to three
+times. The 2 files nishfmt writes differently are ones
+where SwiftFormat drops comments that nishfmt keeps
+(`TreeDictionary+Values.swift` in swift-collections, and SwiftLint's
+`UnusedParameterRule.swift`); measured on 2026-12-21 at main cb14301.
 The 6 Ruby files left each turn on, with a directive comment, a cop RuboCop
 does not enable by default (`Naming/PredicateMethod` in two,
 `Style/FileOpen`, `Lint/EmptyBlock`, `Layout/ClassStructure`,

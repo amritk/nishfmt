@@ -83,8 +83,21 @@ case $lang in
       # RuboCop exits 1 when offenses remain; a file it cannot parse is a failure.
       find . -type f -print0 | xargs -0 ruby -e 'ARGV.each { |f| system("ruby", "-c", f, out: File::NULL, err: File::NULL) or puts f }' >> ../failed.txt ;;
   # An error line ends with the file's absolute path and a full stop; the path may hold spaces.
+  # A rule that runs past SwiftFormat's time limit (1 s and 1 ms a token, not
+  # settable from the command line) fails the file, the more often the busier
+  # the machine: each such file is formatted again alone, at most three times,
+  # and is a failure only if it never finishes.
   swift) "$SWIFTFORMAT" . --quiet 2> ../swiftformat.log
-         sed -n "s|^error: .* $PWD/\(.*\.swift\)\.\$|./\1|p" ../swiftformat.log | sort -u >> ../failed.txt ;;
+         grep -v ' rule timed out in ' ../swiftformat.log |
+           sed -n "s|^error: .* $PWD/\(.*\.swift\)\.\$|./\1|p" | sort -u >> ../failed.txt
+         sed -n "s|^error: .* rule timed out in $PWD/\(.*\.swift\)\.\$|./\1|p" ../swiftformat.log | sort -u > ../timedout.txt
+         while IFS= read -r f; do
+           for i in 1 2 3; do
+             cp "../raw/$f" "$f" && "$SWIFTFORMAT" "$f" --quiet 2>> ../swiftformat.log && continue 2
+           done
+           echo "$f" >> ../failed.txt
+         done < ../timedout.txt
+         echo "swift: $(wc -l < ../timedout.txt) files timed out and were formatted again alone" ;;
   # Through stdin, so rustfmt formats only that file, not its out-of-line modules.
   rust) find . -type f -print0 | xargs -0 -P"$(nproc)" -I{} sh -c \
           '$RUSTFMT --edition 2024 --config style_edition=2024,max_width=120 < "$1" > "$1.o" 2>/dev/null && mv "$1.o" "$1" || { rm -f "$1.o"; echo "$1" >> ../failed.txt; }' _ {} ;;
