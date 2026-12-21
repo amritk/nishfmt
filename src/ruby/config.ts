@@ -143,6 +143,12 @@ export class RbFileConfig {
   /** What the resolution read, for a cop a directive opts in (rbConfigOptIn). */
   env: RbcEnv | null = null;
   rc: RbcResolved | null = null;
+  /**
+   * Whether run, noFix, info, sects and state are the directory's
+   * (RbcPlan.made), shared with the other files of the batch that decided
+   * the same: rbConfigOptIn copies info and sects before it adds to them.
+   */
+  shared: boolean = false;
   constructor() {
     this.run = new Set<string>();
     this.noFix = new Set<string>();
@@ -158,12 +164,35 @@ export class RbFileConfig {
       this.why = why;
     }
   }
+
+  /** Makes info and sects this file's own, before a directive's cop is added to them. */
+  own(): void {
+    if (!this.shared) {
+      return;
+    }
+    this.shared = false;
+    const info = new Set<string>();
+    for (const n of this.info) {
+      info.add(n);
+    }
+    const sects = new Map<string, RbCv>();
+    for (const n of this.sects.keys()) {
+      const v = this.sects.get(n);
+      if (v !== undefined) {
+        sects.set(n, v);
+      }
+    }
+    this.info = info;
+    this.sects = sects;
+  }
 }
 
 /** Where the files and settings a resolution reads come from. */
 class RbcEnv {
   cwd: string;
   projectRoot: string = ""; // "" when there is no Gemfile above the working directory
+  // Where refusals go: the file's configuration, or a configuration of no
+  // file while a directory is resolved and planned (rbConfigFor).
   cfg: RbFileConfig;
   depth: i32 = 0;
   // Where each default section starts in RB_DEFAULT_CONFIG, the sections parsed so far, and RB_DEFAULT_FACTS.
@@ -1105,9 +1134,92 @@ const rbcFixOff = (sect: RbCv): boolean => {
   return cvIs(ac, false) || cvIsStr(ac, "disabled") || !rbcSafe(sect);
 };
 
-/** Fills `cfg` for the file at absolute path `file`, read with configuration `rc`. */
-const rbcDecide = (env: RbcEnv, rc: RbcResolved, file: string): void => {
+// ---- The decision (rbcPlan, then rbcApply for each file) ----------------------
+
+// What one step of a plan does (RbcStep.kind): the cop runs; it runs when
+// the file is relevant to it (Include and Exclude); the file is refused
+// when it is relevant to the cop (one nishfmt does not implement); the file
+// is refused.
+const RBC_ADD: i32 = 0;
+const RBC_ADD_RELEVANT: i32 = 1;
+const RBC_REFUSE_RELEVANT: i32 = 2;
+const RBC_REFUSE: i32 = 3;
+
+/** One cop's part of a plan that the file decides, or the refusal that ends it. */
+class RbcStep {
+  kind: i32;
+  name: string;
+  // The cop's section (Config#for_badge), handed to it in RbFileConfig.sects;
+  // null for a cop the facts table answers, which reads its defaults.
+  sect: RbCv | null;
+  info: boolean = false;
+  noFix: boolean = false;
+  why: string;
+  constructor(kind: i32, name: string, sect: RbCv | null, why: string) {
+    this.kind = kind;
+    this.name = name;
+    this.sect = sect;
+    this.why = why;
+  }
+}
+
+/** The cops one plan runs for the files relevant to the same cops. */
+class RbcMade {
+  run: Set<string>;
+  noFix: Set<string>;
+  info: Set<string>;
+  sects: Map<string, RbCv>;
+  constructor() {
+    this.run = new Set<string>();
+    this.noFix = new Set<string>();
+    this.info = new Set<string>();
+    this.sects = new Map<string, RbCv>();
+  }
+}
+
+/**
+ * What every file a resolved configuration reads is decided with, cut where
+ * the file's path decides: what does not read the path (each cop's section,
+ * Enabled, parameters and Safe, the quote styles, the cops' states) is
+ * decided once; Base#relevant_file? stays a step that each file answers.
+ * The steps, in registry order, end at the first refusal, which is every
+ * file's unless a refusal that only its path reaches, in a step before it,
+ * comes first.
+ */
+class RbcPlan {
+  rc: RbcResolved;
+  steps: RbcStep[];
+  slDouble: boolean = false;
+  sliDouble: boolean = false;
+  dqPreferred: boolean = false;
+  state: Map<string, i32>;
+  // What the steps make, keyed by the answers of the files' relevance steps
+  // (rbcApply): files that answer the same share it.
+  made: Map<string, RbcMade>;
+  constructor(rc: RbcResolved) {
+    this.rc = rc;
+    this.steps = [];
+    this.state = new Map<string, i32>();
+    this.made = new Map<string, RbcMade>();
+  }
+}
+
+/** Whether Base#relevant_file? answers true whatever the file: the section has no Include and no Exclude. */
+const rbcPathFree = (sect: RbCv): boolean => !cvTruthy(cvGet(sect, "Include")) && !cvTruthy(cvGet(sect, "Exclude"));
+
+/** Ends plan `p` with the refusal `cfg` holds. */
+const rbcPlanStop = (p: RbcPlan, cfg: RbFileConfig): RbcPlan => {
+  p.steps.push(new RbcStep(RBC_REFUSE, "", null, cfg.why));
+  return p;
+};
+
+/**
+ * The plan of the files read with configuration `rc`: refusals go to
+ * env.cfg, a configuration of no file, and the first ends the plan.
+ */
+const rbcPlan = (env: RbcEnv, rc: RbcResolved): RbcPlan => {
   const cfg = env.cfg;
+  const p = new RbcPlan(rc);
   const all = rbcSection(env, rc, "AllCops");
   if (all !== null) {
     const ak = all.keys;
@@ -1120,27 +1232,30 @@ const rbcDecide = (env: RbcEnv, rc: RbcResolved, file: string): void => {
       }
       if (rbcDiffers(ai[j], cvGet(dall, k))) {
         cfg.refuse(`AllCops: ${k}`);
-        return;
+        return rbcPlanStop(p, cfg);
       }
     }
   }
   const tv = rbcTargetRubyVersion(env, rc);
   if (!cfg.ok) {
-    return;
+    return rbcPlanStop(p, cfg);
   }
   if (tv !== "3.3") {
     cfg.refuse(`TargetRubyVersion ${tv}`);
-    return;
+    return rbcPlanStop(p, cfg);
   }
   // The quote styles (rbcFollowedParam): each cop's own, and the one
   // StringLiteralsHelp reads for other cops, from for_enabled_cop.
   const sl = rbcForCop(env, rc, "Style/StringLiterals");
-  cfg.slDouble = cvIsStr(cvGet(sl, "EnforcedStyle"), "double_quotes");
-  cfg.dqPreferred = cfg.slDouble && cvTruthy(cvGet(sl, "Enabled"));
-  cfg.sliDouble = cvIsStr(
+  p.slDouble = cvIsStr(cvGet(sl, "EnforcedStyle"), "double_quotes");
+  p.dqPreferred = p.slDouble && cvTruthy(cvGet(sl, "Enabled"));
+  p.sliDouble = cvIsStr(
     cvGet(rbcForCop(env, rc, "Style/StringLiteralsInInterpolation"), "EnforcedStyle"),
     "double_quotes",
   );
+  if (!cfg.ok) {
+    return rbcPlanStop(p, cfg);
+  }
   // Department-level parameters reach every cop of the department (for_badge).
   const uk = rc.user.keys;
   const ui = rc.user.items;
@@ -1153,18 +1268,18 @@ const rbcDecide = (env: RbcEnv, rc: RbcResolved, file: string): void => {
     if (sect.kind !== CV_MAP) {
       continue;
     }
-    for (const p of sect.keys) {
+    for (const q of sect.keys) {
       if (
-        p !== "Enabled" &&
-        p !== "Exclude" &&
-        p !== "Include" &&
-        p !== "NewCops" &&
-        p !== "inherit_mode" &&
-        p !== "Severity" &&
-        p !== "AutoCorrect"
+        q !== "Enabled" &&
+        q !== "Exclude" &&
+        q !== "Include" &&
+        q !== "NewCops" &&
+        q !== "inherit_mode" &&
+        q !== "Severity" &&
+        q !== "AutoCorrect"
       ) {
-        cfg.refuse(`the department parameter ${k}: ${p}`);
-        return;
+        cfg.refuse(`the department parameter ${k}: ${q}`);
+        return rbcPlanStop(p, cfg);
       }
     }
   }
@@ -1188,77 +1303,157 @@ const rbcDecide = (env: RbcEnv, rc: RbcResolved, file: string): void => {
     ) {
       const fp = fact.startsWith("p");
       const fe = fact.startsWith("e") || (fp && rbcEnabledNewCop(env, rc, name));
-      cfg.state.set(name, fe ? 0 : fp ? 2 : 1);
+      if (!cfg.ok) {
+        return rbcPlanStop(p, cfg);
+      }
+      p.state.set(name, fe ? 0 : fp ? 2 : 1);
       if (!fe) {
         continue;
       }
       if (!impl) {
         cfg.refuse(`${name}, which nishfmt does not implement`);
-        return;
+        return rbcPlanStop(p, cfg);
       }
-      cfg.run.add(name);
-      if (fact.indexOf("u") >= 0) {
-        cfg.noFix.add(name);
-      }
+      const step = new RbcStep(RBC_ADD, name, null, "");
+      step.noFix = fact.indexOf("u") >= 0;
+      p.steps.push(step);
       continue;
     }
     const sect = rbcForBadge(env, rc, name);
     const en = cvGet(sect, "Enabled");
     const pending = cvIsStr(en, "pending");
     const enabled = cvIs(en, true) || (pending && rbcEnabledNewCop(env, rc, name));
+    if (!cfg.ok) {
+      return rbcPlanStop(p, cfg);
+    }
     if (cvIsStr(en, "preview")) {
       cfg.refuse(`Enabled: preview for ${name}`);
-      return;
+      return rbcPlanStop(p, cfg);
     }
-    cfg.state.set(name, enabled ? 0 : pending ? 2 : 1);
+    p.state.set(name, enabled ? 0 : pending ? 2 : 1);
     if (!impl) {
       if (enabled && rbcInList(RBC_ENABLE_READ_OTHER, name)) {
         cfg.refuse(`${name}, which nishfmt does not implement`);
-        return;
+        return rbcPlanStop(p, cfg);
       }
-      if (enabled && rbcRelevant(env, rc, sect, file)) {
-        cfg.refuse(`${name}, which nishfmt does not implement`);
-        return;
+      if (enabled) {
+        const why = `${name}, which nishfmt does not implement`;
+        if (rbcPathFree(sect)) {
+          cfg.refuse(why);
+          return rbcPlanStop(p, cfg);
+        }
+        p.steps.push(new RbcStep(RBC_REFUSE_RELEVANT, name, sect, why));
       }
       continue;
     }
     const changed = rbcChangedParam(env, name, sect);
     if (changed.length !== 0) {
       cfg.refuse(`${name}: ${changed}`);
-      return;
+      return rbcPlanStop(p, cfg);
     }
     if (!enabled) {
       if (rbcInList(RBC_ENABLE_READ, name)) {
         cfg.refuse(`${name} disabled (another cop reads whether it is enabled)`);
-        return;
+        return rbcPlanStop(p, cfg);
       }
       continue;
     }
     // Safe and SafeAutoCorrect: a cop made unsafe stops correcting; one made safe would start.
     const safe = rbcSafe(sect);
     const dsafe = rbcSafe(rbcDefault(env, name));
+    if (!cfg.ok) {
+      return rbcPlanStop(p, cfg);
+    }
     if (safe && !dsafe) {
       cfg.refuse(`${name}: Safe`);
-      return;
+      return rbcPlanStop(p, cfg);
     }
-    if (!rbcRelevant(env, rc, sect, file)) {
-      continue;
-    }
-    if (!cfg.ok) {
-      return;
-    }
-    cfg.run.add(name);
-    cfg.sects.set(name, sect);
+    const step = new RbcStep(rbcPathFree(sect) ? RBC_ADD : RBC_ADD_RELEVANT, name, sect, "");
     // Base#custom_severity: a valid Severity replaces the cop's own; only
     // info is below the default fail level (refactor).
     const sev = cvGet(sect, "Severity");
-    if (sev !== null && (sev.kind === CV_STR || sev.kind === CV_SYM) && sev.s === "info") {
-      cfg.info.add(name);
+    step.info = sev !== null && (sev.kind === CV_STR || sev.kind === CV_SYM) && sev.s === "info";
+    step.noFix = rbcFixOff(sect);
+    p.steps.push(step);
+  }
+  return cfg.ok ? p : rbcPlanStop(p, cfg);
+};
+
+/** What plan `p` makes for the files whose relevance steps answered `key` (one 0 or 1 a step, in order). */
+const rbcMadeFor = (p: RbcPlan, key: string): RbcMade => {
+  const known = p.made.get(key);
+  if (known !== undefined) {
+    return known;
+  }
+  const m = new RbcMade();
+  let at = 0;
+  for (const s of p.steps) {
+    if (s.kind === RBC_ADD_RELEVANT) {
+      const bit = at >= 0 && at < key.length ? key.charCodeAt(at) : 48;
+      at = add32(at, 1);
+      if (bit !== 49) {
+        continue;
+      }
+    } else if (s.kind !== RBC_ADD) {
+      continue;
     }
-    if (rbcFixOff(sect)) {
-      cfg.noFix.add(name);
+    m.run.add(s.name);
+    const sect = s.sect;
+    if (sect !== null) {
+      m.sects.set(s.name, sect);
+    }
+    if (s.info) {
+      m.info.add(s.name);
+    }
+    if (s.noFix) {
+      m.noFix.add(s.name);
     }
   }
+  p.made.set(key, m);
+  return m;
+};
+
+/**
+ * Fills `cfg` (env.cfg) for the file at absolute path `file` from plan `p`:
+ * each relevance step answered for the file, in order, and then what the
+ * steps make, shared with the files that answered the same.
+ */
+const rbcApply = (env: RbcEnv, p: RbcPlan, file: string): void => {
+  const cfg = env.cfg;
+  const rc = p.rc;
+  let key = "";
+  for (const s of p.steps) {
+    if (s.kind === RBC_REFUSE) {
+      cfg.refuse(s.why);
+      return;
+    }
+    const sect = s.sect;
+    if (s.kind === RBC_ADD || sect === null) {
+      continue;
+    }
+    const relevant = rbcRelevant(env, rc, sect, file);
+    if (!cfg.ok) {
+      return;
+    }
+    if (s.kind === RBC_REFUSE_RELEVANT) {
+      if (relevant) {
+        cfg.refuse(s.why);
+        return;
+      }
+      continue;
+    }
+    key = `${key}${relevant ? "1" : "0"}`;
+  }
+  const made = rbcMadeFor(p, key);
+  cfg.run = made.run;
+  cfg.noFix = made.noFix;
+  cfg.info = made.info;
+  cfg.sects = made.sects;
+  cfg.state = p.state;
+  cfg.slDouble = p.slDouble;
+  cfg.sliDouble = p.sliDouble;
+  cfg.dqPreferred = p.dqPreferred;
+  cfg.shared = true;
 };
 
 /** ConfigLoader.add_excludes_from_files: AllCops/Exclude of the topmost .rubocop.yml joins this one's. */
@@ -1343,7 +1538,6 @@ const rbcPrepareUser = (env: RbcEnv, rc: RbcResolved): void => {
   }
 };
 
-/** The configuration `rubocop -a` reads for the file at `path` (relative to the working directory, or absolute). */
 /**
  * ConfigStore#for_dir: the configuration RuboCop reads for files in the
  * absolute directory `dir`, or null when nishfmt cannot follow it (the
@@ -1378,27 +1572,91 @@ const rbcResolveFor = (env: RbcEnv, dir: string): RbcResolved | null => {
   return cfg.ok ? rc : null;
 };
 
-/** The configuration `rubocop -a` reads for the file at `path` (relative to the working directory, or absolute). */
-export const rbConfigFor = (path: string): RbFileConfig => {
+/**
+ * What rbConfigFor keeps between the files of one batch (RubyEngine.cfgs):
+ * the working directory and the default tables (RbcEnv), and each
+ * directory's resolved configuration and plan. None of it reads a file's
+ * own path or text, and nishfmt writes none of the files it reads (a
+ * .rubocop.yml, what it inherits, a .ruby-version, the names in a
+ * directory), so a file is decided as it would be alone.
+ */
+export class RbcCache {
+  read: boolean = false;
+  // null when the working directory cannot be read.
+  env: RbcEnv | null = null;
+  dirs: Map<string, RbcDir>;
+  constructor() {
+    this.dirs = new Map<string, RbcDir>();
+  }
+}
+
+/** One directory's configuration: the refusal resolving it, or its plan. */
+class RbcDir {
+  why: string = "";
+  plan: RbcPlan | null = null;
+}
+
+/**
+ * The configuration of the files in absolute directory `dir`, resolved and
+ * planned against a configuration of no file, whose first refusal is the
+ * directory's, the first time one of the batch's files is there.
+ */
+const rbcDirFor = (cache: RbcCache, env: RbcEnv, dir: string): RbcDir => {
+  const known = cache.dirs.get(dir);
+  if (known !== undefined) {
+    return known;
+  }
+  const d = new RbcDir();
+  const scratch = new RbFileConfig();
+  env.cfg = scratch;
+  env.depth = 0;
+  const rc = rbcResolveFor(env, dir);
+  if (rc === null) {
+    d.why = scratch.why;
+  } else {
+    d.plan = rbcPlan(env, rc);
+  }
+  cache.dirs.set(dir, d);
+  return d;
+};
+
+/**
+ * The configuration `rubocop -a` reads for the file at `path` (relative to
+ * the working directory, or absolute), with what `cache` keeps from the
+ * batch's earlier files.
+ */
+export const rbConfigFor = (path: string, cache: RbcCache): RbFileConfig => {
   const cfg = new RbFileConfig();
-  const cwdR = realpathSync(".");
-  if (cwdR.isErr()) {
+  if (!cache.read) {
+    cache.read = true;
+    const cwdR = realpathSync(".");
+    if (cwdR.isOk()) {
+      const cwd0 = cwdR.value;
+      const env0 = new RbcEnv(cwd0, cfg);
+      env0.projectRoot = rbcProjectRoot(cwd0);
+      cache.env = env0;
+    }
+  }
+  const env = cache.env;
+  if (env === null) {
     cfg.refuse("the working directory cannot be read");
     return cfg;
   }
-  const cwd0 = cwdR.value;
-  const env = new RbcEnv(cwd0, cfg);
-  env.projectRoot = rbcProjectRoot(cwd0);
-  const file = rbcExpand(path, cwd0);
-  const rc = rbcResolveFor(env, rbcDirname(file));
-  if (rc === null) {
+  const file = rbcExpand(path, env.cwd);
+  const dir = rbcDirname(file);
+  const d = rbcDirFor(cache, env, dir);
+  env.cfg = cfg;
+  const plan = d.plan;
+  if (plan === null) {
+    cfg.refuse(d.why);
     return cfg;
   }
+  const rc = plan.rc;
   cfg.file = rc.path;
   cfg.abs = file;
   cfg.env = env;
   cfg.rc = rc;
-  rbcDecide(env, rc, file);
+  rbcApply(env, plan, file);
   return cfg;
 };
 
@@ -1415,6 +1673,8 @@ export const rbConfigOptIn = (cfg: RbFileConfig, name: string): i32 => {
   if (env === null || rc === null || !cfg.ok) {
     return 0;
   }
+  // The batch's other files refuse to their own configurations.
+  env.cfg = cfg;
   if (!rbcInList(RB_REGISTRY_NAMES, name)) {
     return 3;
   }
@@ -1433,6 +1693,7 @@ export const rbConfigOptIn = (cfg: RbFileConfig, name: string): i32 => {
   if (safe && !rbcSafe(rbcDefault(env, name))) {
     return 0;
   }
+  cfg.own();
   const sev = cvGet(sect, "Severity");
   if (sev !== null && (sev.kind === CV_STR || sev.kind === CV_SYM) && sev.s === "info") {
     cfg.info.add(name);

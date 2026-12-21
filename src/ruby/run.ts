@@ -9,7 +9,7 @@ import { add32 } from "../core/arr";
 import { fault } from "../core/fault";
 import { Out } from "../core/out";
 import { rbSplitComma } from "./ast";
-import { RbFileConfig, rbConfigFor, rbConfigOptIn } from "./config";
+import { RbFileConfig, RbcCache, rbConfigFor, rbConfigOptIn } from "./config";
 import { ldhOptedInNames } from "./cops/lint_detect_help";
 import { LdhRegistry } from "./cops/lint_directive_help";
 import { rbEncodingHandled } from "./encoding";
@@ -113,6 +113,16 @@ const rbEncode = (s: string): i32[] => {
   return r === null ? [] : r;
 };
 
+/**
+ * One batch's Ruby formatter, shared by its files as Java's and Kotlin's
+ * are. What a file leaves in it is what a pass leaves for the next, which
+ * the cops already start over from (RbCop.begin, and each cop's run and
+ * configure), and what formatRuby starts each file afresh below; what it
+ * keeps from file to file holds no file's text, path or configuration:
+ * the cops' tables, the registries' names (each LdhRegistry state read
+ * follows useState of the file's RbFileConfig.state, which names every
+ * cop), and the directories' configurations (`cfgs`, RbcCache).
+ */
 export class RubyEngine {
   team: RbTeam;
   // The registry's names and departments, for the directives that opt a cop in.
@@ -143,8 +153,11 @@ export class RubyEngine {
   keepOut: RbCommentPrint = new RbCommentPrint();
   // The comments the corrections removed by design, with their code.
   keepDrop: RbCommentPrint = new RbCommentPrint();
+  // What rbConfigFor keeps between the batch's files.
+  cfgs: RbcCache;
 
   constructor() {
+    this.cfgs = new RbcCache();
     this.team = new RbTeam();
     this.reg = new LdhRegistry();
     this.errors = [];
@@ -524,18 +537,26 @@ const rbOffenseFails = (e: RubyEngine, rs: RbSource): boolean => {
  * `e.errors` holds the errors RuboCop prints.
  */
 export const formatRuby = (e: RubyEngine, path: string, src: u8[], n: i32, out: Out): boolean => {
+  e.cfg = null;
   e.why = "";
   e.failed = true;
   e.errors = [];
   e.chmod = false;
+  e.scriptFix = false;
   e.passes = 0;
   e.work = 0;
+  e.keepIn = new RbCommentPrint();
+  e.keepOut = new RbCommentPrint();
   e.keepDrop = new RbCommentPrint();
+  // As a new team has them: the passes set them again.
+  e.team.detect = false;
+  e.team.cfgRun = null;
+  e.team.cfgNoFix = null;
   if (n < 0 || n > src.length) {
     fault();
     return false;
   }
-  const cfg = rbConfigFor(path);
+  const cfg = rbConfigFor(path, e.cfgs);
   if (!cfg.ok) {
     e.why = `unsupported configuration: ${cfg.why}`;
     return false;

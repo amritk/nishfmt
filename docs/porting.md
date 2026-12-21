@@ -123,7 +123,10 @@ What the 0.45.1 prover credits, learned the hard way:
   Put everything else in more modules under `src/<lang>/`.
 - Each file is formatted with a fresh engine in a region of its own
   (`runJob` in `src/main.ts`), so allocate freely per file. The region is
-  freed afterwards.
+  freed afterwards. C++, Java, Kotlin and Ruby are the exception: the files
+  of a batch share one engine and one region
+  ([design.md](design.md#regions-and-batches)), so their `format<Lang>`
+  starts each file over from what the engine keeps.
 - A port that reads the project around a file (Dart's package config and
   `analysis_options.yaml`, `src/dart/config.ts`) reads it from its
   `format<Lang>`, by the file's path, and caches what it learns in module

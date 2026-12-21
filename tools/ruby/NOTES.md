@@ -131,6 +131,28 @@ is refused, and hold the line the Metrics complexity stage moved:
   (`metrics_complexity_help.ts`) noting nothing in `bad`, which formats the
   file with no pattern.
 
+The files of a Ruby batch (up to 32 files or 16 KB, `RB_BATCH_BYTES` in
+`src/main.ts`) share one `RubyEngine`, and with it an `RbcCache`: each
+directory's configuration is resolved and planned once (`rbcPlan`), and
+each file answers only the plan's relevance steps (Include and Exclude),
+sharing what the steps make with the batch's files that answered the same
+(`rbcApply`). `tests/run.sh` pads each `worker/ruby-params-*` run so that
+the case's files are one worker claim, and so one batch. These pass on
+main (cb14301), where every Ruby file has an engine of its own, and hold
+the line the shared engine moved:
+
+- `worker/ruby-params-leak`: fails on the head with the directory cache
+  keyed by `""` rather than the directory (`rbcDirFor`), a two-line
+  mutation: `b_default.rb` gets the configured directory's `Max: 15`, and
+  its directive becomes redundant.
+- `worker/ruby-params-exclude`: two files below one `.rubocop.yml` whose
+  Metrics/MethodLength `Exclude` names the first. It fails on the head
+  with what a plan makes kept under `""` rather than under the relevance
+  answers (`rbcMadeFor`), a two-line mutation: `a_2_included.rb` gets the
+  excluded file's cops, and its `disable` directive becomes redundant. Its
+  directive is inline, as one with a matching `enable` opts the cop in
+  (`rbConfigOptIn`), which asks the file's relevance again.
+
 ## Corrections that lose words
 
 nishfmt keeps every comment `rubocop -a` would keep, and checks it: each
