@@ -1,0 +1,3 @@
+# swift (repos.txt): 6710 files the reference accepts; those nishfmt writes differently follow
+./apple_swift-collections/Sources/HashTreeCollections/TreeDictionary/TreeDictionary+Values.swift
+./realm_SwiftLint/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedParameterRule.swift
