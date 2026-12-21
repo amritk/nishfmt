@@ -1566,7 +1566,6 @@ const rbcResolveFor = (env: RbcEnv, dir: string): RbcResolved | null => {
   return cfg.ok ? rc : null;
 };
 
-/** The configuration `rubocop -a` reads for the file at `path` (relative to the working directory, or absolute). */
 /**
  * What rbConfigFor keeps between the files of one batch (RubyEngine.cfgs):
  * the working directory and the default tables (RbcEnv), and each
