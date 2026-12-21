@@ -74,8 +74,12 @@ ends the run.
 Every language formats in a Nish region (`regionWith`) that is freed after
 the batch, so a worker's memory does not grow with the files it has
 formatted. C++, Java and Kotlin share one engine across a batch of up to 32
-files or 1 MB, so its arrays grow once rather than once a file; the other
-languages take one file a batch. A file whose name no language claims (one
+files or 1 MB, so its arrays grow once rather than once a file. Ruby shares
+one across a batch of up to 32 files or 16 KB, so that its cops, and each
+directory's RuboCop configuration (`RbcCache` in `src/ruby/config.ts`), are
+made once a batch rather than once a file; its batches stop sooner because a
+file's passes hold their memory until the batch ends (`RB_BATCH_BYTES` in
+`src/main.ts`). The other languages take one file a batch. A file whose name no language claims (one
 named on the command line) is formatted as C++. A formatter that cannot handle a file
 answers `false`, and the file is left as it was and counted as skipped:
 nishfmt never writes output it is not sure of.

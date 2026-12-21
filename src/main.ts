@@ -212,6 +212,13 @@ const usage = (): string =>
 /** Files formatted in one region: up to this many, or until this many bytes were read. */
 const BATCH_FILES: i32 = 32;
 const BATCH_BYTES: i32 = 1048576;
+/**
+ * A Ruby batch ends once this many bytes were read: each file's passes hold
+ * their memory until the batch ends, up to about 2.5 KB a byte of source
+ * (210 MiB for the 86316 bytes of fastlane_core/spec/itunes_transporter_spec.rb
+ * in the second corpus), so a worker's peak stays near its largest file's.
+ */
+const RB_BATCH_BYTES: i32 = 16384;
 /** The length of Job.res, two slots a file: 2 * BATCH_FILES. */
 const BATCH_RES: i32 = 64;
 /** Added to a file's result (Job.res) when it fails the run, as a Ruby file `rubocop -a` exits non-zero on does. */
@@ -220,8 +227,9 @@ const RES_FAILED: i32 = 16;
 /**
  * Files in one language to format in a region of their own: what goes in,
  * and the numbers that come out. C++, Kotlin and Java files share one engine
- * across a batch, so its arrays grow once rather than once a file; the other
- * languages take one file a batch.
+ * across a batch, so its arrays grow once rather than once a file, and Ruby
+ * files share one so its cops and configurations are made once a batch; the
+ * other languages take one file a batch.
  */
 class Job {
   paths: string[];
@@ -302,7 +310,20 @@ class JobEngines {
   cpp: CppEngine | null = null;
   kotlin: KotlinEngine | null = null;
   java: JavaEngine | null = null;
+  ruby: RubyEngine | null = null;
 }
+
+/** The batch's Ruby engine, made for its first Ruby file. */
+const rubyEngine = (engines: JobEngines): RubyEngine => {
+  const r0 = engines.ruby;
+  if (r0 !== null) {
+    return r0;
+  }
+  const fresh = new RubyEngine();
+  fresh.debug = getenv("FFDEBUG") !== null;
+  engines.ruby = fresh;
+  return fresh;
+};
 
 /**
  * Formats the batch's files, leaving each result in `job.res` and the number
@@ -321,11 +342,12 @@ const runJob = (job: Job): JobRoot => {
   // What the batch has read so far; it only decides when the batch is full,
   // so it stops at BATCH_BYTES. It is 0 for the first file, which always runs.
   let bytes = 0;
+  const limit = job.lang === LANG_RUBY ? RB_BATCH_BYTES : BATCH_BYTES;
   let k = 0;
   // The test hooks (testCrash, testFault), read once a batch.
   const crashOn = getenv("NISHFMT_TEST_CRASH");
   const faultOn = getenv("NISHFMT_TEST_FAULT");
-  while (k < count && bytes < BATCH_BYTES) {
+  while (k < count && bytes < limit) {
     // The engines keep what they are given, so the path is a copy the region
     // allocates; readBytesSync allocates the bytes in the region itself.
     // job.paths holds BATCH_FILES entries, at least the batch's count.
@@ -413,8 +435,7 @@ const runJob = (job: Job): JobRoot => {
       why = `${job.lang === LANG_RUBY ? "Ruby" : "Dart"} is not formatted on Windows yet`;
       fails = job.lang === LANG_RUBY;
     } else if (job.lang === LANG_RUBY) {
-      const r = new RubyEngine();
-      r.debug = getenv("FFDEBUG") !== null;
+      const r = rubyEngine(engines);
       ok = formatRuby(r, path, src, n, out);
       why = r.why;
       fails = r.failed;
@@ -455,6 +476,9 @@ const runJob = (job: Job): JobRoot => {
       ok = false;
       // A Ruby file nishfmt leaves alone is one it cannot vouch for.
       fails = job.lang === LANG_RUBY;
+      // Nor is what the Ruby formatter kept from it: the batch's next file
+      // starts from a new engine.
+      engines.ruby = null;
     }
     const failBit = fails ? RES_FAILED : 0;
     if (!ok) {
@@ -545,7 +569,8 @@ const testFault = (path: string, suffix: string | null): void => {
 };
 
 /** Whether files of a language share an engine within a batch. */
-const batches = (lang: i32): boolean => lang === LANG_CPP || lang === LANG_KOTLIN || lang === LANG_JAVA;
+const batches = (lang: i32): boolean =>
+  lang === LANG_CPP || lang === LANG_KOTLIN || lang === LANG_JAVA || lang === LANG_RUBY;
 
 /**
  * The language a file is formatted as: its own, or C++ for a name no

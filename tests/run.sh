@@ -567,7 +567,10 @@ fi
 # `rubocop -a` does on each: an offense a parameter's value decides would
 # fail it. Each input is its .expected, which a parameter leaked from an
 # earlier file changes (the loop over tests/cases/worker/ above, with no
-# configuration, skips them).
+# configuration, skips them). Files padding the run after them, 15 for each
+# of the case's, make the case's files the worker's first claim (a sixteenth
+# of the list, chunkEnd in src/main.ts), so that they share one batch and
+# its Ruby engine, as a project's files do.
 for dir in "$here"/cases/worker/ruby-params-*/; do
   [ -d "$dir" ] || continue
   [ "$windows" -eq 1 ] && continue
@@ -582,8 +585,13 @@ for dir in "$here"/cases/worker/ruby-params-*/; do
     cp "$src" "$work/rbseq/$sub/"
     files+=("$work/rbseq/$sub/$file")
   done
+  pads=()
+  for ((p = ${#files[@]}; p < 16 * ${#files[@]}; p++)); do
+    printf '# frozen_string_literal: true\n\nputs %d\n' "$p" > "$work/rbseq/def/zz_pad_$p.rb"
+    pads+=("$work/rbseq/def/zz_pad_$p.rb")
+  done
   st=0
-  "$bin" -i -j 1 "${files[@]}" > "$work/rbseq.log" 2>&1 || st=$?
+  "$bin" -i -j 1 "${files[@]}" "${pads[@]}" > "$work/rbseq.log" 2>&1 || st=$?
   ok=1
   if [ "$st" -ne 0 ]; then
     ok=0
