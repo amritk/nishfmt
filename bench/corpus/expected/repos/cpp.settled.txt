@@ -1,0 +1,9 @@
+# cpp (repos.txt): those nishfmt writes differently from clang-format's settled output
+./opencv_opencv/3rdparty/harfbuzz/src/hb-algs.hh
+./opencv_opencv/3rdparty/mlas/lib/loongarch64/FgemmKernelLasxCommon.h
+./opencv_opencv/3rdparty/mlas/lib/loongarch64/FgemmKernelLsxCommon.h
+./opencv_opencv/3rdparty/mlas/lib/x86_64/FgemmKernelCommon.h
+./opencv_opencv/3rdparty/mlas/lib/x86_64/FgemmKernelSse2Common.h
+./opencv_opencv/hal/carotene/hal/tegra_hal.hpp
+./opencv_opencv/modules/core/src/minmax.simd.hpp
+./opencv_opencv/modules/dnn/src/layers/cpu_kernels/conv2_kernels.simd.hpp

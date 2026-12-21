@@ -314,8 +314,9 @@ the summary counts it as `skipped 3 (1 faulted)`.
 
 `npm test` runs the regression cases in `tests/cases/`: each formats to its
 `.expected` file, the reference tool's output, and formatting the expected
-file leaves it unchanged. `npm run lint` runs biome, and the corpus gates in
-[Benchmarks](docs/benchmarks.md) check every language against its reference.
+file leaves it unchanged. `npm run lint` runs biome, and the corpus gate in
+[Benchmarks](docs/benchmarks.md#the-corpus-gate), which CI runs on every push,
+checks every language against its reference.
 The rules for working in this repository are in [CLAUDE.md](CLAUDE.md).
 
 ## License

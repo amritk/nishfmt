@@ -156,7 +156,8 @@ What the 0.45.1 prover credits, learned the hard way:
 dist/<lang>dev file > out                                   # prints the result; exit 1 = skipped
 diff out <(reference command < file)
 npm run build                                               # the whole binary: ~2 minutes
-bash bench/corpus/cmp.sh dist/nishfmt <lang>                # the corpus gate
+bash bench/corpus/cmp.sh dist/nishfmt <lang>                # the files that differ from the reference
+bash bench/corpus/gate.sh check dist/nishfmt <lang>         # the corpus gate CI runs
 ```
 
 The corpus for each language is `bench/work/corpus/<lang>/raw` (sources

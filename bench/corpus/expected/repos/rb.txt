@@ -1,0 +1,7 @@
+# rb (repos.txt): 1999 files the reference accepts; those nishfmt writes differently follow
+./Homebrew_brew/Library/Homebrew/bundle/brew_services.rb
+./Homebrew_brew/Library/Homebrew/extend/os/mac/sandbox.rb
+./Homebrew_brew/Library/Homebrew/system_command.rb
+./Homebrew_brew/Library/Homebrew/test/formula_spec.rb
+./rubocop_rubocop/lib/rubocop/cop/base.rb
+./rubocop_rubocop/spec/rubocop/rake_task_spec.rb

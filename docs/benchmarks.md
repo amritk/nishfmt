@@ -106,14 +106,21 @@ of 10343 ([below](#c-one-run-and-the-settled-output)).
 | Dart, `dart4` (3.7, 3.8, 3.12) | 8663 | 8663 |
 | Dart, `dart5` (a package at 3.8) | 8571 | 8571 |
 | Dart, `dart6` (every version) | 7849 | 7849 |
-| Swift | 6707 | 6707 |
+| Swift | 6710 | 6708 |
 | Rust | 8321 | 8320 |
 | Rust, `rust2` (other configs first) | 8321 | 8321 |
 | Ruby | 1999 | 1993 |
 
 The 8 C++ files left are described in [C++](cpp.md#results-by-repository).
-Swift counts 6707 files where it counted 6710: rebuilt at the same commits on
-2026-11-25, SwiftFormat 0.64.7 rejects 5 of the 6712 files, not 2.
+SwiftFormat 0.64.7 rejects 2 of the 6712 Swift files. It also gives each
+rule 1 s and 1 ms a token, which its command line cannot change, so a busy
+machine sees some files time out (three concurrent runs here lost 40 to 46
+files each; a rebuild on 2026-11-25 counted 6707, likely the same cause).
+`mk.sh swift` now formats each file that timed out again alone, up to three
+times. The 2 files nishfmt writes differently are ones
+where SwiftFormat drops comments that nishfmt keeps
+(`TreeDictionary+Values.swift` in swift-collections, and SwiftLint's
+`UnusedParameterRule.swift`); measured on 2026-12-21 at main cb14301.
 The 6 Ruby files left each turn on, with a directive comment, a cop RuboCop
 does not enable by default (`Naming/PredicateMethod` in two,
 `Style/FileOpen`, `Lint/EmptyBlock`, `Layout/ClassStructure`,
@@ -188,6 +195,44 @@ bash bench/corpus/cmp.sh dist/nishfmt java
 differ are in `bench/work/out/<lang>/differ.txt` (or `$WORK/<lang>`) and
 their diffs in `all.diff`. Every change to a formatter is checked against
 every corpus: a file that matched before must still match.
+
+## The corpus gate
+
+CI's `corpus` job runs that check on every push, one job per language, and
+`ci-gate` waits for it. `bench/corpus/gate.sh` drives it:
+
+```bash
+bash bench/corpus/tools.sh rust             # the pinned reference tools, into bench/work/tools
+bash bench/corpus/gate.sh build rust        # fetch, then every corpus of the language
+bash bench/corpus/gate.sh check dist/nishfmt rust
+```
+
+A language's corpora are its corpus of each repository list and, from the
+first, the harder ones [above](#building-a-corpus) (`rust2`, `dart2` to
+`dart6`, `cs2`). `bench/corpus/expected/repos/<corpus>.txt` (and
+`repos2/`) records how many files the reference accepts and which of them
+nishfmt writes differently; for C++, `cpp.txt` is against one clang-format
+run and `cpp.settled.txt` against the settled output. `check` fails when
+either moves, in either direction: a file that now differs is a regression,
+and one that now matches is recorded so it cannot slip back. When the change
+is meant, `gate.sh check dist/nishfmt <lang> --update` rewrites the files to
+commit; a failed CI job also uploads them, as `gate.txt` (and
+`gate-settled.txt`) in each corpus's directory of its `corpus-<lang>`
+artifact, beside `differ.txt` and `all.diff`.
+
+`tools.sh` installs each tool at the version the table at the top names and
+checks it: the downloads against their SHA-256, each tool against the
+version it prints, and RuboCop with every gem it loads at a fixed version
+(its own version leaves `rubocop-ast` and `parser` free). The runtimes come
+from the machine; CI installs the latest JDK 21, Ruby 3.3 and .NET 10
+patches. The job caches the built corpora under `gate.sh key <lang>`, a hash
+of the language's repository lines, `fetch.sh`, `mk.sh`, the versions in
+`tools.sh` (between `versions: begin` and `versions: end`), the part of
+`gate.sh` between `build: begin` and `build: end`, and its derived corpora's
+scripts, so changing any of them rebuilds that language's references on the
+next run. A cold build on a 4-core machine took from about
+3 minutes (C#, Rust) to about 14 (C++, Kotlin), as measured for this
+gate's first records.
 
 ## Timing
 
