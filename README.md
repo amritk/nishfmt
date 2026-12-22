@@ -217,7 +217,7 @@ nishfmt --check src/    # list the files that would change; exit 1 if any
 <!-- x-release-please-start-version -->
 ```text
 $ nishfmt --version
-nishfmt 0.7.1
+nishfmt 0.8.0
 ```
 <!-- x-release-please-end -->
 
