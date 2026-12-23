@@ -65,7 +65,14 @@
 //   the branch's body in braces whatever its delimiters;
 // - a `macro_rules!` rule's body `( .. )` or `[ .. ]` is `{ .. }`, which
 //   rustfmt writes for every rule it formats (MacroBranch::rewrite), and
-//   which rustc expands the same.
+//   which rustc expands the same;
+// - the `|` that starts a pattern, where rustc's parse_pat_allow_top_alt
+//   takes one, is not code: a `let`'s or `for`'s pattern, an element of a
+//   tuple, slice or tuple struct pattern, a struct pattern's field after its
+//   `:` (markVerts tells it from a closure's `|`);
+// - the `+` after the last of a list of bounds, and the `:` of an empty one
+//   (`<T:>`, `trait A: {}`, `type X: ;`), are not code. The `:` of a where
+//   predicate or an associated type's bound (`Iterator<Item:>`) is.
 //
 // And in the tokens themselves: a float after `.` (`x.0.1`) is the tuple
 // indexes rustc reads it as (`x.0 .1`); a quoted literal leaves out the
@@ -93,6 +100,7 @@ import {
   KW_CRATE,
   KW_DEFAULT,
   KW_DO,
+  KW_DYN,
   KW_ELSE,
   KW_ENUM,
   KW_EXTERN,
@@ -120,6 +128,7 @@ import {
   KW_TRAIT,
   KW_TRUE,
   KW_TRY,
+  KW_TYPE,
   KW_UNDERSCORE,
   KW_UNION,
   KW_UNSAFE,
@@ -1121,6 +1130,9 @@ class RsCodeWalk {
   // For each token, 1 where it is the `}` that ends a statement or a match
   // arm's body (stmtEnd), which a `(` after it does not call.
   ends: i32[];
+  // For each token, 1 where it is the `|` that starts a pattern (markVerts);
+  // empty until there is one.
+  verts: i32[] = [];
   constructor(x: RsCodeToks, p: RsCodePrint, skip: RsCodeSkip) {
     this.x = x;
     this.p = p;
@@ -1313,8 +1325,7 @@ class RsCodeWalk {
       // A block's or a struct literal's end, but a statement's (stmtEnd):
       // a block-like expression statement, an item or a braced macro call
       // ends at its `}`, and a match arm's block-like body does.
-      const ends = this.ends;
-      return !(p >= 0 && p < ends.length && ends[p] !== 0);
+      return !this.endsAt(p);
     }
     if (kp === 41) {
       // A call's or a group's end, but a visibility's `pub(..)`, which a
@@ -1395,25 +1406,39 @@ class RsCodeWalk {
     if (kq === 45 || kq === 61) {
       return false;
     }
+    const o = this.angleOpen(p, 0);
+    const kb = this.kAt(sub32(o, 1));
+    if (o < 0) {
+      return false;
+    }
+    if (kb === 58 && this.kAt(sub32(o, 2)) === 58) {
+      return true;
+    }
+    const w = this.nameKw(sub32(o, 1));
+    return w === KW_FN || w === KW_STRUCT;
+  }
+
+  /** The `<` from `a` that the generics' `>` at `p` closes, past the groups between them, or -1. */
+  angleOpen(p: i32, a: i32): i32 {
     let d = 1;
     let i = sub32(p, 1);
-    while (i >= 0) {
+    while (i >= a) {
       const k = this.kAt(i);
       if (k === 41 || k === 93 || k === 125) {
         const q = this.mAt(i);
         if (q < 0 || q >= i) {
-          return false;
+          return -1;
         }
         i = sub32(q, 1);
         continue;
       }
       if (k === 40 || k === 91 || k === 123 || k === 59 || k === 0) {
-        return false;
+        return -1;
       }
       if (k === 62) {
         const kb = this.kAt(sub32(i, 1));
         if (kb === 61) {
-          return false;
+          return -1;
         }
         if (kb !== 45 && d < 2147483647) {
           d = add32(d, 1);
@@ -1421,17 +1446,314 @@ class RsCodeWalk {
       } else if (k === 60) {
         d = sub32(d, 1);
         if (d === 0) {
-          const kb = this.kAt(sub32(i, 1));
-          if (kb === 58 && this.kAt(sub32(i, 2)) === 58) {
-            return true;
-          }
-          const w = this.kwAt(sub32(i, 2));
-          return kb === EK_IDENT && (w === KW_FN || w === KW_STRUCT);
+          return i;
         }
       }
       i = sub32(i, 1);
     }
+    return -1;
+  }
+
+  /** The keyword before the name at `i` (`fn f`, or `fn $f` in a macro's body), or -1. */
+  nameKw(i: i32): i32 {
+    if (this.kAt(i) !== EK_IDENT) {
+      return -1;
+    }
+    const q = sub32(i, 1);
+    return this.kwAt(this.kAt(q) === 36 ? sub32(q, 1) : q);
+  }
+
+  /** The keyword of the item whose name, and generics if any, end before the `:` at `c`: `trait A<T>:`, or -1. */
+  headerKw(c: i32, a: i32): i32 {
+    let j = sub32(c, 1);
+    if (this.angleClose(j)) {
+      j = sub32(this.angleOpen(j, a), 1);
+    }
+    return this.nameKw(j);
+  }
+
+  /**
+   * Whether the `:` at `c` follows a param's name in the generics of an item,
+   * an impl or a `for<..>`, rather than a where predicate's type or the name
+   * of an associated type.
+   */
+  inParams(c: i32, a: i32): boolean {
+    const kn = this.kAt(sub32(c, 1));
+    if (kn !== EK_IDENT && kn !== EK_LIFETIME) {
+      return false;
+    }
+    // (As from a `>` at `c`.)
+    const o = this.angleOpen(c, a);
+    if (o < 0) {
+      return false;
+    }
+    const before = sub32(o, 1);
+    const w = this.kwAt(before);
+    const h = this.nameKw(before);
+    return (
+      w === KW_IMPL ||
+      w === KW_FOR ||
+      h === KW_FN ||
+      h === KW_STRUCT ||
+      h === KW_ENUM ||
+      h === KW_UNION ||
+      h === KW_TRAIT ||
+      h === KW_TYPE
+    );
+  }
+
+  /**
+   * What the bounds that end at `p` follow: the `dyn` or `impl` of a type, or
+   * the `:` after a param, a type or a name; or -1 where the tokens back to
+   * it are not all bounds' (a macro's `$(..)+` has none).
+   */
+  boundsOpen(p: i32, a: i32): i32 {
+    let i = p;
+    while (i >= a) {
+      const k = this.kAt(i);
+      const kb = this.kAt(sub32(i, 1));
+      if (k === 62) {
+        // `->` of `Fn(A) -> B`, or generic args.
+        const o = kb === 45 ? sub32(i, 1) : this.angleClose(i) ? this.angleOpen(i, a) : -1;
+        if (o < 0) {
+          return -1;
+        }
+        i = sub32(o, 1);
+        continue;
+      }
+      if (k === 41 || k === 93) {
+        const q = this.mAt(i);
+        if (q < a || q >= i || this.kAt(sub32(q, 1)) === 36) {
+          return -1;
+        }
+        i = sub32(q, 1);
+        continue;
+      }
+      if (k === 58) {
+        if (kb !== 58) {
+          return i;
+        }
+        i = sub32(i, 2);
+        continue;
+      }
+      if (k === EK_IDENT) {
+        const w = this.kwAt(i);
+        if (w === KW_DYN || w === KW_IMPL) {
+          return i;
+        }
+      } else if (k !== EK_LIFETIME && k !== 43 && k !== 63 && k !== 126 && k !== 36) {
+        return -1;
+      }
+      i = sub32(i, 1);
+    }
+    return -1;
+  }
+
+  /**
+   * Whether the `+` at `i`, in a group's tokens [a, b), ends a list of bounds
+   * (rustc's parse_generic_bounds takes one there): no operand follows it,
+   * and bounds come before it. Before `{` or `=`, which an expression has
+   * after a `+` too (`S { a: b + { c } }`, `a += b`), what the bounds follow
+   * decides.
+   */
+  trailingPlus(i: i32, a: i32, b: i32, inWhere: boolean): boolean {
+    const n = add32(i, 1);
+    const kn = n < b ? this.kAt(n) : 0;
+    if (
+      n < b &&
+      kn !== 44 &&
+      kn !== 62 &&
+      kn !== 59 &&
+      kn !== 61 &&
+      kn !== 123 &&
+      !(kn === EK_IDENT && this.kwAt(n) === KW_WHERE)
+    ) {
+      return false;
+    }
+    const before = sub32(i, 1);
+    const o = this.boundsOpen(before, a);
+    if (o < 0 || o === before) {
+      return false;
+    }
+    if (this.kAt(o) !== 58) {
+      return kn !== 61;
+    }
+    if (kn === 61) {
+      return this.inParams(o, a) || this.headerKw(o, a) === KW_TYPE;
+    }
+    return kn !== 123 || inWhere || this.headerKw(o, a) === KW_TRAIT;
+  }
+
+  /** Whether the `:` at `i`, in a group's tokens [a, b), starts an empty list of bounds that may go without it. */
+  emptyBounds(i: i32, a: i32, b: i32): boolean {
+    const n = add32(i, 1);
+    if (n >= b) {
+      return false;
+    }
+    const kn = this.kAt(n);
+    if (kn === 44 || kn === 62) {
+      return this.inParams(i, a);
+    }
+    if (kn === 61) {
+      return this.inParams(i, a) || this.headerKw(i, a) === KW_TYPE;
+    }
+    if (kn === 59) {
+      return this.headerKw(i, a) === KW_TYPE;
+    }
+    if (kn === 123) {
+      return this.headerKw(i, a) === KW_TRAIT;
+    }
+    if (kn === EK_IDENT && this.kwAt(n) === KW_WHERE) {
+      const w = this.headerKw(i, a);
+      return w === KW_TRAIT || w === KW_TYPE;
+    }
     return false;
+  }
+
+  endsAt(p: i32): boolean {
+    const ends = this.ends;
+    return p >= 0 && p < ends.length && ends[p] !== 0;
+  }
+
+  vertAt(i: i32): boolean {
+    const v = this.verts;
+    return i >= 0 && i < v.length && v[i] !== 0;
+  }
+
+  markVert(i: i32): void {
+    if (this.verts.length === 0) {
+      this.verts = rsZeroI32s(this.x.n);
+    }
+    const v = this.verts;
+    if (i >= 0 && i < v.length) {
+      v[i] = 1;
+    }
+  }
+
+  /**
+   * Marks each `|` that starts a pattern (verts) in the pattern or patterns
+   * from `a`, which end by `b`, at a `;`, `=`, `in` or `if`. With `top`, one
+   * may start the pattern at `a` itself; with `typed`, a `:` at this level
+   * starts a type, up to the next `,`. A pattern holds no closure but in a
+   * macro call's arguments, a const block or generic args, which are left
+   * out, so any other `|` in it is an or-pattern's.
+   */
+  markVerts(a: i32, b: i32, top: boolean, typed: boolean): void {
+    let lead = top;
+    let inType = false;
+    let i = a;
+    while (i < b) {
+      const k = this.kAt(i);
+      const kb = this.kAt(sub32(i, 1));
+      if (k === 40 || k === 91 || k === 123) {
+        const q = this.closeAt(i, b);
+        if (q < 0) {
+          return;
+        }
+        const w = this.kwAt(sub32(i, 1));
+        if (!inType && (k === 123 ? kb === 62 || (kb === EK_IDENT && w !== KW_CONST) : kb !== 33 && kb !== 35)) {
+          this.markVerts(add32(i, 1), q, k !== 123, false);
+        }
+        lead = false;
+        i = add32(q, 1);
+        continue;
+      }
+      if (k === 60) {
+        const q = this.angleEnd(i, b);
+        if (q < 0) {
+          return;
+        }
+        lead = false;
+        i = add32(q, 1);
+        continue;
+      }
+      const w = this.kwAt(i);
+      if (k === 59 || (k === 61 && kb !== 46) || w === KW_IN || w === KW_IF) {
+        return;
+      }
+      if (k === 124 && lead) {
+        this.markVert(i);
+      }
+      lead = false;
+      if (k === 44) {
+        if (top && typed) {
+          return; // (No `let` pattern has one.)
+        }
+        inType = false;
+        lead = !typed;
+      } else if (k === 58 && kb !== 58 && this.kAt(add32(i, 1)) !== 58) {
+        inType = typed;
+        lead = !typed;
+      }
+      i++;
+    }
+  }
+
+  /** Whether the token at `p` ends an operand, so that a `|` after it is an operator (or an or-pattern's). */
+  operandEnd(p: i32): boolean {
+    const k = this.kAt(p);
+    if (k === 125) {
+      return !this.endsAt(p);
+    }
+    return (
+      k === 41 ||
+      k === 93 ||
+      k === 63 ||
+      k === EK_LIT ||
+      this.angleClose(p) ||
+      (k === EK_IDENT && (this.operandName(p) || this.kwAt(p) === KW_UNDERSCORE))
+    );
+  }
+
+  /**
+   * Marks the patterns that token `i` starts, before `b`: a `let`'s, a `for`
+   * loop's, a fn's params', or a closure's between its `|`s; or token `i`
+   * itself, a `|` where an operand starts that no other closes. Answers a
+   * closure's closing `|`, or the second of `||`, else -1.
+   */
+  markPatterns(i: i32, b: i32, prev: i32): i32 {
+    const n = add32(i, 1);
+    const w = this.kwAt(i);
+    if (w === KW_LET) {
+      this.markVerts(n, b, true, true);
+    } else if (w === KW_FOR) {
+      // (Not `impl T for S`, nor a `for<..>` binder.)
+      if (this.kAt(n) !== 60 && (prev < 0 || !this.operandEnd(prev))) {
+        const e = this.inAt(n, b);
+        if (e >= 0) {
+          this.markVerts(n, e, true, false);
+        }
+      }
+    } else if (w === KW_FN) {
+      let o = add32(n, this.kAt(n) === 36 ? 2 : 1);
+      if (this.kAt(o) === 60) {
+        o = add32(this.angleEnd(o, b), 1);
+      }
+      const c = o > n && this.kAt(o) === 40 ? this.closeAt(o, b) : -1;
+      if (c >= 0) {
+        this.markVerts(add32(o, 1), c, false, true);
+      }
+    } else if (this.kAt(i) === 124) {
+      if (this.kAt(n) === 124) {
+        return n;
+      }
+      if (prev < 0 || !this.operandEnd(prev)) {
+        let j = n;
+        while (j < b && this.kAt(j) !== 124) {
+          const q = this.closeAt(j, b);
+          j = add32(q > j ? q : j, 1);
+        }
+        if (j < b) {
+          this.markVerts(n, j, false, true);
+          return j;
+        }
+        if (n < b) {
+          // No `|` closes it: a pattern in a macro call's arguments.
+          this.markVert(i);
+        }
+      }
+    }
+    return -1;
   }
 
   /** The token that closes the group opened at `o`, before `b`, or -1. */
@@ -2497,8 +2819,12 @@ class RsCodeWalk {
     let c = c0;
     const group = gk === GK_PAREN && !this.callLike(o);
     if (group) {
-      while (this.kAt(add32(o, 1)) === 40 && this.mAt(add32(o, 1)) === sub32(c, 1)) {
-        o = add32(o, 1);
+      for (;;) {
+        const inner = add32(o, this.vertAt(add32(o, 1)) ? 2 : 1);
+        if (this.kAt(inner) !== 40 || this.mAt(inner) !== sub32(c, 1)) {
+          break;
+        }
+        o = inner;
         c = sub32(c, 1);
       }
     }
@@ -2541,7 +2867,7 @@ class RsCodeWalk {
         }
         // (A trailing comma before `>` or `|` is not counted: it may go.)
         const nk = this.kAt(add32(i, 1));
-        if (k === 44 && commas < 2 && nk !== 62 && nk !== 124) {
+        if (k === 44 && commas < 2 && nk !== 62 && (nk !== 124 || this.vertAt(add32(i, 1)))) {
           commas++;
         }
         i++;
@@ -2584,10 +2910,34 @@ class RsCodeWalk {
     let inWhere = false;
     let matchOpen = -1;
     let rulesOpen = -1;
+    // The patterns' leading `|`s (markVerts) are read in the full comparison
+    // only: rsKeptCode's shortcut leaves a file that has one to it, and costs
+    // the others nothing. Before `barEnd` a closure's params go on.
+    const full = this.mode === 0; // WM_ALL
+    let barEnd = -1;
+    let armStart = gk === GK_MATCH;
     let i = a;
     while (i < b) {
       const k = this.kAt(i);
       const kp = prev >= 0 ? this.kAt(prev) : 0;
+      if (full) {
+        if (gk === GK_MATCH && kp === 125 && k !== 44 && this.endsAt(prev)) {
+          armStart = true;
+        }
+        if (armStart) {
+          this.markVerts(this.pastOuterAttrs(i, b), b, true, false);
+          armStart = false;
+        }
+        if (i > barEnd && (k === EK_IDENT || (k === 124 && !this.vertAt(i)))) {
+          const e = this.markPatterns(i, b, prev);
+          barEnd = e > barEnd ? e : barEnd;
+        }
+        if (this.vertAt(i)) {
+          prev = i;
+          i++;
+          continue;
+        }
+      }
       const atStart = prev < 0 || kp === 59 || kp === 125 || kp === EK_DOC_INNER || this.innerAttrEnd(prev);
       if (
         stmts &&
@@ -2620,12 +2970,17 @@ class RsCodeWalk {
         }
         if (nextSep >= 0 && nextSep < seps.length && seps[nextSep] === i) {
           drop = true;
+          armStart = true;
         }
         if (add32(i, 1) === b) {
           drop = drop || !tupleComma;
         } else {
           const nk = this.kAt(add32(i, 1));
-          drop = drop || nk === 62 || nk === 124 || (inWhere && (nk === 123 || nk === 59 || nk === 61));
+          drop =
+            drop ||
+            nk === 62 ||
+            (nk === 124 && !this.vertAt(add32(i, 1))) ||
+            (inWhere && (nk === 123 || nk === 59 || nk === 61));
         }
         if (!drop) {
           this.emit(i);
@@ -2670,6 +3025,14 @@ class RsCodeWalk {
         // `::<` and `::(`: rustfmt writes a type path's generic args without the `::`.
         prev = add32(i, 1);
         i = add32(i, 2);
+        continue;
+      }
+      if (
+        (k === 43 && this.trailingPlus(i, a, b, inWhere)) ||
+        (k === 58 && kp !== 58 && this.kAt(add32(i, 1)) !== 58 && this.emptyBounds(i, a, b))
+      ) {
+        prev = i;
+        i++;
         continue;
       }
       if (k === 126 && this.kwAt(add32(i, 1)) === KW_CONST && add32(i, 1) < b) {

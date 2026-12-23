@@ -124,6 +124,7 @@ import {
   rsFnHeaderStr,
   rsFormatExtern,
   rsFormatVisibility,
+  rsHasInnerAttrs,
   rsIdentStr,
   rsIsAttributesExtendable,
   rsLastLineContainsSingleLineComment,
@@ -312,6 +313,14 @@ export const rsFormatForeignMod = (v: RsVisitor, item: i32): void => {
     v.formatMissingNoIndent(sub32(hi, 1));
     v.blockUnindent();
     v.pushStr(v.indentStr());
+  } else if (rsHasInnerAttrs(ast, item)) {
+    // rustfmt drops the inner attributes of a block with no items; nishfmt
+    // writes them as an impl's with items.
+    v.lastPos = add32(add32(lo, bracePos), 1);
+    v.blockIndent();
+    v.visitAttrs(item, true);
+    v.blockUnindent();
+    v.pushStr(v.indentStrNl());
   }
   v.pushStr("}");
   v.lastPos = hi;
@@ -2015,9 +2024,13 @@ export const rsFormatImpl = (ctx: RsCtx, item: i32, bi: i32, al: i32): string | 
     return null;
   }
   const openPos = add32(op, 1);
+  // rustfmt drops the inner attributes of an impl with no items; nishfmt
+  // writes them as in one with items.
+  const hasInner = rsHasInnerAttrs(ast, item);
   if (
     !rsContainsComment(rsCut(snippet, openPos, toI32(snippet.length))) &&
     ni === 0 &&
+    !hasInner &&
     rsNLn(ast, w) === 1 &&
     !rsHasByte(result, 10)
   ) {
@@ -2053,6 +2066,7 @@ export const rsFormatImpl = (ctx: RsCtx, item: i32, bi: i32, al: i32): string | 
   // is_impl_single_line.
   if (
     ni === 0 &&
+    !hasInner &&
     !rsHasByte(result, 10) &&
     add32(toI32(result.length), toI32(whereStr.length)) <= cfg.maxWidth &&
     !rsContainsComment(rsCut(snippet, openPos, toI32(snippet.length)))
@@ -2093,7 +2107,7 @@ export const rsFormatImpl = (ctx: RsCtx, item: i32, bi: i32, al: i32): string | 
     ctx.f.why = "reuse impl with a block";
     return null;
   }
-  if (ni > 0 || rsContainsComment(rsCut(sn2, openPos2, toI32(sn2.length)))) {
+  if (ni > 0 || hasInner || rsContainsComment(rsCut(sn2, openPos2, toI32(sn2.length)))) {
     const sub = new RsVisitor(ctx.f);
     sub.bi = add32(bi, cfg.tabSpaces);
     sub.al = 0;
@@ -2293,12 +2307,15 @@ export const rsFormatTrait = (ctx: RsCtx, item: i32, bi: i32, al: i32): string |
   }
   const openPos = add32(op, 1);
   const restHasComment = rsContainsComment(rsCut(sn, openPos, toI32(sn.length)));
+  // rustfmt drops the inner attributes of a trait with no items; nishfmt
+  // writes them as an impl's with items.
+  const onlyInner = ni === 0 && !restHasComment && rsHasInnerAttrs(ast, item);
   if (
     rsLastLineContainsSingleLineComment(result) ||
     add32(rsLastLineWidth(result, cfg.tabSpaces), 2) > ctx.budget(add32(bi, al))
   ) {
     result = result + rsIndentStrNl(cfg, bi, al);
-  } else if (ni === 0 && !rsHasByte(result, 10) && !restHasComment) {
+  } else if (ni === 0 && !onlyInner && !rsHasByte(result, 10) && !restHasComment) {
     return result + " {}";
   } else if (rsHasByte(result, 10) || (rsNLn(ast, w) > 0 && ni > 0)) {
     result = result + rsIndentStrNl(cfg, bi, al);
@@ -2307,11 +2324,14 @@ export const rsFormatTrait = (ctx: RsCtx, item: i32, bi: i32, al: i32): string |
   }
   result = result + "{";
   const outer = rsIndentStrNl(cfg, bi, 0);
-  if (ni > 0 || restHasComment) {
+  if (ni > 0 || restHasComment || onlyInner) {
     const sub = new RsVisitor(ctx.f);
     sub.bi = add32(bi, cfg.tabSpaces);
     sub.al = 0;
     sub.lastPos = add32(blockLo, openPos);
+    if (onlyInner) {
+      sub.visitAttrs(item, true);
+    }
     for (let i = 0; i < ni; i++) {
       sub.visitAssocItem(ast.kid(item, i));
     }

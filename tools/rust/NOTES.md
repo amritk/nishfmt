@@ -148,6 +148,9 @@ outputs changes.
 | writes a trait's header again after a comment before its name (rustfmt#6160), or drops a comment after its generics | `items.ts` `rsFormatTrait` (kept as written) | `kept_trait_header_comment` | duplicates or drops again |
 | drops a comment among a struct field's visibility, name and `:` (rustfmt#6551) | `items.ts` `rsRewriteStructField` (the struct kept as written) | `kept_struct_field_comment` | drops it again |
 | drops a comment after the visibility of a fn, mod, use, type alias or trait alias | `visitor.ts` `pushRewrite`, `formatMod`; `items.ts` `visitFn` (the header kept as written) | `kept_item_header_comment` | drops it again |
+| drops the inner attributes of an impl, trait, extern block or match with nothing else in it | `items.ts` `rsFormatImpl`, `rsFormatTrait`, `rsFormatForeignMod`; `matches.ts` `rsRewriteMatch` (written as with items or arms) | `kept_inner_attrs_no_items` | drops them again |
+| writes a where predicate `'a:` without its `:`, which does not parse | `types.ts` `rsRewriteWherePred` | `kept_where_lifetime_colon` | drops it again |
+| drops an empty comment (`//`, `/**/`) where it keeps a statement or static as written for any other: `changed_comment_content` compares what the comments say | `comment.ts` `rsRecoverCommentRemoved` (kept as written) | `kept_empty_comment` | drops it again |
 
 Bug or intended: none of these is documented as intended. Most are
 rustfmt bugs, five with an upstream issue (rustfmt#6160, #6267, #6551 and
@@ -213,7 +216,9 @@ around a receiver ending in `.` or `..` and around a bound that starts a
 bare trait object; `#[derive]` merging; `extern` as `extern "C"`, and an
 ABI string as the plain string of its value; a one-branch macro 2.0 as
 its braced form; a `macro_rules!` rule's `( .. )` or `[ .. ]` body as
-`{ .. }`;
+`{ .. }`; the `|` a pattern starts with; the `+` after the last bound and
+the `:` of an empty list of bounds, but a where predicate's or an
+associated type's;
 `pub(in crate)` as `pub(crate)`; `<>`, `::<>` and the `::` of `::<` and
 `::(`; `~const` as `[const]`; `r#` on a name that is not reserved; a tuple
 index float `x.0.1` as `x.0 .1`; the indentation after a `\` line
@@ -228,7 +233,9 @@ prints depends on nothing else, and writes a marker for it; the input's
 walk leaves out the same groups when it reaches them with the same kind,
 and compares its print with the output's as it goes. Prints that differ
 are made again in full and compared, so a difference the shortcut cannot
-vouch for gets the full comparison's answer. The comments come from the
+vouch for gets the full comparison's answer. A pattern's leading `|` is
+allowed in that full comparison only, since telling it from a closure's takes
+the pattern around the group (`markVerts`). The comments come from the
 lexer (`RsTokens.cs`), compared in order before as a multiset.
 
 Over `bench/work/corpus/rust` and `rust2`, the inputs and the references,
@@ -264,6 +271,10 @@ mutation removing it, run on the dev driver:
 | an ABI string by its value | `raw_derive_abi_escapes`, `abi_string_kept_unplain` |
 | a one-branch macro 2.0 in its braced form | `macros2` |
 | a `macro_rules!` rule's `( .. )` or `[ .. ]` body as `{ .. }` | `macro_rules_paren_bodies` |
+| a pattern's leading `\|` | `samecode_leading_verts` |
+| the `+` after the last bound, the `:` of no bounds | `samecode_empty_bounds` |
+| the list after `fn $name<..>` and `struct $name<..>` | `samecode_dollar_fn_generics` |
+| blank lines before a frontmatter | `frontmatter_blank_lines_before` |
 | `pub(in crate)` as `pub(crate)` | `samecode_pub_in` |
 | `<>` | `samecode_empty_generics` |
 | the `::` of `::<` | `generic_arg_constraints` |
@@ -279,7 +290,9 @@ mutation removing it, run on the dev driver:
 The `samecode_*` cases pass on main 4bf1edc too: each guards the line the
 check draws, not a fix. `samecode_unit_attrs` and `samecode_call_args`
 fail on the binary before their fix (built from 5843dce), which reported
-a formatter fault on each.
+a formatter fault on each, as `samecode_leading_verts`,
+`samecode_empty_bounds`, `samecode_dollar_fn_generics` and
+`frontmatter_blank_lines_before` do on main 93a1d90.
 
 Whether a `(` opens a list (a call's arguments, a tuple struct's fields, a
 fn's parameters) or a parenthesized expression or tuple decides whether a
@@ -1089,7 +1102,10 @@ None of these occur in the two corpora.
 
 ## Known differences
 
-One on the corpora, on purpose: cargo's
+Three on the corpora, on purpose (see "Code rustfmt changes"). In `repos2`,
+rust-analyzer's `parser/inline/ok/assoc_item_list_inner_attrs.rs` keeps the
+`#![attr]` of an empty impl, and its `parser/ok/0035_weird_exprs.rs` an empty
+`//` and the `::<>` of a macro's argument. In `repos`, cargo's
 `tests/testsuite/script/rustc_fixtures/content-contains-whitespace.rs`,
 whose frontmatter has `https://` that rustfmt writes as `https: //` and
 nishfmt keeps (see "Code rustfmt changes"; in `rust2` the input already

@@ -409,7 +409,13 @@ export const rsRewriteWherePred = (ctx: RsCtx, p: i32, shape: RsShape): string |
     const lhs = binder !== null ? `for<${binder}> ${ts}:` : `${ts}:`;
     pred = rsRewriteAssignRhs(ctx, lhs, atI32(ast.b, p), RHS_BOUNDS, shape);
   } else if (k === N_WPRED_REGION) {
-    pred = rewriteBoundedLifetime(ctx, atI32(ast.d, p), atI32(ast.b, p), shape);
+    const bounds = atI32(ast.b, p);
+    pred = rewriteBoundedLifetime(ctx, atI32(ast.d, p), bounds, shape);
+    // rustfmt writes `'a:` without its `:`, which does not parse in a where
+    // clause; nishfmt keeps it, as `T:` is written.
+    if (pred !== null && (bounds < 0 || atI32(ast.ln, bounds) === 0)) {
+      pred = pred + ":";
+    }
   } else if (k === N_WPRED_EQ) {
     ctx.unsupported("where equality predicate");
     return null;

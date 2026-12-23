@@ -455,6 +455,17 @@ export const rsHasOuterAttrs = (ast: RsAst, n: i32): boolean => {
   return false;
 };
 
+/** Whether node `n` has inner attributes. */
+export const rsHasInnerAttrs = (ast: RsAst, n: i32): boolean => {
+  const na = atI32(ast.atn, n);
+  for (let i = 0; i < na; i++) {
+    if ((atI32(ast.fl, ast.attr(n, i)) & AT_INNER) !== 0) {
+      return true;
+    }
+  }
+  return false;
+};
+
 /** The first outer attribute of `n`, or -1. */
 export const rsFirstOuterAttr = (ast: RsAst, n: i32): i32 => {
   const na = atI32(ast.atn, n);

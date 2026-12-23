@@ -134,7 +134,7 @@ with nish 0.64.0, against RuboCop on Ruby 3.3.6 and 3.3.14.
 On the second corpus, `repos2.txt`, every language measured on 2026-11-20
 at main 0d672fc, except C++, measured again on 2026-11-26 (against the
 settled output, of the 13901 files that settle; against one run, 13817 of
-13902):
+13902), and Rust, on 2026-12-23 (against rustfmt 1.11.0):
 
 | Corpus | Files | Identical |
 | --- | ---: | ---: |
@@ -144,12 +144,13 @@ settled output, of the 13901 files that settle; against one run, 13817 of
 | C# | 18673 | 18673 |
 | Dart, tall style | 10675 | 10675 |
 | Swift | 2140 | 2140 |
-| Rust | 3606 | 3606 |
+| Rust | 3604 | 3602 |
 | Ruby | 2000 | 2000 |
 
 The README's table stays on the first corpus; the second is a check that
-the ports hold on code they were not developed against. Only C++ has files
-left, described in [C++](cpp.md#results-by-repository).
+the ports hold on code they were not developed against. C++ has files left,
+described in [C++](cpp.md#results-by-repository), and Rust two, whose code
+rustfmt would change (`tools/rust/NOTES.md`, "Known differences").
 
 ### C++: one run and the settled output
 

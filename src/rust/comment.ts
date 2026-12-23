@@ -964,6 +964,11 @@ export const rsRewriteLostComment = (orig: string, nw: string): boolean => {
   return rsChangedCommentContent(orig, nw);
 };
 
+/** Whether `nw`, whose comments have the content of `orig`'s, has fewer comment openers: it lost an empty comment. */
+const rsLostEmptyComment = (orig: string, nw: string): boolean =>
+  rsMayHaveComment(orig) &&
+  (rsCountOf(nw, "//") < rsCountOf(orig, "//") || rsCountOf(nw, "/*") < rsCountOf(orig, "/*"));
+
 /** filter_normal_code. */
 export const rsFilterNormalCode = (code: string): string => {
   // Without a comment or a '\r' every line is kept as it is.
@@ -1522,6 +1527,11 @@ export const rsRecoverCommentRemoved = (ctx: RsCtx, nw: string, lo: i32, hi: i32
   if (snippet !== nw && rsChangedCommentContent(snippet, nw)) {
     // error_on_unformatted is on for a macro body: ErrorKind::LostComment.
     ctx.f.lostComment = true;
+    return snippet;
+  }
+  // An empty comment has no content for rustfmt to miss, so it drops one here;
+  // nishfmt keeps the code as written, as for any other comment.
+  if (snippet !== nw && rsLostEmptyComment(snippet, nw)) {
     return snippet;
   }
   return nw;

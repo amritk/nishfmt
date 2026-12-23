@@ -142,10 +142,10 @@ export const formatRust = (e: RustEngine, path: string, src0: u8[], n0: i32, out
     if (t0 === null) {
       rsLex(tb);
     }
-    // The frontmatter is written as it is (format.ts), byte for byte: the
-    // print below reads its whitespace as a comment's, so it is compared
-    // first.
-    if (tb.front > 0 && !rsSamePrefix(src, b, tb.front)) {
+    // The frontmatter is written as it is (format.ts), byte for byte, but for
+    // the blank lines before it: the print below reads its whitespace as a
+    // comment's, so it is compared first.
+    if (tb.front > 0 && !rsSameFront(src, b, tb.front, tb.shebang > 0)) {
       if (e.debug) {
         console.error(`${path}: formatting would change the frontmatter`);
       }
@@ -189,17 +189,24 @@ const rsSameBytes = (src: u8[], n: i32, b: u8[]): boolean => {
   return true;
 };
 
-/** Whether `a` and `b` hold the same first `n` bytes. */
-const rsSamePrefix = (a: u8[], b: u8[], n: i32): boolean => {
-  if (n > a.length || n > b.length) {
-    return false;
+/**
+ * Whether `b` starts with the frontmatter of `a`, whose closing fence ends at
+ * `n`: from the shebang before it, or else from its opening `-`, which only
+ * whitespace comes before (skipFrontmatter).
+ */
+const rsSameFront = (a: u8[], b: u8[], n: i32, shebang: boolean): boolean => {
+  let s = 0;
+  while (!shebang && s < n && s < a.length && a[s] !== 45) {
+    s++;
   }
-  for (let i = 0; i < n && i < a.length && i < b.length; i++) {
-    if (a[i] !== b[i]) {
+  let j = 0;
+  for (let i = s; i < n && i < a.length; i++) {
+    if (j >= b.length || a[i] !== b[j]) {
       return false;
     }
+    j++;
   }
-  return true;
+  return n <= a.length && s < n;
 };
 
 /** The bytes of `s`: one zeroed allocation up to 65,535, else one `push` a byte. */

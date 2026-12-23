@@ -110,6 +110,14 @@ export const rsRewriteMatch = (ctx: RsCtx, e: i32, shape: RsShape): string | nul
   if (na === 0) {
     const sn = ctx.snippet(openBrace, sub32(hi, 1));
     if (rsTrim(sn).length === 0) {
+      // rustfmt drops the inner attributes of a match with no arms; nishfmt
+      // writes them as in one with arms.
+      if (inner.length > 0) {
+        const body = `{\n${innerStr}${rsIndentStr(cfg, shape.bi, shape.al)}}`;
+        return (atI32(ast.fl, e) & MATCH_POSTFIX) !== 0
+          ? `${condStr}.match${blockSep}${body}`
+          : `match ${condStr}${blockSep}${body}`;
+      }
       // rustfmt writes a postfix match with no arms in the prefix form,
       // which moves the scrutinee; nishfmt keeps it postfix.
       if ((atI32(ast.fl, e) & MATCH_POSTFIX) !== 0) {
