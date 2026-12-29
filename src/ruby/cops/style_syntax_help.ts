@@ -569,6 +569,21 @@ export const ssxCommentLine = (s: string): boolean => {
   return i < k && s.charCodeAt(i) === 35;
 };
 
+/** ssxCommentLine(ssxLineAt(src, i0)), without building the line. */
+export const ssxCommentLineAt = (src: RbSource, i0: i32): boolean => {
+  const k = src.lineCount();
+  const i = i0 < 0 ? add32(i0, k) : i0;
+  if (i < 0 || i >= k) {
+    return false;
+  }
+  const e = src.lineEnd(i + 1);
+  let p = src.lineStart(i + 1);
+  while (p < e && ssxIsSpace(src.at(p))) {
+    p++;
+  }
+  return p < e && src.at(p) === 35;
+};
+
 // ---- TrailingComma ----------------------------------------------------------------
 
 /** TrailingComma#heredoc? */

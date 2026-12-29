@@ -8,7 +8,7 @@ import { rbByteAt } from "../util";
 import { rbAtOff } from "../help";
 import { fault } from "../../core/fault";
 import { atI32, sub32 } from "../../core/arr";
-import { NT_CLASS, NT_DEF, NT_DEFS, NT_MODULE, NT_SCLASS, RbAst, V_NIL, vTag } from "../ast";
+import { NT_CLASS, NT_DEF, NT_DEFS, NT_MODULE, NT_SCLASS, RbAst, VT_STR, VT_SYM, V_NIL, vTag } from "../ast";
 import { rbEncReparseUnequal } from "../encoding";
 import { RbSource } from "../source";
 
@@ -18,7 +18,12 @@ export const ssxAstEqual = (a1: RbAst, h1: i32, a2: RbAst, h2: i32): boolean => 
     return false;
   }
   if (!a1.isNode(h1)) {
-    return h1 === V_NIL ? h2 === V_NIL : a1.inspect(h1) === a2.inspect(h2);
+    if (h1 === V_NIL) {
+      return h2 === V_NIL;
+    }
+    // Cops compare every key of a hash with each before it, so no text is built for these.
+    const t = vTag(h1);
+    return t === VT_SYM || t === VT_STR ? a1.text(h1) === a2.text(h2) : a1.inspect(h1) === a2.inspect(h2);
   }
   if (a1.type(h1) !== a2.type(h2) || a1.nKid(h1) !== a2.nKid(h2)) {
     return false;

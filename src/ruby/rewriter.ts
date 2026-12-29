@@ -7,6 +7,7 @@
 // Ported from the parser gem 3.3.13.0 (MIT License, Copyright (c) 2013-2024
 // parser contributors).
 
+import { add32, sub32 } from "../core/arr";
 import { fault } from "../core/fault";
 import { rbText } from "./lexer";
 
@@ -367,15 +368,15 @@ const rbAllAppend = (kids: RbAction[], more: RbAction[]): boolean => {
 };
 
 /**
- * The children of a root that places each of `more` (sorted siblings) among
- * `self`'s in turn, as rbCombineChildren does; null when one clobbers. `self`
- * spans more than any action and carries no text, as a root does, so placing
- * an action reads only the siblings it touches and the one before them:
- * rbPlace is handed those alone. Handed the whole list, it copied it per
- * action, which with no GC is memory quadratic in the corrections.
+ * What `kids`, children of the root `self`, become when each of `more`
+ * (sorted siblings) is placed among them in turn, as rbCombineChildren does;
+ * null when one clobbers. `self` spans more than any action and carries no
+ * text, as a root does, so placing an action reads only the siblings it
+ * touches and the one before them: rbPlace is handed those alone. Handed the
+ * whole list, it copied it per action, which with no GC is memory quadratic
+ * in the corrections.
  */
-const rbWeave = (self: RbAction, more: RbAction[]): RbAction[] | null => {
-  const kids = self.children;
+const rbWeave = (self: RbAction, kids: RbAction[], more: RbAction[]): RbAction[] | null => {
   const out: RbAction[] = [];
   // The siblings placed so far are `out`, then `prev`, then `near`; `kids`
   // from `i` on come after them.
@@ -445,6 +446,91 @@ const rbWeave = (self: RbAction, more: RbAction[]): RbAction[] | null => {
   return out;
 };
 
+/** Replaces kids[lo, hi) by `by`, in place: only what `by` has over them is allocated. */
+const rbSplice = (kids: RbAction[], lo: i32, hi: i32, by: RbAction[]): void => {
+  const n = toI32(kids.length);
+  const w = toI32(by.length);
+  if (lo < 0 || hi < lo || hi > n) {
+    fault();
+    return;
+  }
+  // Where what follows `hi` goes.
+  const to = add32(lo, w);
+  if (to > hi) {
+    // The list grows at its end, by as many actions as `by` is longer; what they are is
+    // overwritten below.
+    for (let k = sub32(hi, lo); k >= 0 && k < by.length; k++) {
+      kids.push(by[k]);
+    }
+    let s = n;
+    for (let d = toI32(kids.length) - 1; s > hi && d >= 0; d--) {
+      s = sub32(s, 1);
+      if (s < 0 || s >= kids.length || d >= kids.length) {
+        fault();
+        return;
+      }
+      kids[d] = kids[s];
+    }
+  } else if (to < hi) {
+    let d = to;
+    for (let s = hi; s < kids.length; s++) {
+      if (s < 0 || d < 0 || d >= kids.length) {
+        fault();
+        return;
+      }
+      kids[d] = kids[s];
+      d++;
+    }
+    for (let k = to; k < hi && kids.length > 0; k++) {
+      kids.pop();
+    }
+  }
+  let d = lo;
+  for (let k = 0; k < by.length; k++) {
+    if (d >= kids.length) {
+      fault();
+      return;
+    }
+    kids[d] = by[k];
+    d++;
+  }
+};
+
+/**
+ * Places each of `more` (sorted siblings, at least one) among the children of
+ * the rewriter's root, in place; false, with nothing changed, when one
+ * clobbers. Only the children from the one before the first of `more` to the
+ * last that starts before the end of `more` are read and written, so a cop that
+ * corrects a file from its end to its start copies no list.
+ */
+const rbPlaceAll = (root: RbAction, more: RbAction[]): boolean => {
+  const kids = root.children;
+  if (rbAllAppend(kids, more)) {
+    for (const c of more) {
+      kids.push(c);
+    }
+    return true;
+  }
+  if (more.length < 1) {
+    return true;
+  }
+  const first = more[0];
+  const last = more[more.length - 1];
+  const after = rbFirstEndAfter(kids, 0, first.s);
+  const lo = after > 0 ? after - 1 : 0;
+  // Where `last` is empty, a child that starts there too may end before it:
+  // rbPlace takes that one for its parent, so it is in the range as well.
+  const upTo = rbFirstStartFrom(kids, lo, last.e);
+  const past = rbFirstEndAfter(kids, lo, last.s);
+  const hi = upTo < past ? past : upTo;
+  const woven = rbWeave(root, rbSlice(kids, lo, hi), more);
+  if (woven === null) {
+    return false;
+  }
+  rbSplice(kids, lo, hi, woven);
+  return true;
+};
+
 export class RbRewriter {
   root: RbAction;
   n: i32;
@@ -470,19 +556,10 @@ export class RbRewriter {
     if (a.s < 0 || a.e > this.n || a.s > a.e) {
       return false;
     }
-    if (!a.empty() && rbAppends(this.root.children, a)) {
-      // rbPlace would answer the root with `a` appended to a copy of its
-      // children, an allocation the size of the tree per correction; the
-      // root's children list is this rewriter's own, so it grows in place.
-      this.root.children.push(a);
-      return true;
-    }
-    const r = rbCombine(this.root, a);
-    if (!r.ok) {
-      return false;
-    }
-    this.root = r.action;
-    return true;
+    // The root spans more than `a`, so rbCombine would place `a` among its
+    // children, copying them; the list is this rewriter's own, so it changes
+    // in place.
+    return a.empty() || rbPlaceAll(this.root, [a]);
   }
 
   replace(s: i32, e: i32, content: string): boolean {
@@ -521,27 +598,13 @@ export class RbRewriter {
   /** TreeRewriter#merge!: all of `other`'s actions, or none of them on clobbering. */
   merge(other: RbRewriter): boolean {
     // The roots span the same range and carry no text of their own, so
-    // merging them places other's children one by one (rbMerge). Children
-    // that all go after the last one are appended in place; any others are
-    // placed in one pass over both lists (rbWeave).
+    // merging them places other's children one by one (rbMerge).
     const more = other.root.children;
     if (more.length === 0) {
       return true;
     }
-    const kids = this.root.children;
     if (other.root.s === this.root.s && other.root.e === this.root.e) {
-      if (rbAllAppend(kids, more)) {
-        for (const c of more) {
-          kids.push(c);
-        }
-        return true;
-      }
-      const woven = rbWeave(this.root, more);
-      if (woven === null) {
-        return false;
-      }
-      this.root = new RbAction(this.root.s, this.root.e, "", false, "", "", woven);
-      return true;
+      return rbPlaceAll(this.root, more);
     }
     const r = rbCombine(this.root, other.root);
     if (!r.ok) {
