@@ -28,7 +28,9 @@ const PRE_FENCE: i32 = 1;
 const PRE_CLOSE_TAG: i32 = 2;
 
 class KdParagraph {
+  // The whole text once closeParagraph has settled it; until then the pieces are in `pending`.
   content: string = "";
+  pending: string[];
   prev: KdParagraph | null = null;
   next: KdParagraph | null = null;
   separate: boolean = false;
@@ -45,13 +47,30 @@ class KdParagraph {
   indent: string = "";
   hangingIndent: string = "";
 
+  constructor() {
+    this.pending = [];
+  }
+
   setHanging(v: boolean): void {
     this.block = true;
     this.hanging = v;
   }
 
+  append(s: string): void {
+    if (s.length > 0) {
+      this.pending.push(s);
+    }
+  }
+
+  settle(): void {
+    if (this.pending.length > 0) {
+      this.content = this.content + this.pending.join("");
+      this.pending = [];
+    }
+  }
+
   isEmpty(): boolean {
-    return this.content.length === 0;
+    return this.content.length === 0 && this.pending.length === 0;
   }
 
   /** Paragraph.reflow, with the first line as wide as the rest. */
@@ -269,6 +288,7 @@ class KdBuilder {
 
   closeParagraph(): KdParagraph {
     const p = this.paragraph;
+    p.settle();
     const text = p.content;
     if (p.preformatted) {
       // as is
@@ -300,7 +320,7 @@ class KdBuilder {
   }
 
   appendText(s: string): void {
-    this.paragraph.content = this.paragraph.content + s;
+    this.paragraph.append(s);
   }
 
   /** The scan loop's local newParagraph(i): records the original indent of line `i`. */
@@ -1261,15 +1281,18 @@ export const formatKDoc = (comment: string, column0: i32, maxWidth: i32): string
       return `/** ${trimmed} */`;
     }
   }
+  // The text is `out`, then `sb`: the line under way, from its separator on.
+  const out: string[] = [];
   let sb = `/**${lineSeparator}`;
   for (let k = 0; k < toI32(paragraphs.length); k++) {
     const p = paragraphs[k];
     if (p.separate) {
-      sb = kdStripTrailingSpace(sb);
-      sb = sb + lineSeparator;
+      out.push(kdStripTrailingSpace(sb));
+      sb = lineSeparator;
     }
     if (p.preformatted || p.table) {
-      sb = kdStripTrailingSpace(sb + p.content) + lineSeparator;
+      out.push(kdStripTrailingSpace(sb + p.content));
+      sb = lineSeparator;
       continue;
     }
     const lineWithoutIndent = sub32(maxWidth, toI32(LINE_PREFIX.length));
@@ -1300,13 +1323,15 @@ export const formatKDoc = (comment: string, column0: i32, maxWidth: i32): string
       } else {
         sb = sb + line;
       }
-      sb = sb + lineSeparator;
+      out.push(sb);
+      sb = lineSeparator;
     }
   }
   if (sb.endsWith("* ")) {
     sb = sb.substring(0, toI32(sb.length) - 2);
   }
-  return `${sb}*/`;
+  out.push(`${sb}*/`);
+  return out.join("");
 };
 
 const kdStripTrailingSpace = (sb: string): string => (sb.endsWith("* ") ? sb.substring(0, toI32(sb.length) - 1) : sb);
