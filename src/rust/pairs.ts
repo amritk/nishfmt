@@ -20,7 +20,7 @@ import { RsCtx } from "./context";
 import { rsRewriteExpr, rsRewriteNode } from "./expr";
 import { KW_FALSE, KW_TRUE, T_IDENT } from "./lexer";
 import { RsShape, rsIndentStrNl, rsShapeIndented } from "./shape";
-import { rsHasByte, rsLines, rsTrimEnd, rsTrimStart } from "./str";
+import { rsHasByte, rsLastIndexOfByte, rsLines, rsTrimEnd, rsTrimStart } from "./str";
 import { add32, atI32 } from "../core/arr";
 import { fault } from "../core/fault";
 
@@ -248,6 +248,8 @@ const rewritePairsOneLine = (ctx: RsCtx, list: PairList, shape: RsShape): string
   return rsWrapStr(result, cfg, shape);
 };
 
+const rsAfterLastNewline = (s: string): string => s.substring(add32(rsLastIndexOfByte(s, 10), 1), toI32(s.length));
+
 const rewritePairsMultiline = (ctx: RsCtx, list: PairList, shape: RsShape): string | null => {
   const cfg = ctx.cfg;
   const rhsOffset = shape.rhsOverhead(cfg);
@@ -264,7 +266,10 @@ const rewritePairsMultiline = (ctx: RsCtx, list: PairList, shape: RsShape): stri
   if (r0 === null) {
     return null;
   }
-  let result = r0;
+  const result: string[] = [r0];
+  let multiline = rsHasByte(r0, 10);
+  // The last line of `result`.
+  let line = rsAfterLastNewline(r0);
   for (let i = 1; i < list.nodes.length; i++) {
     const e = list.nodes[i];
     // One rewrite a node, and one more node than separators.
@@ -274,22 +279,32 @@ const rewritePairsMultiline = (ctx: RsCtx, list: PairList, shape: RsShape): stri
     }
     const s = list.seps[i - 1];
     const d = list.rws[i];
-    const offset = rsHasByte(result, 10) ? 0 : shape.usedWidth();
-    if (add32(rsLastLineWidth(result, cfg.tabSpaces), offset) <= ns.usedWidth()) {
-      const ls = shape.offsetLeft(add32(add32(toI32(s.length), 2), rsTrimmedLastLineWidth(result)));
+    const offset = multiline ? 0 : shape.usedWidth();
+    if (add32(rsLastLineWidth(line, cfg.tabSpaces), offset) <= ns.usedWidth()) {
+      const ls = shape.offsetLeft(add32(add32(toI32(s.length), 2), rsTrimmedLastLineWidth(line)));
       if (ls !== null) {
         const rw = rsRewriteExpr(ctx, e, ls);
         if (rw !== null) {
-          result = result + " " + s + " " + rw;
+          const piece = " " + s + " " + rw;
+          result.push(piece);
+          if (rsHasByte(piece, 10)) {
+            multiline = true;
+            line = rsAfterLastNewline(piece);
+          } else {
+            line = line + piece;
+          }
           continue;
         }
       }
     }
-    result = result + indentStr + s + " ";
     if (d === null) {
       return null;
     }
-    result = result + d;
+    // indentStr starts a line.
+    const piece = indentStr + s + " " + d;
+    result.push(piece);
+    multiline = true;
+    line = rsAfterLastNewline(piece);
   }
-  return result;
+  return result.join("");
 };
