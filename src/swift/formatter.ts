@@ -83,9 +83,10 @@ export class SwFormatter {
   path: string = "";
   // When set, the only enabled rule (options.enabledRules for `--rules name`).
   only: string = "";
-  // enclosingStringDelimiters, cached for one mutation count.
+  // The string start enclosing each token, or -1 (swIsInStringLiteral). An entry depends only on
+  // the tokens before it: the first encN are right, and a change at i keeps those up to i.
   enc: i32[];
-  encMut: i32 = -1;
+  encN: i32 = 0;
   // endOfScope(at:) results, each valid while its stamp equals mutations + 1.
   eoVal: i32[];
   eoGen: i32[];
@@ -627,8 +628,11 @@ export class SwFormatter {
     }
   }
 
-  /** Counts one change (Formatter.mutationCount). */
-  private bump(): void {
+  /** Counts one change (Formatter.mutationCount), whose first token is `at`. */
+  private bump(at: i32): void {
+    if (at < this.encN) {
+      this.encN = at < 0 ? 0 : at + 1;
+    }
     const m = this.mutations;
     if (m < 2147483647) {
       this.mutations = m + 1;
@@ -655,7 +659,7 @@ export class SwFormatter {
     this.lgAdd(tk[i], ts[i], false);
     this.lgAdd(k, s, true);
     t.set(i, k, s, a);
-    this.bump();
+    this.bump(i);
   }
 
   replaceTokenWith(i: i32, toks: SwTok[]): void {
@@ -718,7 +722,7 @@ export class SwFormatter {
     }
     this.lgRemoved(i, add32(i, 1));
     this.t.removeAt(i);
-    this.bump();
+    this.bump(i);
     const ei = this.ei;
     if (ei >= i && ei >= 0) {
       this.ei = ei - 1;
@@ -749,7 +753,7 @@ export class SwFormatter {
     }
     this.lgRemoved(lo, hi);
     this.t.removeRange(lo, hi);
-    this.bump();
+    this.bump(lo);
   }
 
   /**
@@ -958,14 +962,14 @@ export class SwFormatter {
     this.updateRefs(i, -1);
     this.lgRemoved(i, add32(i, 1));
     this.t.removeAt(i);
-    this.bump();
+    this.bump(i);
   }
 
   insert(k: i32, s: string, a: i32, at: i32): void {
     this.updateRefs(at, 1);
     this.lgAdd(k, s, true);
     this.t.insertAt(at, k, s, a);
-    this.bump();
+    this.bump(at);
     const ei = this.ei;
     if (ei >= at) {
       this.ei = add32(ei, 1);
@@ -1000,7 +1004,7 @@ export class SwFormatter {
       this.t.set(d, tj.k, tj.s, tj.a);
       d = d + 1;
     }
-    this.bump();
+    this.bump(at);
     const ei = this.ei;
     if (ei >= at) {
       this.ei = add32(ei, m);

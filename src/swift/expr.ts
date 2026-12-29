@@ -5,6 +5,7 @@
 // Ported from SwiftFormat 0.64.7 (MIT License, Copyright (c) 2016 Nick
 // Lockwood).
 
+import { fault } from "../core/fault";
 import { SwFormatter } from "./formatter";
 import { swStartOfModifiers } from "./modifiers";
 import {
@@ -411,30 +412,45 @@ export const swIsInsideProtocol = (f: SwFormatter, index: i32): boolean => {
   return swLastSignificantKeyword(f, sos, SW_EX_WHERE | SW_EX_CLASS) === "protocol";
 };
 
+/** The start of the innermost string open after token j, or -1, given f.enc up to j. */
+const swStringOpenAfter = (f: SwFormatter, j: i32): i32 => {
+  const enc = f.enc;
+  if (j < 0 || j >= enc.length) {
+    fault();
+    return -1;
+  }
+  const top = enc[j];
+  const k = f.k(j);
+  if (k === SW_START && swIsStringDelimiter(k, f.s(j))) {
+    return j;
+  }
+  if (k === SW_END && swIsStringDelimiter(k, f.s(j))) {
+    // What was open before the string that ends here opened.
+    return top >= 0 && top < enc.length ? enc[top] : -1;
+  }
+  return top;
+};
+
 /** isInStringLiteralWithWrappingDisabled(at:) (wrapStringInterpolation is off): inside any string literal. */
 export const swIsInStringLiteral = (f: SwFormatter, i: i32): boolean => {
-  if (f.encMut !== f.mutations || toI32(f.enc.length) !== f.count()) {
-    const n = f.count();
-    // enc[j] is the string start enclosing token j, or -1.
-    const enc: i32[] = [];
-    const stack: i32[] = [];
-    for (let j = 0; j < n; j++) {
-      const k = f.k(j);
-      const m = toI32(stack.length);
-      const top = m > 0 ? stack[m - 1] : -1;
-      enc.push(top);
-      if (k === SW_START && swIsStringDelimiter(k, f.s(j))) {
-        stack.push(j);
-      } else if (k === SW_END && swIsStringDelimiter(k, f.s(j))) {
-        if (stack.length > 0) {
-          stack.pop();
-        }
-      }
-    }
-    f.enc = enc;
-    f.encMut = f.mutations;
+  if (i < 0 || i >= f.count()) {
+    return false;
   }
-  return i >= 0 && i < toI32(f.enc.length) && f.enc[i] >= 0;
+  const enc = f.enc;
+  for (let j = f.encN; j <= i && j >= 0 && j < 2147483647; j++) {
+    const top = j > 0 ? swStringOpenAfter(f, j - 1) : -1;
+    if (j < enc.length) {
+      enc[j] = top;
+    } else {
+      enc.push(top);
+    }
+    f.encN = j + 1;
+  }
+  if (i >= enc.length) {
+    fault();
+    return false;
+  }
+  return enc[i] >= 0;
 };
 
 /** wrapStatementBody(at:). */

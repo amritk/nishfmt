@@ -51,7 +51,7 @@ import {
   swStrIsMacro,
 } from "./token";
 
-// MARK: name sets (small, so plain arrays)
+// MARK: name sets
 
 const swNHas = (a: string[], s: string): boolean => a.indexOf(s) >= 0;
 
@@ -61,29 +61,68 @@ const swNAdd = (a: string[], s: string): void => {
   }
 };
 
-const swNCopy = (a: string[]): string[] => {
-  const out: string[] = [];
-  for (const s of a) {
-    out.push(s);
-  }
-  return out;
-};
+/**
+ * The names local to a scope. SwiftFormat copies the enclosing scope's set for each scope, which
+ * here would keep one copy of a file's function names per function: fork() reads the enclosing
+ * names in place instead. Names are only ever added, so the first `upN` of `up` stay what they
+ * were at the fork.
+ */
+class SwNames {
+  own: string[];
+  up: SwNames | null = null;
+  upN: i32 = 0;
+  // Names of `up` this scope does not see.
+  minus: string[];
 
-const swNUnionInto = (a: string[], b: string[]): void => {
-  for (const s of b) {
-    swNAdd(a, s);
+  constructor() {
+    this.own = [];
+    this.minus = [];
   }
-};
 
-const swNMinus = (a: string[], b: string[]): string[] => {
-  const out: string[] = [];
-  for (const s of a) {
-    if (b.indexOf(s) < 0) {
-      out.push(s);
+  has(s: string): boolean {
+    let at: SwNames | null = this;
+    let n = toI32(this.own.length);
+    while (at !== null) {
+      const own = at.own;
+      for (let i = 0; i < n && i < own.length; i++) {
+        if (own[i] === s) {
+          return true;
+        }
+      }
+      if (swNHas(at.minus, s)) {
+        return false;
+      }
+      n = at.upN;
+      at = at.up;
+    }
+    return false;
+  }
+
+  add(s: string): void {
+    if (!this.has(s)) {
+      this.own.push(s);
     }
   }
-  return out;
-};
+
+  addAll(b: string[]): void {
+    for (const s of b) {
+      this.add(s);
+    }
+  }
+
+  /** A set holding this one's names, to which adding leaves this one as it is. */
+  fork(): SwNames {
+    const out = new SwNames();
+    if (this.own.length === 0 && this.minus.length === 0) {
+      out.up = this.up;
+      out.upN = this.upN;
+    } else {
+      out.up = this;
+      out.upN = toI32(this.own.length);
+    }
+    return out;
+  }
+}
 
 const swSelfRequired = (s: string): boolean =>
   s === "notice" ||
@@ -186,14 +225,14 @@ const swIsAssignedToSelfRequiredType = (f: SwFormatter, i: i32): boolean => {
 };
 
 /** removeSelf(at:exclude:include:); `include` null for nil. */
-const swRemoveSelf = (f: SwFormatter, i: i32, exclude: string[], include: string[], useInclude: boolean): boolean => {
+const swRemoveSelf = (f: SwFormatter, i: i32, exclude: SwNames, include: string[], useInclude: boolean): boolean => {
   const selfKeyword = f.s(i);
   const staticSelf = selfKeyword === "Self";
   const dotIndex = f.indexAfter(SW_T_NON_SPACE_OR_LINEBREAK, i);
   if (dotIndex < 0 || !f.op(dotIndex, ".", SW_OP_INFIX)) {
     return false;
   }
-  if (swNHas(exclude, selfKeyword)) {
+  if (exclude.has(selfKeyword)) {
     return false;
   }
   const nextIndex = f.indexAfter(SW_T_NON_SPACE_OR_LINEBREAK, dotIndex);
@@ -204,7 +243,7 @@ const swRemoveSelf = (f: SwFormatter, i: i32, exclude: string[], include: string
   if (useInclude && !swNHas(include, name)) {
     return false;
   }
-  if (swNHas(exclude, name) || swGlobalFunc(name) || (!staticSelf && swSelfRequired(name))) {
+  if (exclude.has(name) || swGlobalFunc(name) || (!staticSelf && swSelfRequired(name))) {
     return false;
   }
   if (swBackticksRequired(f, name, nextIndex, true)) {
@@ -247,7 +286,7 @@ const swProcessDeclaredVariables = (
   f: SwFormatter,
   c: SwSelfCtx,
   index0: i32,
-  names: string[],
+  names: SwNames,
   removeSelfKeyword: string,
   onlyLocal: boolean,
 ): i32 => {
@@ -267,8 +306,8 @@ const swProcessDeclaredVariables = (
         if (ni >= 0 && f.op(ni, ".", SW_OP_INFIX)) {
           const nn = f.indexAfter(SW_T_NON_SPACE_OR_COMMENT, ni);
           if (nn >= 0 && f.k(nn) === SW_IDENT) {
-            const ex = swNCopy(names);
-            swNUnionInto(ex, locals);
+            const ex = names.fork();
+            ex.addAll(locals);
             swRemoveSelf(f, index, ex, [], false);
             index++;
             continue;
@@ -293,7 +332,7 @@ const swProcessDeclaredVariables = (
         const tk = f.k(nextIndex);
         const ts = f.s(nextIndex);
         if (swIsStartOfStatement(f, nextIndex)) {
-          swNUnionInto(names, locals);
+          names.addAll(locals);
         }
         const rsk = removeSelfKeyword.length !== 0 && swIsConditionalStatement(f, nextIndex) ? removeSelfKeyword : "";
         const include = locals;
@@ -356,7 +395,7 @@ const swProcessDeclaredVariables = (
               (bk === SW_START && (bs === "[" || bs === "("));
           }
           if (!cont) {
-            swNUnionInto(names, locals);
+            names.addAll(locals);
             return index;
           }
           continue;
@@ -365,14 +404,14 @@ const swProcessDeclaredVariables = (
           const braceIndex = f.indexOfAfter(SW_START, "{", 0, nextIndex);
           const endIndex = braceIndex >= 0 ? swEndOfScope(f, braceIndex) : -1;
           if (endIndex < 0) {
-            swNUnionInto(names, locals);
+            names.addAll(locals);
             return index;
           }
           index = endIndex;
           continue;
         }
         if (tk === SW_KEYWORD && (ts === "let" || ts === "var")) {
-          swNUnionInto(names, locals);
+          names.addAll(locals);
           declarationIndex = nextIndex;
           hasDecl = true;
           index = nextIndex;
@@ -380,7 +419,7 @@ const swProcessDeclaredVariables = (
           break;
         }
         if (tk === SW_KEYWORD || (tk === SW_START && (ts === "{" || ts === ":")) || (tk === SW_END && ts === "}")) {
-          swNUnionInto(names, locals);
+          names.addAll(locals);
           return index;
         }
         if (tk === SW_END && ts === ")") {
@@ -400,7 +439,7 @@ const swProcessDeclaredVariables = (
             hasDecl = false;
           }
           index = nextIndex;
-          swNUnionInto(names, locals);
+          names.addAll(locals);
           brokeInner = true;
           break;
         } else if (tk === SW_LINEBREAK || (tk === SW_END && ts === "*/")) {
@@ -440,7 +479,7 @@ const swProcessDeclaredVariables = (
       const e = swIsStartOfClosure(f, index) ? swEndOfScope(f, index) : -1;
       if (e < 0) {
         index--;
-        swNUnionInto(names, locals);
+        names.addAll(locals);
         return index;
       }
       index = e;
@@ -497,12 +536,12 @@ const swProcessAccessors = (
   c: SwSelfCtx,
   subscriptOnly: boolean,
   name: string,
-  localNames0: string[],
+  localNames0: SwNames,
   dyn: boolean,
   cos: boolean,
 ): void => {
   let found = false;
-  const localNames = swNCopy(localNames0);
+  const localNames = localNames0.fork();
   while (!c.dead) {
     let nextIndex = f.indexAfter(SW_T_NON_SPACE_OR_COMMENT_OR_LINEBREAK, c.idx);
     if (nextIndex < 0) {
@@ -530,7 +569,7 @@ const swProcessAccessors = (
     const ps = f.indexAfter(SW_T_NON_SPACE_OR_COMMENT_OR_LINEBREAK, nextIndex);
     const vt = ps >= 0 && f.tok(ps, SW_START, "(") ? f.indexAfter(SW_T_IDENTIFIER, ps) : -1;
     if (vt >= 0) {
-      swNAdd(localNames, swUnescapedTok(f, vt));
+      localNames.add(swUnescapedTok(f, vt));
     } else {
       while (swIsAttribute(f, nextIndex)) {
         const e = swEndOfAttribute(f, nextIndex);
@@ -545,14 +584,14 @@ const swProcessAccessors = (
       }
       const ts = f.s(nextIndex);
       if (ts === "get" || ts === "_read" || ts === "_modify") {
-        swNAdd(localNames, name);
+        localNames.add(name);
       } else if (ts === "set" || ts === "init") {
-        swNAdd(localNames, name);
-        swNAdd(localNames, "newValue");
+        localNames.add(name);
+        localNames.add("newValue");
       } else if (ts === "willSet") {
-        swNAdd(localNames, "newValue");
+        localNames.add("newValue");
       } else if (ts === "didSet") {
-        swNAdd(localNames, "oldValue");
+        localNames.add("oldValue");
       }
     }
     swProcessBody(f, c, localNames, dyn, cos, false, false);
@@ -570,16 +609,16 @@ const swProcessAccessors = (
     c.idx = add32(e, 1);
   } else {
     c.idx = add32(c.idx, 1);
-    swNAdd(localNames, name);
+    localNames.add(name);
     swProcessBody(f, c, localNames, dyn, cos, false, false);
   }
 };
 
 /** processFunction(at:...). */
-const swProcessFunction = (f: SwFormatter, c: SwSelfCtx, localNames0: string[], dyn: boolean, cos: boolean): void => {
+const swProcessFunction = (f: SwFormatter, c: SwSelfCtx, localNames0: SwNames, dyn: boolean, cos: boolean): void => {
   const funcKeywordIndex = c.idx;
   const startTok = f.s(c.idx);
-  const localNames = swNCopy(localNames0);
+  const localNames = localNames0.fork();
   const startIndex = f.indexOfAfter(SW_START, "(", 0, c.idx);
   const endIndex = startIndex >= 0 ? f.indexOfAfter(SW_END, ")", 0, startIndex) : -1;
   if (endIndex < 0) {
@@ -594,10 +633,10 @@ const swProcessFunction = (f: SwFormatter, c: SwSelfCtx, localNames0: string[], 
       break;
     }
     if (f.k(nx) === SW_IDENT && f.s(nx) !== "_") {
-      swNAdd(localNames, swUnescaped(f.s(nx)));
+      localNames.add(swUnescaped(f.s(nx)));
     } else if (f.tok(nx, SW_DELIM, ":")) {
       if (f.k(en) === SW_IDENT && f.s(en) !== "_") {
-        swNAdd(localNames, swUnescaped(f.s(en)));
+        localNames.add(swUnescaped(f.s(en)));
       }
     }
     const cm = f.indexOfAfter(SW_DELIM, ",", 0, c.idx);
@@ -684,7 +723,7 @@ const swTrimWs = (s: string): string => {
 const swProcessBody = (
   f: SwFormatter,
   c: SwSelfCtx,
-  inputLocalNames: string[],
+  inputLocalNames: SwNames,
   dyn: boolean,
   classOrStatic0: boolean,
   isTypeRoot: boolean,
@@ -723,7 +762,7 @@ const swProcessBody = (
     }
   }
   const inClosureDisallowingImplicitSelf = !c.staticSelf && swClosureDisallows(c);
-  const localNames = swNCopy(inputLocalNames);
+  const localNames = inputLocalNames.fork();
   if (!isTypeRoot) {
     let i = c.idx;
     let cos = false;
@@ -791,7 +830,7 @@ const swProcessBody = (
       } else if (k === SW_KEYWORD && s === "func") {
         const nt = f.indexAfter(SW_T_NON_SPACE_OR_COMMENT_OR_LINEBREAK, i);
         if (nt >= 0) {
-          swNAdd(localNames, swUnescapedTok(f, nt));
+          localNames.add(swUnescapedTok(f, nt));
         }
       } else if (k === SW_START && (s === "(" || s === "#if" || s === ":" || s === "/*" || s === "//")) {
         // break
@@ -899,7 +938,9 @@ const swProcessBody = (
         c.idx = add32(scopeStart, 1);
         c.typeNames.push(name);
         c.typeKws.push(s);
-        swProcessBody(f, c, ["init"], usingDyn, classOrStatic, true, false);
+        const members = new SwNames();
+        members.add("init");
+        swProcessBody(f, c, members, usingDyn, classOrStatic, true, false);
         c.idx = sub32(c.idx, 1);
         swPopLast(c.typeNames);
         swPopLast(c.typeKws);
@@ -930,10 +971,10 @@ const swProcessBody = (
         }
         lastKeyword = "";
       } else if (lastKeyword === "if" || lastKeyword === "while" || lastKeyword === "guard" || lastKeyword === "for") {
-        const scopedNames = swNCopy(localNames);
+        const scopedNames = localNames.fork();
         const removeSelf =
           !dyn && ((c.staticSelf && classOrStatic) || (!c.staticSelf && !inClosureDisallowingImplicitSelf));
-        const guardDeclared: string[] = [];
+        const guardDeclared = new SwNames();
         if (lastKeyword === "guard") {
           swProcessDeclaredVariables(f, c, c.idx, guardDeclared, "", false);
           if (c.dead) {
@@ -984,8 +1025,15 @@ const swProcessBody = (
           startIndex = j2;
         }
         c.idx = add32(startIndex, 1);
-        const bodyLocalNames =
-          lastKeyword === "guard" ? swNMinus(localNames, swNMinus(guardDeclared, inputLocalNames)) : scopedNames;
+        let bodyLocalNames = scopedNames;
+        if (lastKeyword === "guard") {
+          bodyLocalNames = localNames.fork();
+          for (const g of guardDeclared.own) {
+            if (!inputLocalNames.has(g)) {
+              bodyLocalNames.minus.push(g);
+            }
+          }
+        }
         swProcessBody(f, c, bodyLocalNames, dyn, classOrStatic, false, isInit);
         c.idx = sub32(c.idx, 1);
         lastKeyword = "";
@@ -998,7 +1046,7 @@ const swProcessBody = (
       (k === SW_START && s === "{" && lastKeyword === "in" && !swIsStartOfClosure(f, index))
     ) {
       lastKeyword = "";
-      const ln = swNCopy(localNames);
+      const ln = localNames.fork();
       const keywordIndex = f.indexOfBefore(SW_KEYWORD, "in", 0, index);
       const prevKeywordIndex = keywordIndex >= 0 ? f.indexOfBefore(SW_KEYWORD, "for", 0, keywordIndex) : -1;
       const patternStart = prevKeywordIndex >= 0 ? swStartOfForLoopPattern(f, prevKeywordIndex) : -1;
@@ -1008,7 +1056,7 @@ const swProcessBody = (
       }
       for (let j = patternStart; j < keywordIndex; j++) {
         if (f.k(j) === SW_IDENT && f.s(j) !== "_") {
-          swNAdd(ln, swUnescaped(f.s(j)));
+          ln.add(swUnescaped(f.s(j)));
         }
       }
       c.idx = add32(c.idx, 1);
@@ -1045,8 +1093,8 @@ const swProcessBody = (
       lastKeyword = "";
     } else if (k === SW_START && s === "{" && lastKeyword === "catch") {
       lastKeyword = "";
-      const ln = swNCopy(localNames);
-      swNAdd(ln, "error");
+      const ln = localNames.fork();
+      ln.add("error");
       c.idx = add32(c.idx, 1);
       swProcessBody(f, c, ln, dyn, classOrStatic, false, isInit);
       continue;
@@ -1193,7 +1241,7 @@ const swProcessClosure = (
   f: SwFormatter,
   c: SwSelfCtx,
   index: i32,
-  localNames: string[],
+  localNames: SwNames,
   dyn: boolean,
   classOrStatic: boolean,
   isInit: boolean,
@@ -1254,7 +1302,7 @@ const swProcessClosure = (
       hasSelfCapture = true;
     }
   }
-  const closureLocalNames = swNCopy(localNames);
+  const closureLocalNames = localNames.fork();
   const all: i32[] = [];
   // capText holds one text per pair.
   for (let q = 0; q >= 0 && q < capEntries.length; ) {
@@ -1298,9 +1346,9 @@ const swProcessClosure = (
     if (name === "_") {
       continue;
     }
-    swNAdd(closureLocalNames, name);
+    closureLocalNames.add(name);
     if (name.startsWith("$")) {
-      swNAdd(closureLocalNames, name.substring(1));
+      closureLocalNames.add(name.substring(1));
     }
   }
   c.closAllows.push(false);
@@ -1317,7 +1365,7 @@ const swAddOrRemoveSelf = (f: SwFormatter, staticSelf: boolean): void => {
   const c = new SwSelfCtx();
   c.staticSelf = staticSelf;
   c.selfKw = staticSelf ? "Self" : "self";
-  swProcessBody(f, c, [], false, false, false, false);
+  swProcessBody(f, c, new SwNames(), false, false, false, false);
 };
 
 /** redundantSelf. */
