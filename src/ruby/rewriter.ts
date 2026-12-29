@@ -368,31 +368,77 @@ const rbAllAppend = (kids: RbAction[], more: RbAction[]): boolean => {
 
 /**
  * The children of a root that places each of `more` (sorted siblings) among
- * `kids` (sorted siblings) in turn, as rbCombineChildren does, when every
- * placement is a plain insertion (rbPlace's center 0: no parent, no child,
- * nothing fused); null when one is not.
+ * `self`'s in turn, as rbCombineChildren does; null when one clobbers. `self`
+ * spans more than any action and carries no text, as a root does, so placing
+ * an action reads only the siblings it touches and the one before them:
+ * rbPlace is handed those alone. Handed the whole list, it copied it per
+ * action, which with no GC is memory quadratic in the corrections.
  */
-const rbInterleave = (kids: RbAction[], more: RbAction[]): RbAction[] | null => {
+const rbWeave = (self: RbAction, more: RbAction[]): RbAction[] | null => {
+  const kids = self.children;
   const out: RbAction[] = [];
+  // The siblings placed so far are `out`, then `prev`, then `near`; `kids`
+  // from `i` on come after them.
+  let prev: RbAction | null = null;
+  let near: RbAction[] = [];
   let i = 0;
-  const nk = toI32(kids.length);
   for (const c of more) {
-    // What ends at or before c.s goes first (an earlier sibling of `more`
-    // ends there too), so rbPlace's left is the next of `kids`.
-    while (i >= 0 && i < nk && i < kids.length && kids[i].e <= c.s) {
-      out.push(kids[i]);
+    // What ends at or before c.s is done with, but for the last of it.
+    const touched: RbAction[] = [];
+    for (const k of near) {
+      if (touched.length === 0 && k.e <= c.s) {
+        if (prev !== null) {
+          out.push(prev);
+        }
+        prev = k;
+      } else {
+        touched.push(k);
+      }
+    }
+    while (i >= 0 && i < kids.length) {
+      const k = kids[i];
+      if (touched.length === 0 && k.e <= c.s) {
+        if (prev !== null) {
+          out.push(prev);
+        }
+        prev = k;
+      } else if (k.s < c.e) {
+        touched.push(k);
+      } else {
+        break;
+      }
       i++;
     }
-    if (i >= 0 && i < nk && i < kids.length && kids[i].s < c.e) {
-      return null; // right > left: c holds, crosses or lies in kids[i]
+    if (touched.length === 0 && (prev === null || prev.s < c.e)) {
+      // A plain insertion (rbPlace's center 0): no parent, no child, nothing fused.
+      if (prev !== null) {
+        out.push(prev);
+      }
+      prev = c;
+      near = touched;
+      continue;
     }
-    const p = toI32(out.length) - 1;
-    if (p >= 0 && p < out.length && out[p].s >= c.e) {
-      return null; // right is left - 1: c merges with an empty action at its point
+    let around = touched;
+    if (prev !== null) {
+      around = [prev];
+      for (const k of touched) {
+        around.push(k);
+      }
+      prev = null;
     }
-    out.push(c);
+    const r = rbPlace(new RbAction(self.s, self.e, "", false, "", "", around), c);
+    if (!r.ok) {
+      return null;
+    }
+    near = r.action.children;
   }
-  while (i >= 0 && i < nk && i < kids.length) {
+  if (prev !== null) {
+    out.push(prev);
+  }
+  for (const k of near) {
+    out.push(k);
+  }
+  while (i >= 0 && i < kids.length) {
     out.push(kids[i]);
     i++;
   }
@@ -475,12 +521,9 @@ export class RbRewriter {
   /** TreeRewriter#merge!: all of `other`'s actions, or none of them on clobbering. */
   merge(other: RbRewriter): boolean {
     // The roots span the same range and carry no text of their own, so
-    // merging them places other's children one by one (rbMerge), each
-    // placement copying the root's children: with no GC, memory quadratic in
-    // the corrections. Two shapes that never clobber are done without the
-    // copies: children that all go after the last one (appended in place),
-    // and children that each fall between two of the root's (one sorted
-    // interleave). Anything else takes the general path.
+    // merging them places other's children one by one (rbMerge). Children
+    // that all go after the last one are appended in place; any others are
+    // placed in one pass over both lists (rbWeave).
     const more = other.root.children;
     if (more.length === 0) {
       return true;
@@ -493,11 +536,12 @@ export class RbRewriter {
         }
         return true;
       }
-      const woven = rbInterleave(kids, more);
-      if (woven !== null) {
-        this.root = new RbAction(this.root.s, this.root.e, "", false, "", "", woven);
-        return true;
+      const woven = rbWeave(this.root, more);
+      if (woven === null) {
+        return false;
       }
+      this.root = new RbAction(this.root.s, this.root.e, "", false, "", "", woven);
+      return true;
     }
     const r = rbCombine(this.root, other.root);
     if (!r.ok) {

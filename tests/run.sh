@@ -623,6 +623,56 @@ else
   fail=$((fail + 1))
 fi
 
+# Memory grows with the file, not with its square: nothing a formatter
+# allocates for a file is freed before the file is done, so a list copied per
+# element shows as gigabytes on a long file. Each
+# tests/cases/memory/<lang>/unit.<ext> (and its .expected, the reference tool's
+# output) is repeated <n> times, `@` standing for the copy's number, and must
+# format to <n> copies of its .expected with no process holding more than <MiB>
+# resident. Python reads that from getrusage, which counts the workers too
+# (`ulimit` cannot: nish reserves 15 GiB of addresses as it starts). Linux
+# only: elsewhere the figure is in other units, or absent.
+repeated() {
+  awk -v n="$2" '{ line[NR] = $0 }
+    END {
+      for (i = 0; i < n; i++)
+        for (j = 1; j <= NR; j++) {
+          t = line[j]
+          gsub(/@/, i, t)
+          # A blank line is held until a line follows it, so none ends the file.
+          if (t == "") { blank = blank "\n"; continue }
+          printf "%s%s\n", blank, t
+          blank = ""
+        }
+    }' "$1"
+}
+# in_memory <lang> <ext> <n> <MiB>
+in_memory() {
+  local unit=$here/cases/memory/$1/unit big=$work/memory.$2
+  repeated "$unit.$2" "$3" > "$big"
+  repeated "$unit.expected" "$3" > "$work/memory.expected"
+  local st=0 peak
+  peak=$(limited python3 -c '
+import resource, subprocess, sys
+with open(sys.argv[3], "wb") as out:
+    st = subprocess.call(sys.argv[1:3], stdout=out)
+print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024)
+sys.exit(st)' "$bin" "$big" "$work/out") || st=$?
+  # A Ruby file may exit 1, as above.
+  [ "$2" = rb ] && [ "$st" -eq 1 ] && st=0
+  if [ "$st" -eq 0 ] && cmp -s "$work/out" "$work/memory.expected" && [ "${peak:-$4}" -lt "$4" ]; then
+    pass=$((pass + 1))
+  else
+    echo "FAIL memory/$1: $3 copies of unit.$2: exit $st, ${peak:-?} MiB resident (under $4 wanted)"
+    diff "$work/out" "$work/memory.expected" | head -10
+    fail=$((fail + 1))
+  fi
+}
+if [ "$(uname -s)" = Linux ]; then
+  # 150 KB whose corrections land between and inside one another's.
+  in_memory ruby rb 2100 400
+fi
+
 # src/ruby/cfgregexp.ts against Ruby 3.3's Regexp#match?, as
 # tools/ruby/regexp/gen.rb recorded it (CI has no Ruby): the checker is built
 # with the compiler build.sh uses, and any mismatch fails the case.

@@ -37,6 +37,8 @@ read `.nish/docs/AI.md` (the language as rules, traps first), then
   cases, each with `<name>.expected`, the reference tool's output.
   `tests/cases/worker/<name>/` holds files formatted in name order by one
   worker, for state one file must not leave for the next.
+  `tests/cases/memory/<lang>/` holds a unit `tests/run.sh` repeats into a long
+  file, which must format within a fixed amount of memory.
 - `bench/corpus/` builds and checks the corpora; `tools/<lang>/` holds each
   port's generators, oracles and `NOTES.md`; `tools/dev/` the one-language
   drivers.
