@@ -923,15 +923,22 @@ class ControlFlow {
   }
 
   rewrite(ctx: RsCtx, shape: RsShape): string | null {
+    const out: string[] = [];
+    return this.rewriteInto(ctx, shape, out) ? out.join("") : null;
+  }
+
+  /** rewrite, appended to `out` by an `else if` chain's every link, so that no link copies the rest. */
+  private rewriteInto(ctx: RsCtx, shape: RsShape, out: string[]): boolean {
     const ast = ctx.ast;
     const altBlockSep = rsIndentStrNl(ctx.cfg, shape.bi, shape.al);
     const condStr = this.rewriteCond(ctx, shape, altBlockSep);
     if (condStr === null) {
-      return null;
+      return false;
     }
     const used = this.usedWidth;
+    out.push(condStr);
     if (used === 0) {
-      return condStr;
+      return true;
     }
     let bw = sub32(shape.width, used);
     if (bw < 0) {
@@ -949,32 +956,42 @@ class ControlFlow {
     ctx.isLoopBlock = oldLoop;
     ctx.isIfElseBlock = oldIfElse;
     if (blockStr === null) {
-      return null;
+      return false;
     }
-    let result = condStr + blockStr;
+    out.push(blockStr);
     const eb = this.elseBlock;
     if (eb >= 0) {
       const sh2 = rsShapeIndented(shape.bi, shape.al, ctx.cfg);
       let lastInChain = false;
-      let rw: string | null = null;
+      // The `else` goes here, once what follows it is known to format.
+      const at = toI32(out.length);
+      out.push("");
+      let done = false;
       if (rsNKind(ast, eb) === N_EX_IF) {
         const cf = newIf(ast, eb, false, true);
         cf.lo = rsNLo(ast, eb);
         cf.hi = this.hi;
-        rw = cf.rewrite(ctx, sh2);
+        done = cf.rewriteInto(ctx, sh2, out);
       } else {
         lastInChain = true;
         const es = sh2.withWidth(sh2.width < 1 ? sh2.width : 1);
-        rw = rsFormatExpr(ctx, eb, EXPR_STMT, es);
+        const rw = rsFormatExpr(ctx, eb, EXPR_STMT, es);
+        if (rw !== null) {
+          out.push(rw);
+          done = true;
+        }
       }
       const elseKw = rsRewriteElseKwWithComments(false, lastInChain, ctx, rsNHi(ast, this.block), rsNLo(ast, eb), sh2);
-      result = result + elseKw;
-      if (rw === null) {
-        return null;
+      if (!done) {
+        return false;
       }
-      result = result + rw;
+      if (at >= out.length) {
+        fault();
+        return false;
+      }
+      out[at] = elseKw;
     }
-    return result;
+    return true;
   }
 }
 

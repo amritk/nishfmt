@@ -45,7 +45,7 @@ import {
   RmlAlignCorr,
   RmlRange,
   rmlBeginsItsLine,
-  rmlDescendants,
+  rmlFirstBlock,
   rmlIsBlock,
   rmlIsCall,
   rmlReceiver,
@@ -412,15 +412,7 @@ export class CopLayoutMultilineMethodCallIndentation {
     if (this.singleLineBlockReceiver(src, recv)) {
       return this.leftmost(src, recv);
     }
-    const ds: i32[] = [];
-    rmlDescendants(src, n, ds);
-    let blk = V_NIL;
-    for (const d of ds) {
-      if (rmlIsBlock(src, d)) {
-        blk = d;
-        break;
-      }
-    }
+    const blk = rmlFirstBlock(src, n);
     if (blk === V_NIL || rmlSingleLine(src, blk)) {
       return V_NIL;
     }

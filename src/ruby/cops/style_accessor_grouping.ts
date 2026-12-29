@@ -12,16 +12,14 @@ import { RbSource } from "../source";
 import {
   ssxAccessModifier,
   ssxAttributeAccessor,
-  ssxCommentLine,
+  ssxCommentLineAt,
   ssxIs,
-  ssxLineAt,
   ssxMeth,
   ssxSiblingIndex,
 } from "./style_syntax_help";
 
 /** previous_line_comment? */
-const ssxAgPrevLineComment = (src: RbSource, n: i32): boolean =>
-  ssxCommentLine(ssxLineAt(src, rbLine(src, src.a.exS(n)) - 2));
+const ssxAgPrevLineComment = (src: RbSource, n: i32): boolean => ssxCommentLineAt(src, rbLine(src, src.a.exS(n)) - 2);
 
 /** groupable_accessor? */
 const ssxAgGroupable = (src: RbSource, n: i32): boolean => {
@@ -85,12 +83,12 @@ const ssxAgSibling = (src: RbSource, n: i32, sib: i32): boolean =>
   ssxAgGroupable(src, sib) &&
   !ssxAgPrevLineComment(src, sib);
 
-/** groupable_sibling_accessors. */
-const ssxAgSiblings = (src: RbSource, n: i32): i32[] => {
+/** The first `most` of groupable_sibling_accessors. */
+const ssxAgSiblings = (src: RbSource, n: i32, most: i32): i32[] => {
   const a = src.a;
   const out: i32[] = [];
   const p = src.parent(n);
-  for (let j = 0; j < a.nKid(p); j++) {
+  for (let j = 0; j < a.nKid(p) && out.length < most; j++) {
     const s = a.kid(p, j);
     if (ssxIs(src, s, NT_SEND) && ssxAgSibling(src, n, s)) {
       out.push(s);
@@ -161,7 +159,7 @@ export class CopStyleAccessorGrouping {
     if (ssxAgPrevLineComment(src, n) || !ssxAgGroupable(src, n)) {
       return;
     }
-    if (ssxAgSiblings(src, n).length <= 1) {
+    if (ssxAgSiblings(src, n, 2).length <= 1) {
       return;
     }
     const k = this.c.offense(a.exS(n), a.exE(n));
@@ -172,11 +170,10 @@ export class CopStyleAccessorGrouping {
     let pref = "";
     let has = false;
     if (!ssxAgSkip(src, n)) {
-      const accs = ssxAgSiblings(src, n);
-      const a0 = atI32(accs, 0);
+      const a0 = atI32(ssxAgSiblings(src, n, 1), 0);
       if (n === a0 || ssxAgSkip(src, a0)) {
         const names: string[] = [];
-        for (const x of accs) {
+        for (const x of ssxAgSiblings(src, n, 2147483647)) {
           for (let i = 2; i < a.nKid(x); i++) {
             const s = src.nodeSrc(a.kid(x, i));
             let dup = false;

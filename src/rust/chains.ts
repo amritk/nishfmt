@@ -601,7 +601,7 @@ const rewriteChainBlock = (ctx: RsCtx, chain: Chain, shape: RsShape): string | n
     }
     connector = childShape.strNl(cfg);
   }
-  let result = root;
+  const result: string[] = [root];
   for (let i = 1; i < rewrites.length; i++) {
     // One rewrite for the root, then one a child.
     if (i > children.length) {
@@ -609,14 +609,15 @@ const rewriteChainBlock = (ctx: RsCtx, chain: Chain, shape: RsShape): string | n
       return null;
     }
     const it = children[i - 1];
+    const rw = rewrites[i];
     if (it.kind === CI_COMMENT && it.pos === CP_SAME_LINE) {
-      result = result + " ";
+      result.push(" ");
     } else {
-      result = result + connector;
+      result.push(connector);
     }
-    result = result + rewrites[i];
+    result.push(rw);
   }
-  return rsWrapStr(result, cfg, shape);
+  return rsWrapStr(result.join(""), cfg, shape);
 };
 
 export const rsChainIsField = (ast: RsAst, e: i32): boolean => atI32(ast.kind, e) === N_EX_FIELD;

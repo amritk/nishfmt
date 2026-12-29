@@ -180,12 +180,14 @@ export const indentLineComments = (lines0: string[], column0: i32): string => {
     fault();
     return "";
   }
-  let out = javaTrim(lines[0]);
-  const ind = spacesOf(column0);
+  const out: string[] = [javaTrim(lines[0])];
+  const sep = `\n${spacesOf(column0)}`;
   for (let i = 1; i < toI32(lines.length); i++) {
-    out = `${out}\n${ind}${javaTrim(lines[i])}`;
+    const line = javaTrim(lines[i]);
+    out.push(sep);
+    out.push(line);
   }
-  return out;
+  return out.join("");
 };
 
 export const preserveIndentation = (lines: string[], column0: i32): string => {
@@ -207,20 +209,20 @@ export const preserveIndentation = (lines: string[], column0: i32): string => {
     fault();
     return "";
   }
-  let out = lines[0];
-  const ind = spacesOf(column0);
+  const out: string[] = [lines[0]];
+  const sep = `\n${spacesOf(column0)}`;
   for (let i = 1; i < toI32(lines.length); i++) {
     const l = lines[i];
-    out = `${out}\n${ind}`;
+    out.push(sep);
     if (startCol >= 0 && toI32(l.length) >= startCol) {
-      out = out + l.substring(startCol, toI32(l.length));
+      out.push(l.substring(startCol, toI32(l.length)));
     } else {
       // A line shorter than startCol is kept whole. With startCol < 0, substring(-1) would throw in
       // Java; every line is blank there, so only empty lines reach it.
-      out = out + l;
+      out.push(l);
     }
   }
-  return out;
+  return out.join("");
 };
 
 export const indentJavadoc = (lines: string[], column0: i32): string => {
@@ -228,17 +230,17 @@ export const indentJavadoc = (lines: string[], column0: i32): string => {
     fault();
     return "";
   }
-  let out = javaTrim(lines[0]);
-  const ind = spacesOf(add32(column0, 1));
+  const out: string[] = [javaTrim(lines[0])];
+  const sep = `\n${spacesOf(add32(column0, 1))}`;
   for (let i = 1; i < toI32(lines.length); i++) {
-    out = `${out}\n${ind}`;
     const line = javaTrim(lines[i]);
+    out.push(sep);
     if (!line.startsWith("*")) {
-      out = `${out}* `;
+      out.push("* ");
     }
-    out = out + line;
+    out.push(line);
   }
-  return out;
+  return out.join("");
 };
 
 export const javadocShaped = (lines: string[]): boolean => {

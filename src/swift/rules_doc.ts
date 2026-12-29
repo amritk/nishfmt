@@ -220,6 +220,8 @@ const swIsPrecededByPreservedGroup = (f: SwFormatter, commentStart: i32): boolea
 
 /** docComments. */
 export const swRuleDocComments = (f: SwFormatter): void => {
+  // The comment's lines, one list for every comment: each line of a block lists the whole block.
+  const indices: i32[] = [];
   for (let index = f.enumStart(); index >= 0; index = f.enumNext()) {
     const isLine = f.tok(index, SW_START, "//");
     if (!isLine && !f.tok(index, SW_START, "/*")) {
@@ -229,7 +231,10 @@ export const swRuleDocComments = (f: SwFormatter): void => {
     if (endOfComment < 0) {
       continue;
     }
-    const indices: i32[] = [index];
+    while (indices.length > 0) {
+      indices.pop();
+    }
+    indices.push(index);
     const pt = f.indexBefore(SW_T_NON_SPACE_OR_LINEBREAK, index);
     const isTrailing = pt >= 0 && f.startOfLine(index) === f.startOfLine(pt);
     if (isLine && !isTrailing) {

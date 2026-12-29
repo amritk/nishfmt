@@ -623,6 +623,75 @@ else
   fail=$((fail + 1))
 fi
 
+# Memory grows with the file, not with its square: nothing a formatter
+# allocates for a file is freed before the file is done, so a list or a text
+# copied per element shows as gigabytes on a long file. In
+# tests/cases/memory/<lang>/<name>.<ext>, and in its .expected (the reference
+# tool's output), what lies between the lines `@begin` and `@end` (`@inline`
+# repeats it with no line break; neither: the whole file) is repeated <n> times,
+# `@` standing for the copy's number. The one must format to the other with no
+# process holding more than <MiB> resident. Python reads that from getrusage,
+# which counts the workers too (`ulimit` cannot: nish reserves 15 GiB of
+# addresses as it starts). Linux only: elsewhere the figure is in other units,
+# or absent.
+repeated() {
+  awk -v n="$2" '
+    function emit(t, i, nl) {
+      gsub(/@/, i, t)
+      # A blank line is held until a line follows it, so none ends the file.
+      if (t == "") { blank = blank "\n"; return }
+      printf "%s%s%s", blank, t, nl
+      blank = ""
+    }
+    $0 == "@begin" || $0 == "@inline" { a = NR; inline = $0 == "@inline"; next }
+    $0 == "@end" { b = NR; next }
+    { line[NR] = $0 }
+    END {
+      if (!b) { a = 0; b = NR + 1 }
+      for (j = 1; j < a; j++) emit(line[j], 0, inline && j == a - 1 ? "" : "\n")
+      for (i = 0; i < n; i++)
+        for (j = a + 1; j < b; j++) emit(line[j], i, inline ? "" : "\n")
+      for (j = b + 1; j <= NR; j++) emit(line[j], 0, "\n")
+    }' "$1"
+}
+# in_memory <lang>/<name>.<ext> <n> <MiB>
+in_memory() {
+  local unit=$here/cases/memory/$1 big=$work/memory.${1##*.}
+  repeated "$unit" "$2" > "$big"
+  repeated "${unit%.*}.expected" "$2" > "$work/memory.expected"
+  local st=0 peak
+  peak=$(limited python3 -c '
+import resource, subprocess, sys
+with open(sys.argv[3], "wb") as out:
+    st = subprocess.call(sys.argv[1:3], stdout=out)
+print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024)
+sys.exit(st)' "$bin" "$big" "$work/out") || st=$?
+  # A Ruby file may exit 1, as above.
+  [ "${1##*.}" = rb ] && [ "$st" -eq 1 ] && st=0
+  if [ "$st" -eq 0 ] && cmp -s "$work/out" "$work/memory.expected" && [ "${peak:-$3}" -lt "$3" ]; then
+    pass=$((pass + 1))
+  else
+    echo "FAIL memory/$1, $2 copies: exit $st, ${peak:-?} MiB resident (under $3 wanted)"
+    diff "$work/out" "$work/memory.expected" | head -10
+    fail=$((fail + 1))
+  fi
+}
+if [ "$(uname -s)" = Linux ]; then
+  in_memory java/javadoc.java 3000 300
+  in_memory kotlin/kdoc.kt 2500 300
+  in_memory ruby/accessors.rb 400 200
+  in_memory ruby/chain.rb 2000 100
+  in_memory ruby/escapes.rb 3000 300
+  in_memory ruby/keys.rb 5000 300
+  in_memory ruby/locals.rb 5000 400
+  in_memory ruby/methods.rb 2100 400
+  in_memory rust/binary.rs 4000 300
+  in_memory rust/chain.rs 6000 300
+  in_memory rust/else_if.rs 6000 300
+  in_memory swift/doc.swift 2500 300
+  in_memory swift/functions.swift 1200 300
+fi
+
 # src/ruby/cfgregexp.ts against Ruby 3.3's Regexp#match?, as
 # tools/ruby/regexp/gen.rb recorded it (CI has no Ruby): the checker is built
 # with the compiler build.sh uses, and any mismatch fails the case.

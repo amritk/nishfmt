@@ -335,6 +335,21 @@ export const rmlDescendants = (src: RbSource, n: i32, out: i32[]): void => {
   }
 };
 
+/** The first of rmlDescendants that is a block, or V_NIL. */
+export const rmlFirstBlock = (src: RbSource, n: i32): i32 => {
+  for (let i = 0; i < src.a.nKid(n); i++) {
+    const c = src.a.kid(n, i);
+    if (!src.a.isNode(c)) {
+      continue;
+    }
+    const b = rmlIsBlock(src, c) ? c : rmlFirstBlock(src, c);
+    if (b !== V_NIL) {
+      return b;
+    }
+  }
+  return V_NIL;
+};
+
 /** Node#first_line. */
 export const rmlFirstLine = (src: RbSource, n: i32): i32 => src.line(src.a.exS(n));
 

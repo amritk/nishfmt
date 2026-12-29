@@ -59,28 +59,30 @@ export class SwImportGroup {
 
 /** String.commentDirective, or "" for nil. */
 export const swCommentDirective = (s: string): string => {
-  const parts: string[] = [];
-  let start = 0;
   const n = toI32(s.length);
-  // n is a string length, so i < 2147483647 changes nothing.
-  for (let i = 0; i <= n && i < 2147483647; i++) {
-    if (i === n || (i < n && s.charCodeAt(i) === 58)) {
-      if (i > start) {
-        parts.push(s.substring(start, i));
-      }
-      start = i + 1;
+  // The first part between colons that is not empty is s[a, b), and the second starts at c.
+  // Most comments have no colon: they answer here, with nothing allocated.
+  let a = 0;
+  while (a < n && s.charCodeAt(a) === 58) {
+    a++;
+  }
+  let b = a;
+  while (b < n && s.charCodeAt(b) !== 58) {
+    if (s.charCodeAt(b) === 32) {
+      return "";
     }
+    b++;
   }
-  if (parts.length < 2) {
+  let c = b;
+  while (c < n && s.charCodeAt(c) === 58) {
+    c++;
+  }
+  if (c >= n) {
     return "";
   }
-  const p0 = parts[0];
-  const p1 = parts[1];
-  if (p0.indexOf(" ") >= 0) {
-    return "";
-  }
+  const p0 = s.substring(a, b);
   const l = swLower(p0);
-  if (l === "note" || l === "warning" || p1.startsWith("//")) {
+  if (l === "note" || l === "warning" || (s.charCodeAt(c) === 47 && c + 1 < n && s.charCodeAt(c + 1) === 47)) {
     return "";
   }
   return p0;

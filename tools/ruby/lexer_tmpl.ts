@@ -226,7 +226,8 @@ export class RbLiteral {
   interp_braces: i32 = 0;
   space_emitted: boolean = true;
   monolithic: boolean = false;
-  buffer: string = "";
+  // The string content read so far, in pieces.
+  buffer: string[];
   buffer_s: i32 = -1;
   buffer_e: i32 = -1;
   saved_herebody_s: i32 = -1;
@@ -242,6 +243,7 @@ export class RbLiteral {
     labelAllowed: boolean,
   ) {
     this.lexer = lexer;
+    this.buffer = [];
     const tt = rbLiteralType(strType);
     if (tt < 0) {
       lexer.diagError();
@@ -338,7 +340,7 @@ export class RbLiteral {
         this.lexer.emit4(TK_tLABEL_END, this.end_delim, ts, te + 1);
         return TK_tLABEL_END;
       } else if (this.monolithic) {
-        this.lexer.emit4(TK_tSTRING, this.buffer, this.str_s, te);
+        this.lexer.emit4(TK_tSTRING, this.buffer.join(""), this.str_s, te);
         return TK_tSTRING;
       } else {
         if (!this.heredoc()) {
@@ -385,7 +387,9 @@ export class RbLiteral {
       this.buffer_s = ts;
     }
     this.buffer_e = te;
-    this.buffer = this.buffer + s;
+    if (s.length > 0) {
+      this.buffer.push(s);
+    }
   }
 
   flush_string(): void {
@@ -394,7 +398,7 @@ export class RbLiteral {
       this.monolithic = false;
     }
     if (this.buffer.length > 0) {
-      this.lexer.emit4(TK_tSTRING_CONTENT, this.buffer, this.buffer_s, this.buffer_e);
+      this.lexer.emit4(TK_tSTRING_CONTENT, this.buffer.join(""), this.buffer_s, this.buffer_e);
       this.clearBuffer();
       this.extend_content();
     }
@@ -441,7 +445,7 @@ export class RbLiteral {
   }
 
   private clearBuffer(): void {
-    this.buffer = "";
+    this.buffer = [];
     this.buffer_s = -1;
     this.buffer_e = -1;
   }

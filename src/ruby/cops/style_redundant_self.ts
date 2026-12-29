@@ -57,7 +57,7 @@ const SSX_RS_KEYWORDS: string =
 class SsxRsState {
   allowed: Set<i32>;
   arrOf: Map<i32, i32>;
-  arrs: string[];
+  arrs: string[][];
 
   constructor() {
     this.allowed = new Set<i32>();
@@ -72,14 +72,16 @@ class SsxRsState {
       return id;
     }
     const k = toI32(this.arrs.length);
-    this.arrs.push(" ");
+    const none: string[] = [];
+    this.arrs.push(none);
     this.arrOf.set(n, k);
     return k;
   }
 
   /** A new array no node holds yet (add_scope's default `[]`). */
   fresh(): i32 {
-    this.arrs.push(" ");
+    const none: string[] = [];
+    this.arrs.push(none);
     return toI32(this.arrs.length) - 1;
   }
 
@@ -90,7 +92,7 @@ class SsxRsState {
       fault();
       return;
     }
-    arrs[id] = `${arrs[id]}${name} `;
+    arrs[id].push(name);
   }
 
   includes(n: i32, name: string): boolean {
@@ -100,7 +102,7 @@ class SsxRsState {
       fault();
       return false;
     }
-    return ssxInList(arrs[id], name);
+    return name.length > 0 && arrs[id].indexOf(name) >= 0;
   }
 
   /** add_scope: every descendant shares one array. */
