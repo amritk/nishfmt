@@ -62,6 +62,12 @@ otherwise there, and keep RuboCop's Windows output in a
 CRLF, as `win-raw-crlf` does) and `proj-loop` (the loop back to the original
 text ends a pass later, since that had LF).
 
+Beyond the cases, `nishfmt.exe -i` was compared with `rubocop -a` on that
+runner over the first corpus (repos.txt) with its LF line endings and again
+with CRLF: bytes and exit status are the same for every file but the ones
+nishfmt skips on Linux too (`bench/corpus/expected/repos/rb.txt`), an ERB
+template that is no Ruby, and, in CRLF, one on which that Ruby itself crashed.
+
 ### What the port relies on
 
 - `File.expand_path` takes `\` as `/`, keeps every component's case but the
