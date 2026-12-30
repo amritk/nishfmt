@@ -7,6 +7,7 @@ permissions:
   contents: read
 jobs:
   raw:
+    if: false
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,6 +40,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: exe, path: dist/nishfmt.exe }
   linux:
+    if: false
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,6 +53,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: linux, path: dist/nishfmt }
   gate:
+    if: false
     needs: [linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -86,8 +89,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: exe, path: dist }
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with: { ruby-version: "3.3" }
+      - run: |
+          t=$(mktemp -d); echo "mktemp $t"; echo "TEMP $TEMP"
+          cd "$t"; pwd -P; ruby -e 'puts Dir.pwd, File.expand_path("a_long_name.rb")'
+          cmd.exe //d //c cd
+          cat > x.rb <<'R'
+          s = ENV['TEMP']
+          puts "short #{s}"
+          Dir.chdir(s) { puts Dir.pwd; system('ruby -e "puts Dir.pwd"'); system('cmd /d /c cd') }
+          system('ruby -e "puts Dir.pwd"', chdir: s)
+          system('cmd /d /c cd', chdir: s)
+          R
+          ruby x.rb
       - run: bash tests/run.sh dist/nishfmt.exe
   verify:
+    if: false
     needs: [raw, exe]
     runs-on: windows-2025
     timeout-minutes: 60
