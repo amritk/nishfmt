@@ -1,4 +1,4 @@
-# Temporary: records what RuboCop does on Windows. Removed before merge.
+# Temporary: nishfmt.exe against RuboCop, both on Windows. Removed before merge.
 name: probe
 on:
   push:
@@ -6,9 +6,59 @@ on:
 permissions:
   contents: read
 jobs:
-  probe:
+  raw:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: key
+        run: echo "key=corpus-rb-$(bash bench/corpus/gate.sh key rb)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.key.outputs.key }}
+          fail-on-cache-miss: true
+          path: |
+            bench/work/corpus/rb*
+            bench/work/corpus2/rb
+      - run: |
+          mkdir -p all
+          cp -r bench/work/corpus/rb/raw/. all/
+          mkdir -p all/zz-cases
+          for f in tests/cases/ruby/*.* tests/cases/ruby/*file; do case $f in *.expected) ;; *) [ -f "$f" ] && cp "$f" all/zz-cases/ ;; esac; done
+          tar czf raw.tgz -C all .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: raw, path: raw.tgz }
+  exe:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: amritk/workflows/actions/setup-nish@cd80ba4d6ab4ee0fb06de87a7cb861844a5d409f
+      - run: sudo apt-get update -q && sudo apt-get install -y -q gcc-mingw-w64-x86-64
+      - run: bash build.sh dist/nishfmt.exe
+        env:
+          NISHFMT_TARGET: x86_64-w64-windows-gnu
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: exe, path: dist/nishfmt.exe }
+  cases:
+    needs: [exe]
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: exe, path: dist }
+      - run: bash tests/run.sh dist/nishfmt.exe
+  verify:
+    needs: [raw, exe]
+    runs-on: windows-2025
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
     defaults:
       run:
         shell: bash
@@ -18,20 +68,28 @@ jobs:
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
           ruby-version: "3.3"
-      - name: paths
-        run: mkdir -p probe-out && ruby -Eutf-8 probe/paths.rb 2>&1 | tee probe-out/paths.txt
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       - name: gems
         run: |
           eval "$(sed -n '/^RUBOCOP=/p;/^RUBOCOP_GEMS=/,/)$/p' bench/corpus/tools.sh)"
           for g in "${RUBOCOP_GEMS[@]}"; do gem install -q --no-document --ignore-dependencies "${g% *}" -v "${g#* }"; done
           ruby -S rubocop -V
-      - name: refs
-        run: ruby -Eutf-8 probe/refs.rb
-      - name: projects
-        run: bash probe/projects.sh 2>&1 | tee probe-out/projects.txt
+      - name: the win-* references are what RuboCop writes
+        if: matrix.part == 0
+        run: |
+          bash tools/ruby/genwin.sh tests/cases/ruby/win-* > /dev/null
+          git status --short tests
+          test -z "$(git status --short tests)"
+      - name: corpus
+        if: always()
+        run: |
+          mkdir c && tar xzf raw/raw.tgz -C c
+          ruby -Eutf-8 probe/verify.rb exe/nishfmt.exe c ${{ matrix.part }} 4 2>&1 | tee verify-${{ matrix.part }}.txt
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: probe
-          path: probe-out
+          name: verify-${{ matrix.part }}
+          path: |
+            verify-out
+            verify-${{ matrix.part }}.txt
           include-hidden-files: true
