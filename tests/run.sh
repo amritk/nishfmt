@@ -288,7 +288,8 @@ for case_dir in "$here"/cases/ruby/proj-*/; do
     label="ruby/$pname/$f"
     rbproj_fresh "$case_dir"
     real=$(cd "$work/proj" && pwd -P)
-    [ "$windows" -eq 1 ] && real=$work/proj
+    # (Git Bash enters the long path of a temporary directory named by a short one.)
+    [ "$windows" -eq 1 ] && real=$(cygpath -m -l "$work/proj")
     st=0
     (cd "$work/proj" && limited "$bin" -i "$f" > /dev/null 2> "$work/err") || st=$?
     ok=1
