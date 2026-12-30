@@ -1,0 +1,7 @@
+AllCops:
+  TargetRubyVersion: 3.3
+Style/StringLiterals:
+  Exclude:
+    - lib/short.rb
+    - lib/a_long_file_name.rb
+    - LIB/other.rb

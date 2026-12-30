@@ -1,0 +1,37 @@
+# Temporary: records what RuboCop does on Windows. Removed before merge.
+name: probe
+on:
+  push:
+    branches: [claude/great-brown-emqyup]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: "3.3"
+      - name: paths
+        run: mkdir -p probe-out && ruby -Eutf-8 probe/paths.rb 2>&1 | tee probe-out/paths.txt
+      - name: gems
+        run: |
+          eval "$(sed -n '/^RUBOCOP=/p;/^RUBOCOP_GEMS=/,/)$/p' bench/corpus/tools.sh)"
+          for g in "${RUBOCOP_GEMS[@]}"; do gem install -q --no-document --ignore-dependencies "${g% *}" -v "${g#* }"; done
+          ruby -S rubocop -V
+      - name: refs
+        run: ruby -Eutf-8 probe/refs.rb
+      - name: projects
+        run: bash probe/projects.sh 2>&1 | tee probe-out/projects.txt
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe
+          path: probe-out
+          include-hidden-files: true

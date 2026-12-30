@@ -1,0 +1,12 @@
+AllCops:
+  TargetRubyVersion: 3.3
+  Exclude:
+    - 'skip/**/*'
+    - 'back\**\*'
+    - 'lib\no.rb'
+    - '**/gen/*'
+  Include:
+    - '**/*.rb'
+    - '**/Rakefile'
+    - 'extra/*.txt'
+    - 'bs\*.txt'

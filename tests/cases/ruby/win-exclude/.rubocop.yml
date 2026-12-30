@@ -1,0 +1,17 @@
+AllCops:
+  TargetRubyVersion: 3.3
+Style:
+  Exclude:
+    - '**/*.rbi'
+Lint:
+  Exclude:
+    - '**/*.rbi'
+Style/StringLiterals:
+  Exclude:
+    - 'lib\gen\*'
+    - 'lib/slash/**/*'
+    - 'LIB/case.rb'
+Layout/SpaceInsideParens:
+  Include:
+    - 'lib\case.rb'
+    - 'lib/slash/*'

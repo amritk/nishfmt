@@ -1,0 +1,3 @@
+inherit_from:
+  - ../shared/base.yml
+  - '..\shared\deep\parens.yml'
