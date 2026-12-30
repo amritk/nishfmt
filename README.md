@@ -198,13 +198,18 @@ The same Linux machine builds the Windows x86_64 executable, with mingw-w64
 NISHFMT_TARGET=x86_64-w64-windows-gnu bash build.sh dist/nishfmt.exe
 ```
 
-On Windows, nishfmt formats C++, Java, Kotlin, Swift, Rust and C# as it does
-elsewhere; it leaves Ruby and Dart files untouched (skipped, `Ruby is not
-formatted on Windows yet`), since it does not yet find their project
-configuration (`.rubocop.yml`; the package config and
-`analysis_options.yaml`) by Windows paths, and a Ruby file it leaves
-untouched fails the run as on other systems. RuboCop's Lint/ScriptPermission
-does nothing there, as RuboCop's does not.
+On Windows, nishfmt formats C++, Java, Kotlin, Ruby, Swift, Rust and C#; it
+leaves Dart files untouched (skipped, `Dart is not formatted on Windows
+yet`), since it does not yet find their project configuration (the package
+config and `analysis_options.yaml`) by Windows paths.
+
+Ruby is formatted there as `rubocop -a` formats it on Windows, which differs
+from other systems in its line endings: a file it changes is written with
+CRLF throughout, and a file with LF line endings that needs no other change
+is left as it is but fails the run (Layout/EndOfLine, whose default style is
+the system's own). To keep LF files in a repository checked out on Windows
+from failing, turn that cop off in `.rubocop.yml`
+([docs/ruby-config.md](docs/ruby-config.md#windows)).
 
 ## Usage
 
@@ -271,7 +276,8 @@ that never settles is skipped too. In C++, a `// nishfmt off` ...
 `// nishfmt on` region is left as written.
 
 Ruby follows the .rubocop.yml RuboCop reads for each file; a configuration
-nishfmt cannot follow leaves the file untouched. On Windows, Ruby and Dart
+nishfmt cannot follow leaves the file untouched. On Windows, a Ruby file it
+changes is written with CRLF line endings, as `rubocop -a` writes it, and Dart
 files are left untouched for now.
 
 Exit status: 0; 1 with --check when a file would change; 1 without --check

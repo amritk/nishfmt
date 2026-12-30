@@ -19,12 +19,69 @@ from `rubocop -a` 1.92.3.
 | `proj-directive-disabled-cop` | a `disable`/`enable` pair, `push`/`pop` and a lone `enable` for a cop the configuration disables: Lint/RedundantCopDisableDirective removes the `disable`, and the cop, opted in by the `enable`, corrects only after it |
 | `proj-script-setuid` | Lint/ScriptPermission on a set-uid script (`setuid.rb.inmode`, 4644) whose text needs no change, so the mode is the whole difference: `FileUtils.chmod('+x')` keeps the set-uid bit and adds every execute bit (`-rwsr-xr-x`), and the offense is left (exit 1); nishfmt runs `chmod a+x` (`chmodX` in `src/main.ts`). Main's binary refused a set-id mode and left `-rwSr--r--`. A script whose text changes is no case: see "Set-id files" below |
 | `proj-walk-links` | a directory walk past a symbolic link (`via`) to a directory the configuration excludes: RuboCop does not enter it, so `excluded/x.rb` is left as it is (`rbcIsSymlink` in `src/ruby/config.ts`) |
+| `proj-walk-loop` | a directory walk past a link to a directory above it that is below the walk's base (`lib/deep/up` to `lib`): RuboCop compares it with the link's own directory and does not enter it, so one file is counted (`count`). Main compared it with the base and walked it until the system refused (41 files) |
 | `proj-walk` | a directory walk: AllCops `Include` merged by `inherit_mode`, `Exclude`, a hidden directory, `vendor/`, a shebang script, and `.gitignore` not read (`d.rb` is added with `git add -f`) |
 | `proj-params-max` | Metrics/MethodLength `Max: 15` (cfg_accept.ts): redundant `disable` directives at, under and over the configured Max, the cop's own `Exclude` joined to the department's (`legacy/`), and a `Metrics: Exclude` reaching each Metrics cop (`excluded/big.rb` against the same file outside it, `big.rb`) |
 | `proj-params-refused-*` | one refused setting each, left untouched with today's reason: Layout/LineLength `Max: 80`, Style/TrivialAccessors `ExactNameMatch: false`, an unsafe cop's key with `SafeAutoCorrect: true` (Style/AndOr), and a String `Max` |
 | `proj-metrics-length` | every parameter of Metrics/MethodLength, BlockLength, ClassLength and ModuleLength at a value other than its default (removing any one key changes RuboCop's output): directives at and one line over each `Max` with comments counted, each `CountAsOne` type folded (a brace-less hash in parentheses on lines of their own, and one filling them, as `omit_length` counts it), `AllowedMethods` (BlockLength's replacing `refine`, and `Receiver.method` entries matched against the receiver's source without whitespace) and `AllowedPatterns`; `define_method` names RuboCop's cop cannot take, faulted: `nil` (no `value`, so the cop always raises), and a Rational and a Complex under `AllowedPatterns` (`match?` raises a TypeError); nishfmt faults on a `true`, `false` or `nil` name always, and on an Integer, Float, Rational or Complex name whenever `AllowedMethods` or `AllowedPatterns` is set, more than where RuboCop raises (under `AllowedMethods` alone it compares the number's `to_s`); and in `refused-*/`, each a directory with its own `.rubocop.yml`, an unknown `CountAsOne` type, a pattern outside the Regexp subset, and a value of the wrong type for a `bool`, `strs` and `pats` key, left untouched |
 | `proj-style-report-only` | the report-only Style cops' parameters (cfg_accept.ts) at non-default values: Style/Documentation `AllowedConstants` (a compact `Outer::Name` by its last segment), Style/AccessModifierDeclarations' three `AllowModifiersOn*` off under `group` (a later same modifier hides an offense only when its defs are found) and `EnforcedStyle: inline` in `inline/` (endless defs with a command or `do` block body are not inlinable), Style/HashEachMethods `AllowedReceivers`, Style/RaiseArgs `AllowedCompactTypes` (by `const_name`) and `EnforcedStyle: compact`, Style/AndOr `EnforcedStyle: always`; `confirmed/`, the three cops with no parameters; `refused-*`, a Boolean and a String list of the wrong type |
 | `proj-metrics-complexity` | every followed key of Metrics/AbcSize, CyclomaticComplexity, PerceivedComplexity and ParameterLists off its default: `disable` directives under, at and over each `Max` (and `MaxOptionalParameters`), on methods `AllowedMethods` and `AllowedPatterns` name (a `define_method` block among them), on repeated attributes with `CountRepeatedAttributes: false` (the discount undone by an lvar assignment, a `self.foo =` setter and a `||=`), and on keyword parameters with `CountKeywordArgs: false`; `refused-*/` hold one refused value each in their own `.rubocop.yml` (a String `CountRepeatedAttributes`, a String `AllowedMethods`, a lookbehind in `AllowedPatterns`) |
+
+## Windows
+
+What Ruby and RuboCop do on Windows was recorded on GitHub's windows-2025
+runner with Ruby 3.3.14 (RubyInstaller, x64-mingw-ucrt) and RuboCop 1.92.3;
+the `win-*` cases keep what of it decides an output.
+
+### Project cases
+
+`tests/cases/ruby/win-*/` run on Windows alone, by `tests/winproj.sh`. Their
+`status` and `<f>.expected` are written there, in Git Bash, by
+`bash tools/ruby/genwin.sh tests/cases/ruby/win-*`; on another machine, a
+workflow on a Windows runner that installs the gems `bench/corpus/tools.sh`
+lists, runs that and uploads the cases as an artifact does it.
+
+| Case | What it pins |
+| --- | --- |
+| `win-config-above` | a `.rubocop.yml` several directories above the file and one above the working directory, the file named with `\` |
+| `win-gemfile-root` | a `Gemfile` above the working directory makes its directory the project root: the search for a `.rubocop.yml` ends there, so the one above it is not read, and the root's `.config/.rubocop.yml` is |
+| `win-inherit` | `inherit_from` with relative paths, `../` and `..\`, and one inherited by an inherited file |
+| `win-exclude` | department and cop `Exclude` globs (`**/*.rbi`, `lib\gen\*`, `lib/slash/**/*`, and `LIB/case.rb`, which does not match `lib/case.rb`), and `Include` patterns, where `\` is an escape |
+| `win-case` | files named in another case than on disk: Ruby whatever the case of the extension (`isRubyNamed` in `src/ruby/run.ts`), and a short last name takes the one on disk (`LIB\SHORT.RB`), a long one does not, and an `Exclude` entry's is looked up the same way |
+| `win-absolute` | a file by an absolute path all in lower case, drive letter included: its configuration is found in directories named so, so its `lib/*` still matches |
+| `win-drive-root`, `win-drive-root-gemfile`, `win-drive-root-walk` | a substituted drive whose root holds the configuration, the `Gemfile`, or is the directory walked (`X:\`, with a file under a dot directory, which RuboCop takes there because `relative_path` cuts one character too many off a path below a root) |
+| `win-walk`, `win-walk-sub` | the walk's files: `Exclude` and `Include` with both separators, names in another case (`UP.RB`, which no pattern matches), a dot directory, a shebang script with CRLF, a `**/gen/*` exclude; and a subdirectory named with a `\` after it and in another case than on disk (`APP\`), whose files have the disk's |
+| `win-crlf`, `win-lf-dirty`, `win-mixed` | CRLF, LF and mixed input that is corrected: CRLF on every line; a clean CRLF file stays as it is |
+| `win-lf-clean`, `win-mixed-clean`, `win-mixed-last` | Layout/EndOfLine on a file nothing corrects, whose first or last line ends in LF: left as it is, exit 1 |
+| `win-raw-lf`, `win-raw-crlf` | the cops that read the raw source: `ReparsedEquivalence` measures the corrected fragment against the raw source's length, so in a CRLF file it cuts it short and keeps the parentheses of a ternary in a method that it removes from the LF file's first pass (`rbFragmentEnd` in `src/ruby/eol.ts`) |
+
+On Windows each ordinary Ruby case must give its `.expected` with CRLF, or
+the input when the two are the same (`rb_want` in `tests/run.sh`). Two differ
+otherwise there, and keep RuboCop's Windows output in a
+`.windows.expected`: `lint_void_operator_arguments` (its second pass reads
+CRLF, as `win-raw-crlf` does) and `proj-loop` (the loop back to the original
+text ends a pass later, since that had LF).
+
+### What the port relies on
+
+- `File.expand_path` takes `\` as `/`, keeps every component's case but the
+  last's, drops the last's trailing dots and spaces, and puts `/x` on the
+  base's drive (`rbcExpandWindows`; `replace_to_long_name` in Ruby's
+  `win32/file.c` says when a last component is looked up on disk).
+- `Pathname#relative_path_from` compares components with `casecmp`, and
+  raises for another drive, where `PathUtil.relative_path` answers the path.
+- `File.fnmatch?` tells case and takes `\` in a pattern as an escape;
+  `Dir.glob` does not tell case, so `*.gemspec` finds `X.GEMSPEC`.
+- `File.symlink?` holds for a junction as for a symbolic link.
+- `Dir.pwd` is the directory as the process was given it, while nish's
+  `realpathSync` resolves links and substituted drives and has no way to say
+  the first. `cmd /u /d /c cd` says it, in the case on disk but for the drive
+  letter. So one difference is left: a working directory entered in another
+  case than on disk, with a file or directory outside it given by an absolute
+  path, or an `Exclude` whose match rests on that case.
+- `lstatOwnerModeSync` is not used on Windows. All it could serve in Ruby are
+  the set-id bits below, which Windows does not have, and
+  Lint/ScriptPermission, which does nothing there (`Platform.windows?`).
 
 ### Set-id files
 
@@ -74,6 +131,13 @@ than by lstat's mode, refused on Windows):
 - `proj-walk-links`: fails on the head with `rbcIsSymlink` answering
   false, a one-line mutation (the walk then enters `via` and formats
   `excluded/x.rb`).
+
+These pass on main (ddc5ad8), whose `nishfmt.exe` leaves every Ruby file as it
+is and fails its run, and hold what a clean file must still do now that
+Windows formats Ruby: `win-lf-clean`, `win-mixed-clean` and
+`win-mixed-last`. Each fails on the head with `CopLayoutEndOfLine.run`
+returning at once, a one-line mutation (exit 0). The other `win-*` cases
+fail on main's `nishfmt.exe`.
 
 `worker/ruby-params-leak` is no guard (main fails it, refusing
 `a_configured.rb`), but its inputs are their references: a `Max` leaked

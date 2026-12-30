@@ -511,6 +511,7 @@
       "src/ruby/cops/style_zero_length_predicate.ts",
       "src/ruby/encoding.ts",
       "src/ruby/env.ts",
+      "src/ruby/eol.ts",
       "src/ruby/help.ts",
       "src/ruby/lexer.ts",
       "src/ruby/node.ts",

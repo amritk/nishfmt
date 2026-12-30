@@ -50,6 +50,44 @@ would keep a directive RuboCop removes, or remove one it keeps.
   under `~`, YAML outside what `cfgval.ts` reads, and a cop name RuboCop's
   obsoletion rules refuse or rename.
 
+### Windows
+
+The same files are found and read, by Windows paths, as RuboCop's own code
+reads them there (`src/ruby/cfgpath.ts`; the cases are
+`tests/cases/ruby/win-*/`):
+
+- A search upwards ends at the drive's root (`C:/`), or at a UNC path's
+  share (`//server/share`), which it looks in too (`win-drive-root`,
+  `win-drive-root-gemfile`).
+- `\` and `/` both part the names of a path given to nishfmt, of an
+  `inherit_from` and of an `Exclude` pattern (`win-inherit`, `win-exclude`).
+  An `Include` pattern is matched as it is written, where `\` is an escape, so
+  `lib\case.rb` matches nothing (`win-exclude`).
+- Patterns tell case, as on other systems, though Windows' file names do
+  not. A path has the case it was given in, but for its last name, which takes
+  the case it has on disk when it is short enough to be an 8.3 name: at
+  most 12 characters, with at most 3 after the last `.` (`win-case`,
+  `win-absolute`). The files of a directory have the case they have on disk.
+- The working directory is the one nishfmt was started in, through links and
+  substituted or mapped drives (`rbWorkingDir` in `src/ruby/config.ts`, which
+  asks `cmd.exe` for it). In a UNC working directory, where `cmd.exe` cannot
+  say, it is the path links resolve to.
+- Refused: a path relative to another drive's working directory (`D:x.rb`) or
+  a device path (`//?/`, `//./`), and an `inherit_from` that starts with one
+  `/`, which names no drive.
+
+Line endings are what `rubocop -a` leaves on Windows (`src/ruby/eol.ts`):
+
+- A file it corrects is written with CRLF on every line, whatever it had
+  (`win-lf-dirty`, `win-mixed`, `win-crlf`).
+- `Layout/EndOfLine`'s style is `native`, which is CRLF: a file with an LF
+  line that needs no correction is left as it is, and its offense fails the
+  run (`win-lf-clean`, `win-mixed-clean`, `win-mixed-last`). `Enabled: false`
+  turns that off; another `EnforcedStyle` is refused, as on every system.
+- On other systems a file with a carriage return is left untouched, as it
+  does not parse to nishfmt; on Windows only one with a carriage return that
+  ends no line is.
+
 ## `AllCops`
 
 | Key | What nishfmt does |
@@ -264,6 +302,8 @@ configuration: <message>)`.
 | `NewCops: <value>` | a value RuboCop does not read |
 | `ERB in <file>`, `` `plugins` in <file> ``, `` `require` in <file> ``, `` `inherit_gem` in <file> `` | code, or cops and settings from outside the project |
 | `inherit_from <f> in <file>`, `inherit_from in <file>`, `inherit_from nested too deeply` | a remote, glob or home inheritance, or one that is no list of paths |
+| `inherit_from <f> in <file>, which names no drive` | on Windows, a path that depends on the current drive |
+| `a path relative to another drive, or a device path` | on Windows, a file or directory given so |
 | `Configuration file not found: <file>`, `Malformed configuration in <file>`, `<key> in <file>` | RuboCop's own load errors |
 | `the obsolete cop name <name> in <file>` | RuboCop's obsoletion rules end its run |
 | `<YAML problem> (<file>)` | YAML outside what `cfgval.ts` reads (a tag, an alias it does not take, a key that is no String, a merge key, more than one document) |

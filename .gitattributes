@@ -4,3 +4,4 @@ tests/cases/csharp/* -text
 tests/cases/kotlin/mixed_line_breaks_* -text
 # The Windows Ruby cases mix CRLF and LF, and their references are byte-exact.
 tests/cases/ruby/win-*/** -text
+tests/cases/ruby/**/*.windows.expected -text

@@ -8,10 +8,10 @@
 import { rbByteAt } from "../util";
 import { rbAtOff } from "../help";
 import { fault } from "../../core/fault";
-import { sub32 } from "../../core/arr";
 import { NT_BEGIN, NT_CLASS, NT_DEF, NT_DEFS, NT_MODULE, NT_SCLASS, RbAst, V_NIL, vTag } from "../ast";
 import { RbRewriter } from "../rewriter";
 import { rbEncReparseUnequal } from "../encoding";
+import { rbFragmentEnd } from "../eol";
 import { RbSource } from "../source";
 
 /** UTF-8 bytes of a nish string to code points. */
@@ -137,13 +137,15 @@ export const scnVerifiedByReparse = (src: RbSource, rw: RbRewriter, s: i32, e: i
   const scope = scnReparseScope(src, s, e);
   const from = scope === V_NIL ? 0 : src.a.exS(scope);
   const to = scope === V_NIL ? src.n : src.a.exE(scope);
-  if (toI64(to) - toI64(from) > toI64(64 * 1024)) {
+  const raw = scope === V_NIL ? src.eol.crs : 0;
+  if (toI64(to) - toI64(from) + toI64(raw) > toI64(64 * 1024)) {
     return true;
   }
   const corrected = scnDecode(rw.process(src.pts));
-  const delta = sub32(toI32(corrected.length), src.n);
+  const len = toI32(corrected.length);
+  const end = scope === V_NIL ? len : rbFragmentEnd(to, len, src.n, src.eol);
   const frag: i32[] = [];
-  for (let p = from; p >= 0 && toI64(p) < toI64(to) + toI64(delta) && p < corrected.length; p++) {
+  for (let p = from; p >= 0 && p < end && p < corrected.length; p++) {
     frag.push(corrected[p]);
   }
   const path = src.p.st.path;

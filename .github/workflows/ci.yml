@@ -224,7 +224,7 @@ jobs:
           printf 'int  main( ){return 0;}\n' > smoke.cpp
           test "$(./dist/nishfmt.exe smoke.cpp)" = "int main() { return 0; }"
 
-      # Under Git Bash; Ruby and Dart cases are checked as skipped (tests/run.sh).
+      # Under Git Bash; Dart cases are checked as skipped (tests/run.sh).
       - name: Regression cases
         run: bash tests/run.sh dist/nishfmt.exe
 

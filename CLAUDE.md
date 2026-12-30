@@ -35,6 +35,10 @@ read `.nish/docs/AI.md` (the language as rules, traps first), then
   `src/java/layout/`.
 - `tests/cases/*.cpp` and `tests/cases/<lang>/<name>.<ext>` are regression
   cases, each with `<name>.expected`, the reference tool's output.
+  `tests/cases/ruby/win-<name>/` are Ruby projects run on Windows alone
+  (`tests/winproj.sh`), their references written there by
+  `tools/ruby/genwin.sh`; a `<name>.windows.expected` beside a `.expected` is
+  what RuboCop writes on Windows where more than the line endings differs.
   `tests/cases/worker/<name>/` holds files formatted in name order by one
   worker, for state one file must not leave for the next.
   `tests/cases/memory/<lang>/` holds inputs with a block `tests/run.sh` repeats
@@ -92,8 +96,8 @@ on purpose commits the new lists (`--update`) with the reason in its PR.
 **CI** (`.github/workflows/ci.yml`) builds, lints, runs the regression cases
 and smoke-runs the binary on every push, runs the corpus gate for every
 language (its `corpus` job, with the references cached), and runs the
-regression cases on Windows too (`tests/run.sh` checks the Ruby and Dart
-cases as skipped there).
+regression cases on Windows too (`tests/run.sh` checks the Dart cases as
+skipped there, and the Ruby ones against what RuboCop writes there).
 
 **A cloud session starts without the reference tools.**
 `bash bench/corpus/tools.sh <lang>...` installs the versions

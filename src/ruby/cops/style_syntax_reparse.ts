@@ -7,9 +7,10 @@
 import { rbByteAt } from "../util";
 import { rbAtOff } from "../help";
 import { fault } from "../../core/fault";
-import { atI32, sub32 } from "../../core/arr";
+import { add32, atI32, sliceI32s, sub32 } from "../../core/arr";
 import { NT_CLASS, NT_DEF, NT_DEFS, NT_MODULE, NT_SCLASS, RbAst, VT_STR, VT_SYM, V_NIL, vTag } from "../ast";
 import { rbEncReparseUnequal } from "../encoding";
+import { rbFragmentEnd } from "../eol";
 import { RbSource } from "../source";
 
 /** Parser::AST::Node#==: same types and children, locations ignored. */
@@ -102,7 +103,7 @@ const ssxRemovalsVerify = (src: RbSource, scope: i32, ss: i32[], es: i32[], idx:
     to = src.a.exE(scope);
   }
   // corrected[scope.begin ... scope.end + delta]: the removals lie inside the scope.
-  const pts: i32[] = [];
+  let pts: i32[] = [];
   const sp = src.pts;
   if (from < to && (from < 0 || to > drop.length || to > sp.length)) {
     fault();
@@ -112,6 +113,17 @@ const ssxRemovalsVerify = (src: RbSource, scope: i32, ss: i32[], es: i32[], idx:
     if (!drop[p]) {
       pts.push(sp[p]);
     }
+  }
+  if (scope !== V_NIL && src.eol.crs > 0) {
+    // The fragment ends early by the raw source's carriage returns.
+    const all: i32[] = [];
+    for (let p = 0; p < drop.length && p < sp.length; p++) {
+      if (!drop[p]) {
+        all.push(sp[p]);
+      }
+    }
+    const end = rbFragmentEnd(to, toI32(all.length), src.n, src.eol);
+    pts = sliceI32s(all, from, end > from ? end : from);
   }
   const path = src.p.st.path;
   let origA: RbAst = src.a;
@@ -199,7 +211,7 @@ export const ssxVerifiedRemovals = (src: RbSource, ss: i32[], es: i32[]): i32[] 
   for (let j = 0; j < scopes.length && j < groups.length; j++) {
     const sc = scopes[j];
     const grp = groups[j];
-    const size = sc === V_NIL ? src.n : sub32(src.a.exE(sc), src.a.exS(sc));
+    const size = sc === V_NIL ? add32(src.n, src.eol.crs) : sub32(src.a.exE(sc), src.a.exS(sc));
     if (size > 64 * 1024) {
       for (const i of grp) {
         out.push(i);

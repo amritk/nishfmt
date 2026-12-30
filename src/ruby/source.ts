@@ -6,6 +6,7 @@
 // (c) 2012-24 Bozhidar Batsov).
 
 import { F_HEREDOC_END, M_HEREDOC, NT_BEGIN, RbAst, V_NIL, rbSplitComma, vIdx } from "./ast";
+import { RbEol } from "./eol";
 import { rbText } from "./lexer";
 import { RB_COP_NAMES } from "./registry";
 import { RbParser } from "./parser";
@@ -57,6 +58,8 @@ export class RbSource {
   // Whether Lint/ScriptPermission takes the file as executable: in every pass
   // after the first, once that pass's correction has run chmod +x on it.
   assumeExecutable: boolean = false;
+  // The line endings of processed_source.raw_source (eol.ts).
+  eol: RbEol = new RbEol();
 
   constructor(pts: i32[], path: string) {
     this.pts = pts;

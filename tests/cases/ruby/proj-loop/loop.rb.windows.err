@@ -1,0 +1,1 @@
+Infinite loop detected in $PROJ/loop.rb and caused by Layout/LineLength -> Layout/DefEndAlignment, Style/EmptyMethod, Style/Semicolon -> Style/EmptyMethod

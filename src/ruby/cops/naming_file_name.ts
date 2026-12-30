@@ -20,7 +20,7 @@ import {
   NT_SEND,
   V_NIL,
 } from "../ast";
-import { rbcExpand } from "../cfgpath";
+import { rbcExpand, rbcRootEnd } from "../cfgpath";
 import { RbxRegexp, rbxCompile, rbxMatch } from "../cfgregexp";
 import { CV_NIL, cvGet } from "../cfgval";
 import { RbCop } from "../cop";
@@ -453,14 +453,18 @@ export class CopNamingFileName {
   /** perform_class_and_module_naming_checks: whether the file lacks the definition its path names. */
   private noDefinition(src: RbSource, path: string, base: string): boolean {
     if (this.checkHierarchy) {
-      // processed_source.file_path is absolute (File.expand_path).
-      const cwdR = realpathSync(".");
-      if (cwdR.isErr()) {
-        fault();
-        return false;
+      // processed_source.file_path is absolute (File.expand_path), and
+      // Pathname#each_filename leaves its root out.
+      let full = path;
+      if (rbcRootEnd(path) === 0) {
+        const cwdR = realpathSync(".");
+        if (cwdR.isErr()) {
+          fault();
+          return false;
+        }
+        full = rbcExpand(path, cwdR.value);
       }
-      const cwd = cwdR.value;
-      if (!this.found(src, rbcExpand(path, cwd))) {
+      if (!this.found(src, full.substring(rbcRootEnd(full), toI32(full.length)))) {
         return true;
       }
     }

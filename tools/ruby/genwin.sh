@@ -18,10 +18,12 @@ for dir in "$@"; do
   winproj_run "$dir" "$work" ruby -S rubocop -a --cache false --format quiet
   find "$dir" -name '*.expected' -delete
   echo "$winproj_st" > "$dir/status"
+  # (By the case's names: RuboCop renames a file it corrects to the case it
+  # was named in.)
   while IFS= read -r f; do
     f=${f#./}
     cmp -s "$work/p/$f" "$dir/$f" || cat "$work/p/$f" > "$dir/$f.expected"
-  done < <(cd "$work/p" && find . -type f | sort)
+  done < <(cd "$dir" && find . -type f ! -path ./args ! -path ./drive ! -path ./status | sort)
   echo "== ${dir##*/}: exit $winproj_st"
   cat "$work/log"
 done
