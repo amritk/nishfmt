@@ -38,6 +38,42 @@ jobs:
           NISHFMT_TARGET: x86_64-w64-windows-gnu
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: exe, path: dist/nishfmt.exe }
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "22" }
+      - uses: amritk/workflows/actions/setup-nish@cd80ba4d6ab4ee0fb06de87a7cb861844a5d409f
+      - run: npm run build
+        env: { NISHFMT_PGO: "0" }
+      - run: npm test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: linux, path: dist/nishfmt }
+  gate:
+    needs: [linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        lang: [cpp, java, kt, rb, swift, rust, dart, cs]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: linux, path: dist }
+      - id: key
+        run: |
+          chmod +x dist/nishfmt
+          echo "key=corpus-${{ matrix.lang }}-$(bash bench/corpus/gate.sh key ${{ matrix.lang }})" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.key.outputs.key }}
+          fail-on-cache-miss: true
+          path: |
+            bench/work/corpus/${{ matrix.lang }}*
+            bench/work/corpus2/${{ matrix.lang }}
+      - run: bash bench/corpus/gate.sh check dist/nishfmt ${{ matrix.lang }}
   cases:
     needs: [exe]
     runs-on: windows-2025
