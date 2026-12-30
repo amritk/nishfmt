@@ -225,17 +225,21 @@ done
 # for one.
 rbproj_fresh() {
   rm -rf "$work/proj" && mkdir "$work/proj"
-  (cd "$1" && tar cf - --exclude='*.expected' --exclude='*.status' --exclude='*.err' \
-    --exclude='*.untouched' --exclude='*.mode' --exclude='*.inmode' .) | (cd "$work/proj" && tar xf -)
-  local m
+  local m links=()
   if [ "$windows" -eq 1 ]; then
-    # (tar makes the link a copy, or a link, or, checked out as one, a file.)
+    # Made below: tar and git may make a link a copy or a file.
     while read -r _ _ _ m; do
-      [ -n "$m" ] || continue
-      rm -rf "$work/proj/$m"
+      links+=("$m")
+    done < <(git -C "$1" ls-files -s . | grep '^120000')
+  fi
+  (cd "$1" && tar cf - ${links[@]+"${links[@]/#/--exclude=./}"} --exclude='*.expected' --exclude='*.status' --exclude='*.err' \
+    --exclude='*.untouched' --exclude='*.mode' --exclude='*.inmode' .) | (cd "$work/proj" && tar xf -)
+  if [ "$windows" -eq 1 ]; then
+    for m in ${links[@]+"${links[@]}"}; do
       MSYS2_ARG_CONV_EXCL='*' cmd.exe /d /c mklink /J "$(cygpath -w "$work/proj/$m")" \
         "$(cygpath -w "$work/proj/$(dirname "$m")/$(git -C "$1" cat-file blob ":./$m")")" > /dev/null
-    done < <(git -C "$1" ls-files -s . | grep '^120000')
+      [ -L "$work/proj/$m" ] || { fail=$((fail + 1)); echo "FAIL $1: no link $m made"; }
+    done
     return
   fi
   while IFS= read -r m; do
