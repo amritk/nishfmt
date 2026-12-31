@@ -1,0 +1,3 @@
+inherit_from: ..\comments.yml
+Layout/SpaceAfterComma:
+  Enabled: false

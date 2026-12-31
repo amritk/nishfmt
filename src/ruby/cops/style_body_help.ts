@@ -35,6 +35,7 @@ import { add32, atI32, sub32 } from "../../core/arr";
 import { fault } from "../../core/fault";
 import { RbRewriter } from "../rewriter";
 import { rbEncReparseUnequal } from "../encoding";
+import { rbFragmentEnd } from "../eol";
 import { RbSource } from "../source";
 import { TK_tSEMI } from "../tables";
 import { rmlSpaces } from "./layout_multiline_help";
@@ -548,12 +549,11 @@ export class SbhReparse {
       }
     }
     const corrected = sbhCodePoints(rw.process(src.pts));
-    const delta = sub32(toI32(corrected.length), src.n);
     let from = 0;
     let to = toI32(corrected.length);
     if (scope !== V_NIL) {
       from = src.a.exS(scope);
-      to = add32(src.a.exE(scope), delta);
+      to = rbFragmentEnd(src.a.exE(scope), to, src.n, src.eol);
     }
     const frag: i32[] = [];
     for (let p = from; p < to && p < corrected.length; p++) {
@@ -643,7 +643,7 @@ export class SbhReparse {
       }
       const sc = scopes[j];
       const grp = groups[j];
-      const size = sc === V_NIL ? src.n : sub32(src.a.exE(sc), src.a.exS(sc));
+      const size = sc === V_NIL ? add32(src.n, src.eol.crs) : sub32(src.a.exE(sc), src.a.exS(sc));
       if (size > 64 * 1024) {
         for (const i of grp) {
           out.push(i);

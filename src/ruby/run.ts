@@ -7,12 +7,15 @@
 
 import { add32 } from "../core/arr";
 import { fault } from "../core/fault";
+import { toCRLF } from "../core/files";
 import { Out } from "../core/out";
 import { rbSplitComma } from "./ast";
+import { rbcFold, rbcSlashes, rbcWindows } from "./cfgpath";
 import { RbFileConfig, RbcCache, rbConfigFor, rbConfigOptIn } from "./config";
 import { ldhOptedInNames } from "./cops/lint_detect_help";
 import { LdhRegistry } from "./cops/lint_directive_help";
 import { rbEncodingHandled } from "./encoding";
+import { RbEol, rbReadEol, rbWrittenEol } from "./eol";
 import { RbCommentPrint, rbCommentPrint, rbCommentPrintAdd, rbSameCommentsWith } from "./samecomments";
 import { RbSource } from "./source";
 import { RbTeam } from "./team";
@@ -36,7 +39,21 @@ const RB_BASENAMES: string =
   ".irbrc,.pryrc,.simplecov,buildfile,Appraisals,Berksfile,Brewfile,Buildfile,Capfile,Dangerfile,Deliverfile,Fastfile,Gemfile,Guardfile,Jarfile,Mavenfile,Podfile,Puppetfile,Rakefile,rakefile,Schemafile,Snapfile,Steepfile,Thorfile,Vagrantfile";
 
 /** Whether RuboCop inspects a file of this name by default. */
-export const isRubyName = (name: string): boolean => {
+export const isRubyName = (path: string): boolean => rbNameIs(rbcWindows() ? rbcSlashes(path) : path, false);
+
+/**
+ * Whether a file named on the command line has a Ruby name: on Windows, whose
+ * file names tell no case, in any case. (RuboCop inspects any file named so;
+ * its walk's patterns tell case there too.)
+ */
+export const isRubyNamed = (path: string): boolean =>
+  isRubyName(path) || (rbcWindows() && rbNameIs(rbcFold(rbcSlashes(path)), true));
+
+/** isRubyName for a name parted by `/`; with `fold`, one in lower case, against the names in lower case. */
+const rbNameIs = (name: string, fold: boolean): boolean => {
+  if (fold && name.endsWith(".rbi")) {
+    return true;
+  }
   for (const ext of rbSplitComma(RB_EXTENSIONS)) {
     if (name.endsWith(ext)) {
       return true;
@@ -48,11 +65,11 @@ export const isRubyName = (name: string): boolean => {
     base = name.substring(i + 1, toI32(name.length));
     i = name.indexOf("/", i + 1);
   }
-  if (base.endsWith("Fastfile")) {
+  if (base.endsWith(fold ? "fastfile" : "Fastfile")) {
     return true;
   }
   for (const b of rbSplitComma(RB_BASENAMES)) {
-    if (base === b) {
+    if (base === (fold ? rbcFold(b) : b)) {
       return true;
     }
   }
@@ -404,10 +421,10 @@ const rbScriptOffense = (e: RubyEngine, rs: RbSource): boolean => {
 };
 
 /**
- * Runner#do_inspection_loop from `pts`; `first`: the file as read, whose
- * comments go to `e.keepIn`.
+ * Runner#do_inspection_loop from `pts0`, whose raw line endings are `eol0`;
+ * `first`: the file as read, whose comments go to `e.keepIn`.
  */
-const rbInspectionLoop = (e: RubyEngine, path: string, pts0: i32[], first: boolean): RbLoopResult => {
+const rbInspectionLoop = (e: RubyEngine, path: string, pts0: i32[], eol0: RbEol, first: boolean): RbLoopResult => {
   const res = new RbLoopResult(pts0);
   let pts = pts0;
   // Runner#iterate_until_no_changes: every source the loop has inspected,
@@ -426,6 +443,7 @@ const rbInspectionLoop = (e: RubyEngine, path: string, pts0: i32[], first: boole
     }
     e.work = add32(done, len);
     const rs = new RbSource(pts, path);
+    rs.eol = it === 0 ? eol0 : rbWrittenEol(pts);
     // A source that does not parse ends RuboCop's loop: the first one is
     // left as it is, and a corrected one is what RuboCop writes, broken.
     // Either way the file is left as it is.
@@ -462,7 +480,8 @@ const rbInspectionLoop = (e: RubyEngine, path: string, pts0: i32[], first: boole
     const next = rbEncode(res.text);
     // Runner#check_for_infinite_loop: a source seen before ends the loop.
     let start = -1;
-    if (rbSamePts(next, pts0)) {
+    // (By its raw source: every later one has all its lines end alike.)
+    if (eol0.bare < 0 && rbSamePts(next, pts0)) {
       start = 0;
     }
     for (let j = 0; j < seen.length && start < 0; j++) {
@@ -562,16 +581,19 @@ export const formatRuby = (e: RubyEngine, path: string, src: u8[], n: i32, out: 
     return false;
   }
   e.cfg = cfg;
-  for (let i = 0; i < n && i < src.length; i++) {
-    if (toI32(src[i]) === 13) {
-      return false;
-    }
+  const raw = rbDecode(src, n);
+  if (raw === null) {
+    return false;
   }
-  const pts0 = rbDecode(src, n);
+  const eol = new RbEol();
+  const pts0 = rbReadEol(raw, eol);
   if (pts0 === null) {
     return false;
   }
-  let r = rbInspectionLoop(e, path, pts0, true);
+  // processed_source.file_path is absolute. The cops read only the names in
+  // it, which `/` parts from each other on Windows only once it is expanded.
+  const name = rbcWindows() ? cfg.abs : path;
+  let r = rbInspectionLoop(e, name, pts0, eol, true);
   if (!r.ok) {
     if (r.syntax) {
       e.errors.push(`${path}: F: Lint/Syntax: the source does not parse`);
@@ -607,14 +629,17 @@ export const formatRuby = (e: RubyEngine, path: string, src: u8[], n: i32, out: 
       fails = fails || rcdd.c.offS.length > 0;
     } else if (!rcdd.c.rw.empty()) {
       const text = rcdd.c.rw.process(last.pts);
-      const r2 = rbInspectionLoop(e, path, rbEncode(text), false);
+      const pts2 = rbEncode(text);
+      const r2 = rbInspectionLoop(e, name, pts2, rbWrittenEol(pts2), false);
       if (!r2.ok) {
         if (r2.syntax) {
           e.errors.push(`${path}: F: Lint/Syntax: the source does not parse`);
         }
         return false;
       }
-      fails = fails || r2.looped;
+      // (Only the corrected offenses are kept from before; the ones left are
+      // found again in what the directives' removal made.)
+      fails = r2.looped;
       const last2 = r2.last;
       if (last2 !== null) {
         e.team.detect = true;
@@ -634,14 +659,14 @@ export const formatRuby = (e: RubyEngine, path: string, src: u8[], n: i32, out: 
     out.range(src, 0, n);
     return true;
   }
-  if (!rbScriptParses(rbEncode(r.text), path)) {
+  if (!rbScriptParses(rbEncode(r.text), name)) {
     return false;
   }
   // The output must parse and keep every comment but those of the code the
   // corrections removed by design (e.keepDrop). (A loop that stopped on a
   // source it had seen, or at the last iteration, has not parsed it.)
   const done = r.last;
-  const outSrc = done !== null ? done : new RbSource(rbEncode(r.text), path);
+  const outSrc = done !== null ? done : new RbSource(rbEncode(r.text), name);
   if (!outSrc.valid) {
     e.why = "a correction would not parse";
     return false;
@@ -655,5 +680,9 @@ export const formatRuby = (e: RubyEngine, path: string, src: u8[], n: i32, out: 
   }
   e.failed = fails;
   out.str(r.text);
+  if (rbcWindows()) {
+    // File.write in text mode.
+    toCRLF(out);
+  }
   return true;
 };

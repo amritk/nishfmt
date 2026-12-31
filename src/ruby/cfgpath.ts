@@ -1,13 +1,18 @@
 // Paths as RuboCop's configuration reads them: Ruby's File.expand_path,
 // File.dirname, File.basename and Pathname#relative_path_from on absolute
-// paths (all lexical, none reads the file system), PathUtil's
-// relative_path, match_path?, hidden_file? and hidden_dir?, and
-// File.fnmatch? with FNM_PATHNAME, FNM_EXTGLOB and FNM_DOTMATCH (dir.c's
-// fnmatch, fnmatch_helper, bracket and ruby_brace_expand).
+// paths (all lexical, none reads the file system, but for expand_path on
+// Windows), PathUtil's relative_path, match_path?, hidden_file? and
+// hidden_dir?, and File.fnmatch? with FNM_PATHNAME, FNM_EXTGLOB and
+// FNM_DOTMATCH (dir.c's fnmatch, fnmatch_helper, bracket and
+// ruby_brace_expand).
+//
+// On Windows a path's root is `X:/` or `//server/share`, File.expand_path
+// takes `\\` as `/` and gives a short last component the case it has on disk,
+// and fnmatch still tells case (tools/ruby/NOTES.md, "Windows").
 //
 // Ported from RuboCop 1.92.3 (MIT License, Copyright (c) 2012-24 Bozhidar
-// Batsov) and Ruby 3.3.6's dir.c and file.c (Ruby License, BSD-2-Clause,
-// Copyright (C) 1993-2007 Yukihiro Matsumoto).
+// Batsov) and Ruby 3.3.6's dir.c, file.c, win32/file.c and pathname.rb (Ruby
+// License, BSD-2-Clause, Copyright (C) 1993-2007 Yukihiro Matsumoto).
 
 import { add32 } from "../core/arr";
 
@@ -392,12 +397,75 @@ export const rbcGlob = (path: string): boolean => {
   return false;
 };
 
+/** Whether the paths are Windows' (RuboCop's Platform.windows?). */
+export const rbcWindows = (): boolean => process.platform === "win32";
+
+/** Whether `c` is an ASCII letter. */
+const rbcLetter = (c: i32): boolean => (c | 32) >= 97 && (c | 32) <= 122;
+
+/** `s` with each ASCII capital in lower case (what String#casecmp compares). */
+export const rbcFold = (s: string): string => {
+  let out = "";
+  let a = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 65 && c <= 90) {
+      out = `${out}${s.substring(a, i)}${String.fromCharCode(c | 32)}`;
+      a = i + 1;
+    }
+  }
+  return a === 0 ? s : `${out}${s.substring(a, toI32(s.length))}`;
+};
+
+/** `s` with each `\\` as `/`. */
+export const rbcSlashes = (s: string): string => {
+  let out = "";
+  let a = 0;
+  for (let i = 0; i < s.length; i++) {
+    if (s.charCodeAt(i) === 92) {
+      out = `${out}${s.substring(a, i)}/`;
+      a = i + 1;
+    }
+  }
+  return a === 0 ? s : `${out}${s.substring(a, toI32(s.length))}`;
+};
+
+/**
+ * Where the root of a path written with `/` ends: 1 for `/`, and on Windows
+ * 3 for `X:/` and the end of `//server/share`. 0 for a relative path.
+ */
+export const rbcRootEnd = (path: string): i32 => {
+  const lead = rbcB(path, 0) === 47;
+  if (!rbcWindows()) {
+    return lead ? 1 : 0;
+  }
+  if (!lead) {
+    return rbcLetter(rbcB(path, 0)) && rbcB(path, 1) === 58 && rbcB(path, 2) === 47 ? 3 : 0;
+  }
+  if (rbcB(path, 1) !== 47) {
+    return 1;
+  }
+  const n = toI32(path.length);
+  const share = path.indexOf("/", 2);
+  if (share < 0) {
+    return n;
+  }
+  const end = path.indexOf("/", add32(share, 1));
+  return end < 0 ? n : end;
+};
+
+/** Whether `path`, expanded, is a root: Pathname#ascend goes no further. */
+export const rbcIsRoot = (path: string): boolean => {
+  const e = rbcRootEnd(path);
+  return e > 0 && e === toI32(path.length);
+};
+
 /** An absolute path's components, `.` and `..` resolved as File.expand_path resolves them. */
 const rbcParts = (path: string): string[] => {
   const out: string[] = [];
   const n = toI32(path.length);
-  let a = 0;
-  for (let i = 0; i >= 0 && i <= n; i = add32(i, 1)) {
+  let a = rbcWindows() ? rbcRootEnd(path) : 0;
+  for (let i = a; i >= 0 && i <= n; i = add32(i, 1)) {
     if (i === n || (i < path.length && path.charCodeAt(i) === 47)) {
       const part = path.substring(a, i);
       a = add32(i, 1);
@@ -416,30 +484,199 @@ const rbcParts = (path: string): string[] => {
   return out;
 };
 
-const rbcJoinParts = (parts: string[]): string => (parts.length === 0 ? "/" : `/${parts.join("/")}`);
+/** The root `root` and the components `parts` as one path. */
+const rbcJoinParts = (root: string, parts: string[]): string => {
+  if (parts.length === 0) {
+    return root;
+  }
+  return root.endsWith("/") ? `${root}${parts.join("/")}` : `${root}/${parts.join("/")}`;
+};
+
+/**
+ * The name the entry `name` of the directory `dir` has on disk: the entry
+ * itself, whatever its case or for its 8.3 name, or `name` when there is none.
+ */
+export const rbcDiskName = (dir: string, name: string): string => {
+  const real = realpathSync(rbcJoin(dir, name));
+  if (real.isErr()) {
+    return name;
+  }
+  const realDir = realpathSync(dir);
+  if (realDir.isOk() && real.value === rbcJoin(realDir.value, name)) {
+    return name;
+  }
+  // The real path names a link's target, so the directory says the entry's name.
+  const listed = readdirSync(dir);
+  if (listed.isOk()) {
+    const fold = rbcFold(name);
+    let other = "";
+    for (const x of listed.value) {
+      if (x === name) {
+        return name;
+      }
+      if (rbcFold(x) === fold) {
+        other = x;
+      }
+    }
+    if (other.length > 0) {
+      return other;
+    }
+  }
+  return rbcBasename(real.value);
+};
+
+/**
+ * Whether replace_to_long_name (win32/file.c) looks a last component up on
+ * disk: one that may be an 8.3 name, of at most 12 UTF-16 units with at most
+ * 3 after its last `.`, in a path with no wildcard.
+ */
+const rbcMayBeShort = (path: string, name: string): boolean => {
+  if (path.indexOf("*") >= 0 || path.indexOf("?") >= 0) {
+    return false;
+  }
+  let units = 0;
+  let ext = 0;
+  let dot = false;
+  for (let i = 0; i < name.length; i++) {
+    const c = name.charCodeAt(i);
+    if (c >= 0x80 && c < 0xc0) {
+      continue;
+    }
+    const k = c >= 0xf0 ? 2 : 1;
+    units = add32(units, k);
+    if (c === 46) {
+      dot = true;
+      ext = 0;
+    } else {
+      ext = add32(ext, k);
+    }
+  }
+  return units <= 12 && (!dot || ext <= 3);
+};
+
+/**
+ * `path` as GetFullPathName leaves its components' ends: a last one loses its
+ * dots and spaces, and any other the single dot it ends in.
+ */
+const rbcTrimEnds = (path: string): string => {
+  let e = toI32(path.length);
+  const root = rbcRootEnd(path);
+  // (`x/..` is the directory above.)
+  while (!path.endsWith("/..") && e > root && e > 0 && (rbcB(path, e - 1) === 46 || rbcB(path, e - 1) === 32)) {
+    e--;
+  }
+  let out = "";
+  let a = 0;
+  for (let i = 1; i < e; i++) {
+    const at = rbcB(path, i);
+    if (at === 47 && rbcB(path, i - 1) === 46) {
+      const before = i < 2 ? 47 : rbcB(path, i - 2);
+      if (before !== 47 && before !== 46) {
+        out = `${out}${path.substring(a, i - 1)}`;
+        a = i;
+      }
+    }
+  }
+  return `${out}${path.substring(a, e)}`;
+};
+
+/**
+ * Whether File.expand_path of `path` against `base` depends on what nishfmt
+ * does not follow: on Windows, another drive's own working directory
+ * (`D:x`), or a device path (`//?/`, `//./`).
+ */
+export const rbcOddPath = (path: string, base: string): boolean => {
+  if (!rbcWindows()) {
+    return false;
+  }
+  const p = rbcSlashes(path);
+  if (p.startsWith("//?/") || p.startsWith("//./")) {
+    return true;
+  }
+  return (
+    rbcLetter(rbcB(p, 0)) &&
+    rbcB(p, 1) === 58 &&
+    rbcB(p, 2) !== 47 &&
+    ((rbcB(p, 0) | 32) !== (rbcB(base, 0) | 32) || rbcB(base, 1) !== 58)
+  );
+};
+
+/** rbcExpand on Windows, for a path rbcOddPath takes for no odd one. */
+const rbcExpandWindows = (path: string, base: string): string => {
+  let p = rbcSlashes(path);
+  const root = rbcRootEnd(p);
+  if (root === 0) {
+    // `X:y` is below the working directory of drive X, which is `base`'s.
+    const drive = rbcLetter(rbcB(p, 0)) && rbcB(p, 1) === 58;
+    p = `${base}/${drive ? p.substring(2, toI32(p.length)) : p}`;
+  } else if (root === 1) {
+    // `/x` is on the drive, or the share, of `base`.
+    p = `${base.substring(0, rbcRootEnd(base))}${p}`;
+  }
+  p = rbcTrimEnds(p);
+  const top = p.substring(0, rbcRootEnd(p));
+  const parts = rbcParts(p);
+  const above: string[] = [];
+  let last = "";
+  for (const part of parts) {
+    if (last.length > 0) {
+      above.push(last);
+    }
+    last = part;
+  }
+  if (last.length === 0) {
+    return top;
+  }
+  above.push(rbcMayBeShort(p, last) ? rbcDiskName(rbcJoinParts(top, above), last) : last);
+  return rbcJoinParts(top, above);
+};
 
 /**
  * File.expand_path(path, base) for a `base` that is absolute; a `path` that
- * starts with `~` is left as it is (the caller refuses it: it names a home).
+ * starts with `~` is left as it is (the caller refuses it: it names a home),
+ * and so is one rbcOddPath names.
  */
 export const rbcExpand = (path: string, base: string): string => {
-  if (rbcB(path, 0) === 126) {
+  if (rbcB(path, 0) === 126 || rbcOddPath(path, base)) {
     return path;
   }
-  if (rbcB(path, 0) === 47) {
-    return rbcJoinParts(rbcParts(path));
+  if (rbcWindows()) {
+    return rbcExpandWindows(path, base);
   }
-  return rbcJoinParts(rbcParts(`${base}/${path}`));
+  if (rbcB(path, 0) === 47) {
+    return rbcJoinParts("/", rbcParts(path));
+  }
+  return rbcJoinParts("/", rbcParts(`${base}/${path}`));
+};
+
+/**
+ * An absolute, expanded path in the case each of its components has on disk
+ * but its root's, which Dir.glob gives the path before a pattern on Windows;
+ * the path itself elsewhere.
+ */
+export const rbcDiskPath = (path: string): string => {
+  if (!rbcWindows()) {
+    return path;
+  }
+  let at = path.substring(0, rbcRootEnd(path));
+  for (const part of rbcParts(path)) {
+    at = rbcJoin(at, rbcDiskName(at, part));
+  }
+  return at;
 };
 
 /** File.dirname of an absolute, expanded path. */
 export const rbcDirname = (path: string): string => {
+  const root = rbcWindows() ? rbcRootEnd(path) : 0;
   let i = toI32(path.length) - 1;
   while (i > 0 && path.charCodeAt(i) === 47) {
     i--;
   }
   while (i > 0 && path.charCodeAt(i) !== 47) {
     i--;
+  }
+  if (i < root) {
+    return path.substring(0, root);
   }
   if (i <= 0) {
     return rbcB(path, 0) === 47 ? "/" : ".";
@@ -476,7 +713,8 @@ export const rbcJoin = (a: string, b: string): string => {
 /**
  * PathUtil.relative_path(path, base): `path` cut after `base` when it starts
  * with it (as a string, as RuboCop tests it), else Pathname's
- * relative_path_from on the expanded paths.
+ * relative_path_from on the expanded paths, which on Windows compares
+ * components whatever their case and answers `path` for another root's.
  */
 export const rbcRelative = (path: string, base: string): string => {
   const bl = toI32(base.length);
@@ -487,10 +725,17 @@ export const rbcRelative = (path: string, base: string): string => {
     }
     return path.substring(add32(bl, 1), toI32(path.length));
   }
-  const p = rbcParts(path);
+  const windows = rbcWindows();
+  if (windows) {
+    const pr = path.substring(0, rbcRootEnd(path));
+    if (rbcFold(pr) !== rbcFold(base.substring(0, rbcRootEnd(base)))) {
+      return path;
+    }
+  }
+  const p = rbcParts(windows ? rbcExpand(path, base) : path);
   const b = rbcParts(base);
   let i = 0;
-  while (i < p.length && i < b.length && p[i] === b[i]) {
+  while (i < p.length && i < b.length && (p[i] === b[i] || (windows && rbcFold(p[i]) === rbcFold(b[i])))) {
     i++;
   }
   const out: string[] = [];

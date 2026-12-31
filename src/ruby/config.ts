@@ -28,12 +28,18 @@ import {
   rbcAbsolute,
   rbcBasename,
   rbcDirname,
+  rbcDiskPath,
   rbcExpand,
   rbcFnmatch,
+  rbcFold,
   rbcGlob,
+  rbcIsRoot,
   rbcJoin,
   rbcMatchPath,
+  rbcOddPath,
   rbcRelative,
+  rbcSlashes,
+  rbcWindows,
 } from "./cfgpath";
 import {
   CV_FLOAT,
@@ -234,7 +240,8 @@ const rbcExists = (path: string): boolean => readFileSync(path).isOk() || isDire
 
 /** FileFinder's traversal: `name` in `start` and each directory above it, up to `stop` ("" for the root). */
 const rbcFindUpwards = (name: string, start: string, stop: string, last: boolean): string => {
-  let dir = start;
+  // Pathname#expand_path, which changes an expanded path only on Windows.
+  let dir = rbcWindows() ? rbcExpand(start, start) : start;
   let found = "";
   for (let guard = 0; guard < 4096; guard++) {
     const f = rbcJoin(dir, name);
@@ -244,7 +251,7 @@ const rbcFindUpwards = (name: string, start: string, stop: string, last: boolean
       }
       found = f;
     }
-    if (dir === stop || dir === "/") {
+    if (dir === stop || rbcIsRoot(dir)) {
       break;
     }
     dir = rbcDirname(dir);
@@ -346,8 +353,12 @@ const rbcExcludesAbsolute = (env: RbcEnv, sect: RbCv, base: string): void => {
 
 // ---- Loading and inheritance (ConfigLoader.load_file, ConfigLoaderResolver) ------
 
+/** The absolute path ConfigLoader.load_file names the file it reads by. */
+const rbcLoadedPath = (path: string): string => (rbcWindows() ? rbcExpand(path, path) : path);
+
 /** ConfigLoader.load_file: one file with its inherit_from resolved, or null (env.cfg says why). */
-const rbcLoadFile = (env: RbcEnv, path: string): RbCv | null => {
+const rbcLoadFile = (env: RbcEnv, path0: string): RbCv | null => {
+  const path = rbcLoadedPath(path0);
   if (env.depth > 32) {
     env.cfg.refuse("inherit_from nested too deeply");
     return null;
@@ -405,6 +416,9 @@ const rbcLoadFile = (env: RbcEnv, path: string): RbCv | null => {
   return hash;
 };
 
+/** Whether `path` starts with two separators, as `//server/share` does. */
+const rbcUnc = (path: string): boolean => rbcSlashes(path).startsWith("//");
+
 /** ConfigLoaderResolver#resolve_inheritance. */
 const rbcResolveInheritance = (env: RbcEnv, path: string, hash: RbCv): void => {
   const inh = cvArray(cvGet(hash, "inherit_from"));
@@ -424,6 +438,10 @@ const rbcResolveInheritance = (env: RbcEnv, path: string, hash: RbCv): void => {
     }
     if (rbcGlob(f.s) || f.s.startsWith("http://") || f.s.startsWith("https://") || f.s.startsWith("~")) {
       env.cfg.refuse(`inherit_from ${f.s} in ${path}`);
+      return;
+    }
+    if (rbcOddPath(f.s, path) || (rbcWindows() && rbcSlashes(f.s).startsWith("/") && !rbcUnc(f.s))) {
+      env.cfg.refuse(`inherit_from ${f.s} in ${path}, which names no drive`);
       return;
     }
     const file = rbcAbsolute(f.s) ? f.s : rbcExpand(f.s, rbcDirname(path));
@@ -858,6 +876,12 @@ const rbcSafe = (sect: RbCv | null): boolean => {
   return (safe === null || cvTruthy(safe)) && (sac === null || cvTruthy(sac));
 };
 
+/** Whether the name of a file ends with `ext`, in any case on Windows. */
+const rbcEndsWithName = (name: string, ext: string): boolean => {
+  const k = toI32(name.length) - toI32(ext.length);
+  return k >= 0 && (rbcWindows() ? rbcFold(name.substring(k, toI32(name.length))) === ext : name.endsWith(ext));
+};
+
 /** TargetRuby's version: the first source that names one, as RuboCop orders them. */
 const rbcTargetRubyVersion = (env: RbcEnv, rc: RbcResolved): string => {
   const all = rbcSection(env, rc, "AllCops");
@@ -870,14 +894,15 @@ const rbcTargetRubyVersion = (env: RbcEnv, rc: RbcResolved): string => {
     return "";
   }
   // GemspecFile: the one *.gemspec of the nearest directory with exactly one.
-  let dir = rc.baseDir;
+  let dir = rbcLoadedPath(rc.baseDir);
   for (let guard = 0; guard < 4096; guard++) {
     const listed = readdirSync(dir);
     let count = 0;
     let one = "";
     if (listed.isOk()) {
       for (const n of listed.value) {
-        if (n.endsWith(".gemspec") && !n.startsWith(".")) {
+        // Dir.glob tells no case on Windows.
+        if (rbcEndsWithName(n, ".gemspec") && !n.startsWith(".")) {
           count = add32(count, 1);
           one = n;
         }
@@ -887,7 +912,7 @@ const rbcTargetRubyVersion = (env: RbcEnv, rc: RbcResolved): string => {
       env.cfg.refuse(`a TargetRubyVersion read from ${rbcJoin(dir, one)}`);
       return "";
     }
-    if (dir === env.projectRoot || dir === "/") {
+    if (dir === env.projectRoot || rbcIsRoot(dir)) {
       break;
     }
     dir = rbcDirname(dir);
@@ -1567,7 +1592,8 @@ const rbcResolveFor = (env: RbcEnv, dir: string): RbcResolved | null => {
       return null;
     }
   }
-  const rc = new RbcResolved(user, configFile, rbcBaseDir(env, configFile));
+  const loadedPath = configFile.length === 0 ? "" : rbcLoadedPath(configFile);
+  const rc = new RbcResolved(user, configFile, rbcBaseDir(env, loadedPath));
   rbcPrepareUser(env, rc);
   return cfg.ok ? rc : null;
 };
@@ -1582,6 +1608,8 @@ const rbcResolveFor = (env: RbcEnv, dir: string): RbcResolved | null => {
  */
 export class RbcCache {
   read: boolean = false;
+  // The working directory (rbWorkingDir), or "" for one not looked up yet.
+  cwd: string = "";
   // null when the working directory cannot be read.
   env: RbcEnv | null = null;
   dirs: Map<string, RbcDir>;
@@ -1589,6 +1617,80 @@ export class RbcCache {
     this.dirs = new Map<string, RbcDir>();
   }
 }
+
+/**
+ * Dir.pwd: the absolute path of the working directory, or "" when it cannot
+ * be read. On Windows it is the path the process was started in, through
+ * whatever links and mapped or substituted drives, which RuboCop looks for
+ * configurations along, and which realpath would resolve: the command shell
+ * says it, but for a directory it cannot be in (a UNC one).
+ */
+export const rbWorkingDir = (): string => {
+  const real = realpathSync(".");
+  if (real.isErr()) {
+    return "";
+  }
+  if (!rbcWindows()) {
+    return real.value;
+  }
+  const root = getenv("SystemRoot");
+  if (root === null || root.length === 0) {
+    return real.value;
+  }
+  const none: u8[] = [];
+  const said: u8[] = [];
+  const errs: u8[] = [];
+  // /u: in UTF-16, whatever the console's code page. /d: no AutoRun command.
+  if (spawnPiped([`${root}\\System32\\cmd.exe`, "/u", "/d", "/c", "cd"], none, said, errs) !== 0) {
+    return real.value;
+  }
+  const cwd = rbcSlashes(rbcUtf16Line(said));
+  const again = realpathSync(cwd.length === 0 ? "." : cwd);
+  return cwd.length !== 0 && again.isOk() && again.value === real.value ? cwd : real.value;
+};
+
+/** The first line of UTF-16LE text, or "" when it is not one. */
+const rbcUtf16Line = (b: u8[]): string => {
+  let out = "";
+  let high = 0;
+  let low = 0;
+  for (let i = 0; i < b.length; i++) {
+    if ((i & 1) === 0) {
+      low = toI32(b[i]);
+      continue;
+    }
+    const u = low | (toI32(b[i]) << 8);
+    if (u === 13 || u === 10) {
+      break;
+    }
+    if (u >= 0xd800 && u < 0xdc00) {
+      high = u;
+      continue;
+    }
+    if (u >= 0xdc00 && u < 0xe000) {
+      if (high === 0) {
+        return "";
+      }
+      const c = add32(0x10000, ((high & 0x3ff) << 10) | (u & 0x3ff));
+      out = `${out}${String.fromCharCode(0xf0 | ((c >> 18) & 7))}${String.fromCharCode(0x80 | ((c >> 12) & 0x3f))}`;
+      out = `${out}${String.fromCharCode(0x80 | ((c >> 6) & 0x3f))}${String.fromCharCode(0x80 | (c & 0x3f))}`;
+      high = 0;
+      continue;
+    }
+    if (high !== 0) {
+      return "";
+    }
+    if (u < 0x80) {
+      out = `${out}${String.fromCharCode(u)}`;
+    } else if (u < 0x800) {
+      out = `${out}${String.fromCharCode(0xc0 | (u >> 6))}${String.fromCharCode(0x80 | (u & 0x3f))}`;
+    } else {
+      out = `${out}${String.fromCharCode(0xe0 | (u >> 12))}${String.fromCharCode(0x80 | ((u >> 6) & 0x3f))}`;
+      out = `${out}${String.fromCharCode(0x80 | (u & 0x3f))}`;
+    }
+  }
+  return high === 0 ? out : "";
+};
 
 /** One directory's configuration: the refusal resolving it, or its plan. */
 class RbcDir {
@@ -1629,9 +1731,8 @@ export const rbConfigFor = (path: string, cache: RbcCache): RbFileConfig => {
   const cfg = new RbFileConfig();
   if (!cache.read) {
     cache.read = true;
-    const cwdR = realpathSync(".");
-    if (cwdR.isOk()) {
-      const cwd0 = cwdR.value;
+    const cwd0 = cache.cwd.length !== 0 ? cache.cwd : rbWorkingDir();
+    if (cwd0.length !== 0) {
       const env0 = new RbcEnv(cwd0, cfg);
       env0.projectRoot = rbcProjectRoot(cwd0);
       cache.env = env0;
@@ -1640,6 +1741,10 @@ export const rbConfigFor = (path: string, cache: RbcCache): RbFileConfig => {
   const env = cache.env;
   if (env === null) {
     cfg.refuse("the working directory cannot be read");
+    return cfg;
+  }
+  if (rbcOddPath(path, env.cwd)) {
+    cfg.refuse("a path relative to another drive, or a device path");
     return cfg;
   }
   const file = rbcExpand(path, env.cwd);
@@ -1751,6 +1856,8 @@ const rbcStrPatterns = (cfg: RbFileConfig, all: RbCv | null, key: string): strin
 class RbcWalk {
   env: RbcEnv;
   base: string;
+  // The base as Dir.glob spells it in the paths of its files (rbcDiskPath).
+  disk: string;
   // The base directory's configuration: AllCops Exclude (absolute) and
   // Include, and the directory its relative patterns start from.
   exclude: string[];
@@ -1766,6 +1873,7 @@ class RbcWalk {
   constructor(env: RbcEnv, base: string) {
     this.env = env;
     this.base = base;
+    this.disk = rbcDiskPath(base);
     this.exclude = [];
     this.include = [];
     this.baseDir = base;
@@ -1979,9 +2087,26 @@ const rbcIsSymlink = (dir: string, name: string): boolean => {
 };
 
 /**
+ * File.realpath of a link in the walk, whose realpathSync is `real`: on
+ * Windows Ruby resolves links alone, so a path below the base keeps the
+ * drive the base was named by, which realpathSync resolves too when it is
+ * a mapped or substituted one.
+ */
+const rbcWalkReal = (w: RbcWalk, real: string): string => {
+  if (!rbcWindows()) {
+    return real;
+  }
+  const top = realpathSync(w.disk);
+  if (top.isErr() || !real.startsWith(rbcJoin(top.value, ""))) {
+    return real;
+  }
+  return rbcJoin(w.disk, real.substring(toI32(top.value.length), toI32(real.length)));
+};
+
+/**
  * TargetFinder#find_files and #wanted_dir_patterns: every regular file under
  * `dir` (dot names too), not entering a directory the combined Exclude glob
- * matches, nor a symbolic link to one or to a directory above the base.
+ * matches, nor a symbolic link to one or to a directory above the link.
  */
 const rbcWalkDir = (w: RbcWalk, dir: string, out: string[], depth: i32): void => {
   if (depth > 256) {
@@ -2001,13 +2126,12 @@ const rbcWalkDir = (w: RbcWalk, dir: string, out: string[], depth: i32): void =>
       }
       if (rbcIsSymlink(dir, name)) {
         const realR = realpathSync(p);
-        const realBaseR = realpathSync(w.base);
-        if (realR.isErr() || realBaseR.isErr()) {
+        const realDirR = realpathSync(dir);
+        if (realR.isErr() || realDirR.isErr()) {
           continue;
         }
         const real = realR.value;
-        const realBase = realBaseR.value;
-        if (rbcFnmatch(w.prune, `${real}/`, flags) || realBase.startsWith(real)) {
+        if (rbcFnmatch(w.prune, `${rbcWalkReal(w, real)}/`, flags) || realDirR.value.startsWith(real)) {
           continue;
         }
       }
@@ -2027,6 +2151,8 @@ const rbcWalkDir = (w: RbcWalk, dir: string, out: string[], depth: i32): void =>
 export class RbTargets {
   ok: boolean = true;
   why: string = "";
+  // The directory's absolute path, which each file's starts with.
+  base: string = "";
   files: string[];
   constructor() {
     this.files = [];
@@ -2035,26 +2161,29 @@ export class RbTargets {
 
 /**
  * TargetFinder#target_files_in_dir for the directory `dir` (relative to the
- * working directory, or absolute): the files `rubocop -a <dir>` inspects,
+ * working directory `cwd`, or absolute): the files `rubocop -a <dir>` inspects,
  * absolute and sorted. Its configuration (the one RuboCop reads for the
  * directory itself) says which: each file its AllCops Exclude leaves, if
  * ruby_file? accepts it outside a hidden directory, or its AllCops Include
  * matches it.
  */
-export const rbTargetsInDir = (dir: string): RbTargets => {
+export const rbTargetsInDir = (dir: string, cwd: string): RbTargets => {
   const t = new RbTargets();
   const cfg = new RbFileConfig();
-  const cwdR = realpathSync(".");
-  if (cwdR.isErr()) {
+  if (cwd.length === 0) {
     t.ok = false;
     t.why = "the working directory cannot be read";
     return t;
   }
-  const cwd = cwdR.value;
+  if (rbcOddPath(dir, cwd)) {
+    t.ok = false;
+    t.why = "a path relative to another drive, or a device path";
+    return t;
+  }
   const env = new RbcEnv(cwd, cfg);
   env.projectRoot = rbcProjectRoot(cwd);
-  let d = dir;
-  while (d.length > 1 && d.endsWith("/")) {
+  let d = rbcWindows() ? rbcSlashes(dir) : dir;
+  while (d.length > 1 && d.endsWith("/") && !rbcIsRoot(d)) {
     d = d.substring(0, toI32(d.length) - 1);
   }
   const base = rbcExpand(d, cwd);
@@ -2100,7 +2229,8 @@ export const rbTargetsInDir = (dir: string): RbTargets => {
   }
   w.prune = `${base}/{${pats.join(",")}}`;
   const all0: string[] = [];
-  rbcWalkDir(w, base, all0, 0);
+  t.base = w.disk;
+  rbcWalkDir(w, w.disk, all0, 0);
   const bb = rbcBasename(base);
   const hiddenBase = bb.startsWith(".") && bb !== "." && bb !== "..";
   for (const f of all0) {

@@ -11,8 +11,9 @@ import { Ignore, walk } from "./core/files";
 import { CppEngine, formatCpp, isCppName } from "./cpp/run";
 import { JavaEngine, formatJava, isJavaName } from "./java/run";
 import { KotlinEngine, formatKotlin, isKotlinName, kprofPrint } from "./kotlin/run";
-import { rbTargetsInDir } from "./ruby/config";
-import { RubyEngine, formatRuby, isRubyName } from "./ruby/run";
+import { rbcExpand, rbcJoin } from "./ruby/cfgpath";
+import { rbTargetsInDir, rbWorkingDir } from "./ruby/config";
+import { RubyEngine, formatRuby, isRubyName, isRubyNamed } from "./ruby/run";
 import { SwiftEngine, formatSwift, isSwiftName } from "./swift/run";
 import { RustEngine, formatRust, isRustName } from "./rust/run";
 import { DartEngine, dtSameButBom, formatDart, isDartName } from "./dart/run";
@@ -74,6 +75,9 @@ class Cli {
   stats: string = "";
   // Every file is Ruby: the files RuboCop's walk of a directory found (rbTargetsInDir).
   ruby: boolean = false;
+  // The working directory as RuboCop names it (rbWorkingDir), for the workers
+  // to take from the parent; "" when it was not looked up.
+  cwd: string = "";
   paths: string[];
   constructor() {
     this.paths = [];
@@ -89,6 +93,7 @@ class Engine {
     this.job.indent = cli.indent;
     this.job.once = cli.once;
     this.job.showReruns = cli.showReruns;
+    this.job.cwd = cli.cwd;
   }
 }
 
@@ -200,7 +205,8 @@ const usage = (): string =>
     "`// nishfmt on` region is left as written.",
     "",
     "Ruby follows the .rubocop.yml RuboCop reads for each file; a configuration",
-    "nishfmt cannot follow leaves the file untouched. On Windows, Ruby and Dart",
+    "nishfmt cannot follow leaves the file untouched. On Windows, a Ruby file it",
+    "changes is written with CRLF line endings, as `rubocop -a` writes it, and Dart",
     "files are left untouched for now.",
     "",
     "Exit status: 0; 1 with --check when a file would change; 1 without --check",
@@ -245,6 +251,9 @@ class Job {
   mode: i32 = 0;
   base: i32 = 0;
   quiet: boolean = false;
+  // The working directory the Ruby engine starts from (Cli.cwd), looked up
+  // for the worker's first Ruby file.
+  cwd: string = "";
   // The C++ engine's settings, from the command line.
   width: i32 = 120;
   indent: i32 = 2;
@@ -314,13 +323,14 @@ class JobEngines {
 }
 
 /** The batch's Ruby engine, made for its first Ruby file. */
-const rubyEngine = (engines: JobEngines): RubyEngine => {
+const rubyEngine = (engines: JobEngines, cwd: string): RubyEngine => {
   const r0 = engines.ruby;
   if (r0 !== null) {
     return r0;
   }
   const fresh = new RubyEngine();
   fresh.debug = getenv("FFDEBUG") !== null;
+  fresh.cfgs.cwd = cwd;
   engines.ruby = fresh;
   return fresh;
 };
@@ -344,6 +354,14 @@ const runJob = (job: Job): JobRoot => {
   let bytes = 0;
   const limit = job.lang === LANG_RUBY ? RB_BATCH_BYTES : BATCH_BYTES;
   let k = 0;
+  // A copy the region allocates, as each file's path below is.
+  let cwd = "";
+  if (job.lang === LANG_RUBY) {
+    const c0 = job.cwd;
+    for (let i = 0; i < toI32(c0.length); i++) {
+      cwd = cwd + String.fromCharCode(c0.charCodeAt(i));
+    }
+  }
   // The test hooks (testCrash, testFault), read once a batch.
   const crashOn = getenv("NISHFMT_TEST_CRASH");
   const faultOn = getenv("NISHFMT_TEST_FAULT");
@@ -427,15 +445,13 @@ const runJob = (job: Job): JobRoot => {
         engines.java = fresh;
         ok = formatJava(fresh, path, src, n, out);
       }
-    } else if ((job.lang === LANG_RUBY || job.lang === LANG_DART) && onWindows()) {
-      // Ruby and Dart follow the project around each file (.rubocop.yml; the
-      // package config and analysis_options.yaml), which their ports find by
-      // POSIX paths alone, so on Windows the file is left as it is, and a
-      // Ruby file counts as one rubocop -a fails on.
-      why = `${job.lang === LANG_RUBY ? "Ruby" : "Dart"} is not formatted on Windows yet`;
-      fails = job.lang === LANG_RUBY;
+    } else if (job.lang === LANG_DART && onWindows()) {
+      // Dart follows the package config and analysis_options.yaml around each
+      // file, which its port finds by POSIX paths alone, so on Windows the
+      // file is left as it is.
+      why = "Dart is not formatted on Windows yet";
     } else if (job.lang === LANG_RUBY) {
-      const r = rubyEngine(engines);
+      const r = rubyEngine(engines, cwd);
       ok = formatRuby(r, path, src, n, out);
       why = r.why;
       fails = r.failed;
@@ -583,7 +599,7 @@ const langFor = (name: string): i32 => {
   if (lang > 0) {
     return lang;
   }
-  return name.endsWith(".rbi") || rubyShebang(name) ? LANG_RUBY : LANG_CPP;
+  return name.endsWith(".rbi") || isRubyNamed(name) || rubyShebang(name) ? LANG_RUBY : LANG_CPP;
 };
 
 /**
@@ -646,58 +662,31 @@ const chmodX = (path: string): void => {
  * walk's Ruby names stand in, and each of them is skipped as one whose
  * configuration it cannot follow.
  */
-const rubyWalk = (dir: string, out: string[], root: Ignore): void => {
-  // On Windows the configuration is not read: each Ruby file is skipped.
-  if (onWindows()) {
-    walk(dir, out, root, langOfRuby);
-    return;
-  }
-  const t = rbTargetsInDir(dir);
+const rubyWalk = (dir: string, out: string[], root: Ignore, cwd: string): void => {
+  const t = rbTargetsInDir(dir, cwd);
   if (!t.ok) {
     walk(dir, out, root, langOfRuby);
     return;
   }
   let d = dir;
-  while (d.length > 1 && d.endsWith("/")) {
+  while (d.length > 1 && (d.endsWith("/") || (onWindows() && d.endsWith("\\")))) {
     d = d.substring(0, toI32(d.length) - 1);
   }
-  const cwd = realpathSync(".");
-  const abs = dirAbsolute(d, cwd.isOk() ? cwd.value : null);
+  const base = t.base;
+  // A file's path is the base's, then what follows it. On Windows it is
+  // named by `dir` only where that names the base: a drive's root without its
+  // separator does not, nor does another case than the one on disk, which
+  // the configuration tells apart.
+  // (The name is too long for rbcExpand to look it up on disk.)
+  const probe = "nishfmt-names-it";
+  const named = !onWindows() || (!base.endsWith("/") && rbcExpand(`${d}/${probe}`, cwd) === rbcJoin(base, probe));
   for (const f of t.files) {
-    // f is absolute, under the directory's absolute path.
-    if (f.startsWith(`${abs}/`)) {
-      out.push(`${d}${f.substring(toI32(abs.length))}`);
+    if (named && f.startsWith(`${base}/`)) {
+      out.push(`${d}${f.substring(toI32(base.length))}`);
     } else {
       out.push(f);
     }
   }
-};
-
-/** File.expand_path of a directory argument, lexically against the working directory `cwd`. */
-const dirAbsolute = (d: string, cwd: string | null): string => {
-  if (d.startsWith("/") || cwd === null) {
-    return d;
-  }
-  const parts: string[] = [];
-  const all = `${cwd}/${d}`;
-  let a = 0;
-  for (let i = 0; i <= toI32(all.length); i++) {
-    if (i === toI32(all.length) || all.charCodeAt(i) === 47) {
-      const part = all.substring(a, i);
-      a = i + 1;
-      if (part.length === 0 || part === ".") {
-        continue;
-      }
-      if (part === "..") {
-        if (parts.length > 0) {
-          parts.pop();
-        }
-        continue;
-      }
-      parts.push(part);
-    }
-  }
-  return `/${parts.join("/")}`;
 };
 
 /**
@@ -767,6 +756,9 @@ const formatFiles = (files: string[], a: i32, b: i32, cli: Cli, stats: Stats, en
       }
       count++;
       end++;
+    }
+    if (lang === LANG_RUBY && job.cwd.length === 0) {
+      job.cwd = rbWorkingDir();
     }
     job.count = count;
     job.lang = lang;
@@ -873,6 +865,10 @@ const parseArgs = (cli: Cli): i32 => {
     } else if (a === "--ruby") {
       // (A worker's: its list is Ruby files, whatever their names.)
       cli.ruby = true;
+    } else if (a === "--cwd" && next < toI32(argv.length)) {
+      // (A worker's: the working directory the parent looked up.)
+      cli.cwd = argv[next];
+      next = next + 1;
     } else if (a === "-h" || a === "--help") {
       console.log(usage());
       return 0;
@@ -1140,6 +1136,10 @@ const startWorker = (run: Run, listPath: string, logs: string[], jobs: i32): i32
   if (cli.ruby) {
     argv.push("--ruby");
   }
+  if (cli.cwd.length !== 0) {
+    argv.push("--cwd");
+    argv.push(cli.cwd);
+  }
   return spawn(run.tunables ? withMallocTunables(argv) : argv);
 };
 
@@ -1329,7 +1329,10 @@ export const main = (): i32 => {
   for (const p of cli.paths) {
     if (isDirectorySync(p)) {
       walk(p, files, root, langOfWalk);
-      rubyWalk(p, rubyFiles, root);
+      if (cli.cwd.length === 0) {
+        cli.cwd = rbWorkingDir();
+      }
+      rubyWalk(p, rubyFiles, root, cli.cwd);
     } else {
       files.push(p);
     }
@@ -1348,7 +1351,8 @@ export const main = (): i32 => {
   // formatter that panics takes down only its worker (runRound). Many files
   // run with glibc's heap trimming off (withMallocTunables).
   const argv = process.argv;
-  const self = realpathSync("/proc/self/exe").unwrapOr(argv.length > 0 ? argv[0] : "");
+  const name = argv.length > 0 ? argv[0] : "";
+  const self = onWindows() ? name : realpathSync("/proc/self/exe").unwrapOr(name);
   // Windows names its temporary directory in TEMP (or TMP), and has no /tmp.
   const tmp = onWindows() ? (getenv("TEMP") ?? getenv("TMP") ?? ".") : (getenv("TMPDIR") ?? "/tmp");
   const run = new Run(cli, stats, self, `${tmp}/nishfmt-${wallClockNanos()}`);

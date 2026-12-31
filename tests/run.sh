@@ -11,9 +11,11 @@
 # code for) reported as a formatter fault and left untouched.
 #
 # On Windows (Git Bash, with nishfmt.exe as the binary), where nishfmt leaves
-# Ruby and Dart files untouched (src/main.ts), each Ruby and Dart case must
-# be skipped as such instead (win_left), and the sections that need a Ruby or
-# Dart project, or the nish compiler, are left out.
+# Dart files untouched (src/main.ts), each Dart case must be skipped as such
+# instead (win_left), and the sections that need a Dart project, or the nish
+# compiler, are left out. A Ruby case must become what `rubocop -a` leaves
+# there: its .expected with CRLF line endings, or the file itself when that
+# is what .expected holds (rb_want).
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 bin=${1:-$here/../dist/nishfmt}
@@ -27,16 +29,15 @@ case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) windows=1 ;; esac
 # for the messages the cases compare.
 [ "$windows" -eq 1 ] && work=$(cygpath -m "$work")
 
-# win_left <src> <label>: on Windows, the Ruby or Dart case <src> is skipped
-# as a file nishfmt does not format there yet, and left as it is.
+# win_left <src> <label>: on Windows, the Dart case <src> is skipped as a
+# file nishfmt does not format there yet, and left as it is.
 win_left() {
-  local file=${1##*/} lang=Dart msg
-  case $2 in ruby/* | worker/ruby*) lang=Ruby ;; esac
+  local file=${1##*/} msg
   rm -rf "$work/win" && mkdir "$work/win"
   cp "$1" "$work/win/$file"
   msg=$("$bin" -i "$work/win/$file" 2>&1)
   case $msg in
-    *"nishfmt: skipped $work/win/$file ($lang is not formatted on Windows yet)"*)
+    *"nishfmt: skipped $work/win/$file (Dart is not formatted on Windows yet)"*)
       if cmp -s "$work/win/$file" "$1"; then
         pass=$((pass + 1))
         return
@@ -46,6 +47,22 @@ win_left() {
   echo "FAIL $2: not skipped and left untouched on Windows"
   printf '%s\n' "$msg" | head -3
   fail=$((fail + 1))
+}
+
+# rb_want <src> <expected>: leaves in $want the file the Ruby case <src> must
+# become. On Windows `rubocop -a` writes every line it leaves in CRLF, and
+# leaves a file it does not correct as it is; where its later passes read those
+# line endings and correct something else, <name>.windows.expected holds what
+# it wrote there.
+rb_want() {
+  want=$2
+  [ "$windows" -eq 1 ] || return 0
+  if [ -f "${2%.expected}.windows.expected" ]; then
+    want=${2%.expected}.windows.expected
+  elif ! cmp -s "$1" "$2"; then
+    want=$work/want.crlf
+    sed 's/\r*$/\r/' "$2" > "$want"
+  fi
 }
 # A Ruby file copied to the scratch directory reads the configuration of
 # tests/cases/ruby/.rubocop.yml, as it did in its case directory.
@@ -96,21 +113,23 @@ for src in "$here"/cases/*/*; do
   [ -f "$expected" ] || continue
   label="$(basename "$dir")/$name"
   if [ "$windows" -eq 1 ]; then
-    case $label in ruby/* | dart/*) win_left "$src" "$label"; continue ;; esac
+    case $label in dart/*) win_left "$src" "$label"; continue ;; esac
   fi
+  want=$expected
+  case $label in ruby/*) rb_want "$src" "$expected" ;; esac
   st=0
   "$bin" "$src" > "$work/out" || st=$?
   ok_st=0
   [ "$ext" = rb ] && [ "$st" -eq 1 ] && ok_st=1
   [ "$st" -eq 0 ] && ok_st=1
-  if [ "$ok_st" -eq 1 ] && cmp -s "$work/out" "$expected"; then
+  if [ "$ok_st" -eq 1 ] && cmp -s "$work/out" "$want"; then
     pass=$((pass + 1))
   else
     echo "FAIL $label: output differs from $name.expected"
-    diff "$work/out" "$expected" | head -20
+    diff "$work/out" "$want" | head -20
     fail=$((fail + 1))
   fi
-  cp "$expected" "$work/idem.$ext"
+  cp "$want" "$work/idem.$ext"
   if ! "$bin" --check -q "$work/idem.$ext" > /dev/null; then
     echo "FAIL $label: formatting $name.expected changes it"
     fail=$((fail + 1))
@@ -192,17 +211,38 @@ done
 # <f>.expected, or, with an <f>.untouched, be left as it is and skipped with
 # the reason that file holds; the exit status must be <f>.status's; the
 # "Infinite loop detected" lines printed must be <f>.err's (none without
-# one), `$PROJ` standing for the copy's real path; and with an <f>.mode, the
+# one), `$PROJ` standing for the copy's real path; an <f>.given holds what the
+# file is named as instead of <f>, `$PROJ` as there; and with an <f>.mode, the
 # file's mode must be that one. An <f>.inmode holds the octal mode the copy's
 # <f> is given first (one git cannot hold, such as a set-id bit). A case with
 # a `walk` file runs `nishfmt -i .` once instead: each source must become its
 # .expected, every other file must be left as it is, and the exit status must
-# be walk's.
+# be walk's; with a `count`, that is how many files the summary must count.
+#
+# On Windows, where a file with LF line endings that `rubocop -a` leaves as it
+# is fails its run (Layout/EndOfLine), the status is 1 for such a file; an
+# <f>.windows.expected and an <f>.windows.err hold what differs otherwise; no
+# mode is checked; and a symbolic link is made a junction, which RuboCop takes
+# for one.
 rbproj_fresh() {
   rm -rf "$work/proj" && mkdir "$work/proj"
-  (cd "$1" && tar cf - --exclude='*.expected' --exclude='*.status' --exclude='*.err' \
-    --exclude='*.untouched' --exclude='*.mode' --exclude='*.inmode' .) | (cd "$work/proj" && tar xf -)
-  local m
+  local m links=()
+  if [ "$windows" -eq 1 ]; then
+    # Made below: tar and git may make a link a copy or a file.
+    while read -r _ _ _ m; do
+      links+=("$m")
+    done < <(git -C "$1" ls-files -s . | grep '^120000')
+  fi
+  (cd "$1" && tar cf - ${links[@]+"${links[@]/#/--exclude=./}"} --exclude='*.expected' --exclude='*.status' --exclude='*.err' \
+    --exclude='*.untouched' --exclude='*.mode' --exclude='*.inmode' --exclude='*.given' .) | (cd "$work/proj" && tar xf -)
+  if [ "$windows" -eq 1 ]; then
+    for m in ${links[@]+"${links[@]}"}; do
+      MSYS2_ARG_CONV_EXCL='*' cmd.exe /d /c mklink /J "$(cygpath -w "$work/proj/$m")" \
+        "$(cygpath -w "$work/proj/$(dirname "$m")/$(git -C "$1" cat-file blob ":./$m")")" > /dev/null
+      [ -L "$work/proj/$m" ] || { fail=$((fail + 1)); echo "FAIL $1: no link $m made"; }
+    done
+    return
+  fi
   while IFS= read -r m; do
     m=${m#./}
     chmod "$(cat "$1/$m")" "$work/proj/${m%.inmode}"
@@ -210,7 +250,7 @@ rbproj_fresh() {
 }
 # rbproj_mode <f> <label>: the copy's <f> has the mode of <f>.mode, if any.
 rbproj_mode() {
-  [ -f "$case_dir/$1.mode" ] || return 0
+  [ -f "$case_dir/$1.mode" ] && [ "$windows" -eq 0 ] || return 0
   local mode
   mode=$(ls -l "$work/proj/$1" | cut -c1-10)
   [ "$mode" = "$(cat "$case_dir/$1.mode")" ] && return 0
@@ -219,17 +259,22 @@ rbproj_mode() {
 }
 for case_dir in "$here"/cases/ruby/proj-*/; do
   [ -d "$case_dir" ] || continue
-  [ "$windows" -eq 1 ] && continue
   case_dir=${case_dir%/}
   pname=$(basename "$case_dir")
   if [ -f "$case_dir/walk" ]; then
     rbproj_fresh "$case_dir"
     st=0
-    (cd "$work/proj" && limited "$bin" -i . > /dev/null 2>&1) || st=$?
+    (cd "$work/proj" && limited "$bin" -i . > "$work/log" 2>&1) || st=$?
     ok=1
+    if [ -f "$case_dir/count" ] && ! grep -q "^nishfmt: $(cat "$case_dir/count") files," "$work/log"; then
+      ok=0
+      echo "FAIL ruby/$pname: not $(cat "$case_dir/count") files:"
+      tail -1 "$work/log"
+    fi
     [ "$st" = "$(cat "$case_dir/walk")" ] || { ok=0; echo "FAIL ruby/$pname: exit status $st, not $(cat "$case_dir/walk")"; }
     while IFS= read -r f; do
-      cmp -s "$work/proj/$f" "$case_dir/$f.expected" || { ok=0; echo "FAIL ruby/$pname/$f: differs from $f.expected"; diff "$work/proj/$f" "$case_dir/$f.expected" | head -10; }
+      rb_want "$case_dir/$f" "$case_dir/$f.expected"
+      cmp -s "$work/proj/$f" "$want" || { ok=0; echo "FAIL ruby/$pname/$f: differs from $f.expected"; diff "$work/proj/$f" "$want" | head -10; }
       rbproj_mode "$f" "ruby/$pname/$f" || ok=0
     done < "$case_dir/sources"
     while IFS= read -r f; do
@@ -244,21 +289,29 @@ for case_dir in "$here"/cases/ruby/proj-*/; do
     label="ruby/$pname/$f"
     rbproj_fresh "$case_dir"
     real=$(cd "$work/proj" && pwd -P)
+    # (Git Bash enters the long path of a temporary directory named by a short one.)
+    [ "$windows" -eq 1 ] && real=$(cygpath -m -l "$work/proj")
     st=0
-    (cd "$work/proj" && limited "$bin" -i "$f" > /dev/null 2> "$work/err") || st=$?
+    given=$f
+    [ -f "$case_dir/$f.given" ] && given=$(sed "s|\$PROJ|$real|g" "$case_dir/$f.given")
+    (cd "$work/proj" && limited "$bin" -i "$given" > /dev/null 2> "$work/err") || st=$?
     ok=1
-    want=$(cat "$case_dir/$f.status")
-    [ "$st" = "$want" ] || { ok=0; echo "FAIL $label: exit status $st, not $want"; }
+    want_st=$(cat "$case_dir/$f.status")
+    [ "$windows" -eq 1 ] && cmp -s "$case_dir/$f" "$case_dir/$f.expected" && want_st=1
+    [ "$st" = "$want_st" ] || { ok=0; echo "FAIL $label: exit status $st, not $want_st"; }
     if [ -f "$case_dir/$f.untouched" ]; then
       reason=$(cat "$case_dir/$f.untouched")
       cmp -s "$work/proj/$f" "$case_dir/$f" || { ok=0; echo "FAIL $label: not left untouched"; }
       grep -qF "nishfmt: skipped $f ($reason)" "$work/err" || { ok=0; echo "FAIL $label: not skipped with the reason in $f.untouched"; head -3 "$work/err"; }
     else
-      cmp -s "$work/proj/$f" "$case_dir/$f.expected" || { ok=0; echo "FAIL $label: differs from $f.expected"; diff "$work/proj/$f" "$case_dir/$f.expected" | head -10; }
+      rb_want "$case_dir/$f" "$case_dir/$f.expected"
+      cmp -s "$work/proj/$f" "$want" || { ok=0; echo "FAIL $label: differs from $f.expected"; diff "$work/proj/$f" "$want" | head -10; }
     fi
     grep '^Infinite loop detected' "$work/err" | sort -u > "$work/loops" || true
-    if [ -f "$case_dir/$f.err" ]; then
-      sed "s|\$PROJ|$real|g" "$case_dir/$f.err" > "$work/want_loops"
+    want_err=$case_dir/$f.err
+    [ "$windows" -eq 1 ] && [ -f "$case_dir/$f.windows.err" ] && want_err=$case_dir/$f.windows.err
+    if [ -f "$want_err" ]; then
+      sed "s|\$PROJ|$real|g" "$want_err" > "$work/want_loops"
     else
       : > "$work/want_loops"
     fi
@@ -268,13 +321,37 @@ for case_dir in "$here"/cases/ruby/proj-*/; do
   done < "$case_dir/sources"
 done
 
+# Ruby projects only Windows' paths and line endings exercise: each
+# tests/cases/ruby/win-<name>/, run as tests/winproj.sh says, on Windows alone.
+# Its files must become their .expected, or stay as they are, and the exit
+# status must be `status`'s (tools/ruby/genwin.sh writes both from RuboCop).
+if [ "$windows" -eq 1 ]; then
+  . "$here/winproj.sh"
+  for case_dir in "$here"/cases/ruby/win-*/; do
+    case_dir=${case_dir%/}
+    label=ruby/$(basename "$case_dir")
+    winproj_run "$case_dir" "$work/win-scratch" limited "$bin" -i
+    ok=1
+    # (A skipped file is left as it is and fails the run, as a clean LF one is.)
+    grep -q ', skipped 0;' "$work/win-scratch/log" || { ok=0; echo "FAIL $label: skipped a file"; }
+    [ "$winproj_st" = "$(cat "$case_dir/status")" ] || { ok=0; echo "FAIL $label: exit status $winproj_st, not $(cat "$case_dir/status")"; }
+    while IFS= read -r f; do
+      f=${f#./}
+      want=$case_dir/$f
+      [ -f "$want.expected" ] && want=$want.expected
+      cmp -s "$work/win-scratch/p/$f" "$want" || { ok=0; echo "FAIL $label/$f: differs from ${want##*/}"; diff "$work/win-scratch/p/$f" "$want" | cat -A | head -10; }
+    done < <(cd "$case_dir" && find . -type f ! -name '*.expected' ! -path ./args ! -path ./drive ! -path ./status | sort)
+    if [ "$ok" -eq 1 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); head -5 "$work/win-scratch/log"; fi
+  done
+fi
+
 # State one file leaves for the next: the files of each
 # tests/cases/worker/<name>/ go, in name order, through one worker (-j 1) in
 # one run, and each must become its .expected, as it does when formatted alone.
 for dir in "$here"/cases/worker/*/; do
   [ -d "$dir" ] || continue
   label="worker/$(basename "$dir")"
-  case $windows/$label in 1/worker/ruby* | 1/worker/dart*) continue ;; esac
+  case $windows/$label in 1/worker/dart*) continue ;; esac
   rm -rf "$work/seq" && mkdir "$work/seq"
   files=()
   for src in "$dir"*; do
@@ -286,10 +363,12 @@ for dir in "$here"/cases/worker/*/; do
   ok=1
   for f in "${files[@]}"; do
     file=${f##*/}
-    if ! cmp -s "$f" "$dir${file%.*}.expected"; then
+    want=$dir${file%.*}.expected
+    case $label in worker/ruby*) rb_want "$dir$file" "$want" ;; esac
+    if ! cmp -s "$f" "$want"; then
       ok=0
       echo "FAIL $label: $file differs from ${file%.*}.expected after the files before it"
-      diff "$f" "$dir${file%.*}.expected" | head -20
+      diff "$f" "$want" | head -20
     fi
   done
   if [ "$ok" -eq 1 ]; then
@@ -322,7 +401,7 @@ for src in "$here"/cases/*/skip_*; do
   label=${src#"$here"/cases/}
   label=${label%.*}
   if [ "$windows" -eq 1 ]; then
-    case $label in ruby/* | dart/*) win_left "$src" "$label"; continue ;; esac
+    case $label in dart/*) win_left "$src" "$label"; continue ;; esac
   fi
   cp "$src" "$work/$file"
   msg=$("$bin" -i "$work/$file" 2>&1)
@@ -357,7 +436,7 @@ for src in "$here"/cases/*/fault_*; do
   label=${src#"$here"/cases/}
   label=${label%.*}
   if [ "$windows" -eq 1 ]; then
-    case $label in ruby/* | dart/*) win_left "$src" "$label"; continue ;; esac
+    case $label in dart/*) win_left "$src" "$label"; continue ;; esac
   fi
   cp "$src" "$work/$file"
   msg=$("$bin" -i "$work/$file" 2>&1)
@@ -570,10 +649,13 @@ fi
 # configuration, skips them). Files padding the run after them, 15 for each
 # of the case's, make the case's files the worker's first claim (a sixteenth
 # of the list, chunkEnd in src/main.ts), so that they share one batch and
-# its Ruby engine, as a project's files do.
+# its Ruby engine, as a project's files do. (On Windows each file has CRLF line
+# endings, without which it fails the run.)
+rb_crlf() {
+  if [ "$windows" -eq 1 ]; then sed 's/\r*$/\r/'; else cat; fi
+}
 for dir in "$here"/cases/worker/ruby-params-*/; do
   [ -d "$dir" ] || continue
-  [ "$windows" -eq 1 ] && continue
   label="worker/$(basename "$dir") (configured)"
   rm -rf "$work/rbseq" && mkdir -p "$work/rbseq/cfg" "$work/rbseq/def"
   cp "$dir.rubocop.yml" "$work/rbseq/cfg/"
@@ -582,12 +664,12 @@ for dir in "$here"/cases/worker/ruby-params-*/; do
   for src in "$dir"*.rb; do
     file=${src##*/}
     case $file in a_*) sub=cfg ;; *) sub=def ;; esac
-    cp "$src" "$work/rbseq/$sub/"
+    rb_crlf < "$src" > "$work/rbseq/$sub/$file"
     files+=("$work/rbseq/$sub/$file")
   done
   pads=()
   for ((p = ${#files[@]}; p < 16 * ${#files[@]}; p++)); do
-    printf '# frozen_string_literal: true\n\nputs %d\n' "$p" > "$work/rbseq/def/zz_pad_$p.rb"
+    printf '# frozen_string_literal: true\n\nputs %d\n' "$p" | rb_crlf > "$work/rbseq/def/zz_pad_$p.rb"
     pads+=("$work/rbseq/def/zz_pad_$p.rb")
   done
   st=0
@@ -605,10 +687,11 @@ for dir in "$here"/cases/worker/ruby-params-*/; do
   fi
   for f in "${files[@]}"; do
     file=${f##*/}
-    if ! cmp -s "$f" "$dir${file%.*}.expected"; then
+    rb_crlf < "$dir${file%.*}.expected" > "$work/rbseq.want"
+    if ! cmp -s "$f" "$work/rbseq.want"; then
       ok=0
       echo "FAIL $label: $file differs from ${file%.*}.expected after the files before it"
-      diff "$f" "$dir${file%.*}.expected" | head -20
+      diff "$f" "$work/rbseq.want" | head -20
     fi
   done
   if [ "$ok" -eq 1 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); fi
