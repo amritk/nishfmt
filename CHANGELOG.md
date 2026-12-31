@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.9.0](https://github.com/amritk/nishfmt/compare/v0.8.0...v0.9.0) (2026-12-31)
+
+
+### Features
+
+* **ruby:** format Ruby on Windows ([#139](https://github.com/amritk/nishfmt/issues/139)) ([34acee8](https://github.com/amritk/nishfmt/commit/34acee849051c34152b624ec4b17e5d40b745913))
+
+
+### Performance
+
+* format long files in memory linear in their size ([#136](https://github.com/amritk/nishfmt/issues/136)) ([ddc5ad8](https://github.com/amritk/nishfmt/commit/ddc5ad858afc440d0d8ce665c4f55fea72058e83))
+
 ## [0.8.0](https://github.com/amritk/nishfmt/compare/v0.7.1...v0.8.0) (2026-12-21)
 
 
