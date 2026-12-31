@@ -19,6 +19,8 @@ from `rubocop -a` 1.92.3.
 | `proj-directive-disabled-cop` | a `disable`/`enable` pair, `push`/`pop` and a lone `enable` for a cop the configuration disables: Lint/RedundantCopDisableDirective removes the `disable`, and the cop, opted in by the `enable`, corrects only after it |
 | `proj-script-setuid` | Lint/ScriptPermission on a set-uid script (`setuid.rb.inmode`, 4644) whose text needs no change, so the mode is the whole difference: `FileUtils.chmod('+x')` keeps the set-uid bit and adds every execute bit (`-rwsr-xr-x`), and the offense is left (exit 1); nishfmt runs `chmod a+x` (`chmodX` in `src/main.ts`). Main's binary refused a set-id mode and left `-rwSr--r--`. A script whose text changes is no case: see "Set-id files" below |
 | `proj-walk-links` | a directory walk past a symbolic link (`via`) to a directory the configuration excludes: RuboCop does not enter it, so `excluded/x.rb` is left as it is (`rbcIsSymlink` in `src/ruby/config.ts`) |
+| `proj-naming-given` | Naming/FileName `ExpectMatchingDefinition` for a file named by an absolute path with a `..` in it (`foo.rb.given`): the cop reads the expanded path, so the definition matches and the redundant directives go |
+| `proj-directive-status` | the exit status after a redundant `disable` is removed is the one of the loop that follows: the directive's comment line is counted against Metrics/MethodLength's `Max` (`CountComments`), and its offense goes with it (exit 0). Main kept the first loop's offense and exited 1 |
 | `proj-walk-loop` | a directory walk past a link to a directory above it that is below the walk's base (`lib/deep/up` to `lib`): RuboCop compares it with the link's own directory and does not enter it, so one file is counted (`count`). Main compared it with the base and walked it until the system refused (41 files) |
 | `proj-walk` | a directory walk: AllCops `Include` merged by `inherit_mode`, `Exclude`, a hidden directory, `vendor/`, a shebang script, and `.gitignore` not read (`d.rb` is added with `git add -f`) |
 | `proj-params-max` | Metrics/MethodLength `Max: 15` (cfg_accept.ts): redundant `disable` directives at, under and over the configured Max, the cop's own `Exclude` joined to the department's (`legacy/`), and a `Metrics: Exclude` reaching each Metrics cop (`excluded/big.rb` against the same file outside it, `big.rb`) |
@@ -52,7 +54,7 @@ lists, runs that and uploads the cases as an artifact does it.
 | `win-drive-root`, `win-drive-root-gemfile`, `win-drive-root-walk` | a substituted drive whose root holds the configuration, the `Gemfile`, or is the directory walked (`X:\`, with a file under a dot directory, which RuboCop takes there because `relative_path` cuts one character too many off a path below a root) |
 | `win-walk`, `win-walk-sub` | the walk's files: `Exclude` and `Include` with both separators, names in another case (`UP.RB`, which no pattern matches), a dot directory, a shebang script with CRLF, a `**/gen/*` exclude; and a subdirectory named with a `\` after it and in another case than on disk (`APP\`), whose files have the disk's |
 | `win-crlf`, `win-lf-dirty`, `win-mixed` | CRLF, LF and mixed input that is corrected: CRLF on every line; a clean CRLF file stays as it is |
-| `win-lf-clean`, `win-mixed-clean`, `win-mixed-last` | Layout/EndOfLine on a file nothing corrects, whose first or last line ends in LF: left as it is, exit 1 |
+| `win-lf-clean`, `win-mixed-clean`, `win-mixed-last` | Layout/EndOfLine on a file nothing corrects, whose first or last line ends in LF: left as it is, exit 1. A skipped file gives the same, so `tests/run.sh` requires that no `win-*` file is skipped. (With `CopLayoutEndOfLine.run` returning at once, a one-line mutation, each exits 0) |
 | `win-raw-lf`, `win-raw-crlf` | the cops that read the raw source: `ReparsedEquivalence` measures the corrected fragment against the raw source's length, so in a CRLF file it cuts it short and keeps the parentheses of a ternary in a method that it removes from the LF file's first pass (`rbFragmentEnd` in `src/ruby/eol.ts`) |
 
 On Windows each ordinary Ruby case must give its `.expected` with CRLF, or
@@ -138,12 +140,9 @@ than by lstat's mode, refused on Windows):
   false, a one-line mutation (the walk then enters `via` and formats
   `excluded/x.rb`).
 
-These pass on main (ddc5ad8), whose `nishfmt.exe` leaves every Ruby file as it
-is and fails its run, and hold what a clean file must still do now that
-Windows formats Ruby: `win-lf-clean`, `win-mixed-clean` and
-`win-mixed-last`. Each fails on the head with `CopLayoutEndOfLine.run`
-returning at once, a one-line mutation (exit 0). The other `win-*` cases
-fail on main's `nishfmt.exe`.
+This passes on main (ddc5ad8) and holds a line the Windows paths moved:
+`proj-naming-given` fails on that change's first head (3201955), which
+expanded only a relative path.
 
 `worker/ruby-params-leak` is no guard (main fails it, refusing
 `a_configured.rb`), but its inputs are their references: a `Max` leaked

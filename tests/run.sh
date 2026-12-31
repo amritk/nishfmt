@@ -211,7 +211,8 @@ done
 # <f>.expected, or, with an <f>.untouched, be left as it is and skipped with
 # the reason that file holds; the exit status must be <f>.status's; the
 # "Infinite loop detected" lines printed must be <f>.err's (none without
-# one), `$PROJ` standing for the copy's real path; and with an <f>.mode, the
+# one), `$PROJ` standing for the copy's real path; an <f>.given holds what the
+# file is named as instead of <f>, `$PROJ` as there; and with an <f>.mode, the
 # file's mode must be that one. An <f>.inmode holds the octal mode the copy's
 # <f> is given first (one git cannot hold, such as a set-id bit). A case with
 # a `walk` file runs `nishfmt -i .` once instead: each source must become its
@@ -233,7 +234,7 @@ rbproj_fresh() {
     done < <(git -C "$1" ls-files -s . | grep '^120000')
   fi
   (cd "$1" && tar cf - ${links[@]+"${links[@]/#/--exclude=./}"} --exclude='*.expected' --exclude='*.status' --exclude='*.err' \
-    --exclude='*.untouched' --exclude='*.mode' --exclude='*.inmode' .) | (cd "$work/proj" && tar xf -)
+    --exclude='*.untouched' --exclude='*.mode' --exclude='*.inmode' --exclude='*.given' .) | (cd "$work/proj" && tar xf -)
   if [ "$windows" -eq 1 ]; then
     for m in ${links[@]+"${links[@]}"}; do
       MSYS2_ARG_CONV_EXCL='*' cmd.exe /d /c mklink /J "$(cygpath -w "$work/proj/$m")" \
@@ -291,7 +292,9 @@ for case_dir in "$here"/cases/ruby/proj-*/; do
     # (Git Bash enters the long path of a temporary directory named by a short one.)
     [ "$windows" -eq 1 ] && real=$(cygpath -m -l "$work/proj")
     st=0
-    (cd "$work/proj" && limited "$bin" -i "$f" > /dev/null 2> "$work/err") || st=$?
+    given=$f
+    [ -f "$case_dir/$f.given" ] && given=$(sed "s|\$PROJ|$real|g" "$case_dir/$f.given")
+    (cd "$work/proj" && limited "$bin" -i "$given" > /dev/null 2> "$work/err") || st=$?
     ok=1
     want_st=$(cat "$case_dir/$f.status")
     [ "$windows" -eq 1 ] && cmp -s "$case_dir/$f" "$case_dir/$f.expected" && want_st=1
@@ -329,6 +332,8 @@ if [ "$windows" -eq 1 ]; then
     label=ruby/$(basename "$case_dir")
     winproj_run "$case_dir" "$work/win-scratch" limited "$bin" -i
     ok=1
+    # (A skipped file is left as it is and fails the run, as a clean LF one is.)
+    grep -q ', skipped 0;' "$work/win-scratch/log" || { ok=0; echo "FAIL $label: skipped a file"; }
     [ "$winproj_st" = "$(cat "$case_dir/status")" ] || { ok=0; echo "FAIL $label: exit status $winproj_st, not $(cat "$case_dir/status")"; }
     while IFS= read -r f; do
       f=${f#./}

@@ -20,7 +20,7 @@ import {
   NT_SEND,
   V_NIL,
 } from "../ast";
-import { rbcExpand, rbcRootEnd } from "../cfgpath";
+import { rbcExpand, rbcRootEnd, rbcWindows } from "../cfgpath";
 import { RbxRegexp, rbxCompile, rbxMatch } from "../cfgregexp";
 import { CV_NIL, cvGet } from "../cfgval";
 import { RbCop } from "../cop";
@@ -454,9 +454,10 @@ export class CopNamingFileName {
   private noDefinition(src: RbSource, path: string, base: string): boolean {
     if (this.checkHierarchy) {
       // processed_source.file_path is absolute (File.expand_path), and
-      // Pathname#each_filename leaves its root out.
+      // Pathname#each_filename leaves its root out. (On Windows formatRuby
+      // gives the expanded path; elsewhere the path is as the file was named.)
       let full = path;
-      if (rbcRootEnd(path) === 0) {
+      if (!rbcWindows()) {
         const cwdR = realpathSync(".");
         if (cwdR.isErr()) {
           fault();

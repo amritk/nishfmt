@@ -11,7 +11,8 @@
 # loop detected" lines, if any, to <f>.err with the copy's path as $PROJ (an
 # <f>.err written by hand stays otherwise), and the file's mode (as `ls -l`
 # prints it) to <f>.mode when RuboCop changed it (Lint/ScriptPermission's
-# chmod +x). An <f>.inmode holds the octal mode the copy's <f> is given first.
+# chmod +x). An <f>.given holds the path RuboCop is given for <f> instead,
+# with the copy's path as $PROJ. An <f>.inmode holds the octal mode the copy's <f> is given first.
 # A case with a `walk` file runs `rubocop -a .` once instead: walk holds its
 # status, and each source gets its .expected (and .mode).
 set -euo pipefail
@@ -21,7 +22,7 @@ trap 'rm -rf "$work"' EXIT
 export LC_ALL=C.UTF-8
 fresh() {
   rm -rf "$work/p" && mkdir "$work/p"
-  (cd "$case_dir" && tar cf - --exclude='*.expected' --exclude='*.status' --exclude='*.err' --exclude='*.untouched' --exclude='*.mode' --exclude='*.inmode' .) | (cd "$work/p" && tar xf -)
+  (cd "$case_dir" && tar cf - --exclude='*.expected' --exclude='*.status' --exclude='*.err' --exclude='*.untouched' --exclude='*.mode' --exclude='*.inmode' --exclude='*.given' .) | (cd "$work/p" && tar xf -)
   local m
   while IFS= read -r m; do
     m=${m#./}
@@ -59,7 +60,9 @@ fi
 while IFS= read -r f; do
   fresh
   st=0
-  (cd "$work/p" && rubocop -a --cache false --format quiet "$f" > /dev/null 2> "$work/err") || st=$?
+  given=$f
+  if [ -f "$case_dir/$f.given" ]; then given=$(sed "s|\$PROJ|$real|g" "$case_dir/$f.given"); fi
+  (cd "$work/p" && rubocop -a --cache false --format quiet "$given" > /dev/null 2> "$work/err") || st=$?
   echo "$st" > "$case_dir/$f.status"
   if [ ! -f "$case_dir/$f.untouched" ]; then
     cat "$work/p/$f" > "$case_dir/$f.expected"

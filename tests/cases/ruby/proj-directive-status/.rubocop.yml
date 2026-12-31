@@ -1,0 +1,5 @@
+AllCops:
+  TargetRubyVersion: 3.3
+Metrics/MethodLength:
+  Max: 3
+  CountComments: true
